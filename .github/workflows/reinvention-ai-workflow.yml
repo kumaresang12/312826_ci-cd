@@ -1,0 +1,11 @@
+name: Reinvention AI Workflow
+
+on:
+  workflow_call:
+
+jobs:
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Placeholder step
+        run: echo "Workflow skeleton"
