@@ -9,3 +9,8 @@ jobs:
     steps:
       - name: Placeholder step
         run: echo "Workflow skeleton"
+      - name: Print working directory
+        run: pwd
+
+
+      
