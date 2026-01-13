@@ -1,0 +1,16 @@
+name: Reinvention AI Workflow for PR Checks
+
+on:
+  workflow_call:
+
+jobs:
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Placeholder step
+        run: echo "PR Checks skeleton"
+      - name: Print working directory
+        run: pwd
+
+
+      
