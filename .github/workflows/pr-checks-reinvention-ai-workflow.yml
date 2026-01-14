@@ -3,14 +3,37 @@ name: Reinvention AI Workflow for PR Checks
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
-  placeholder:
+  run-pr-checks:
     runs-on: ubuntu-latest
     steps:
-      - name: Placeholder step
-        run: echo "PR Checks skeleton"
-      - name: Print working directory
-        run: pwd
-
-
+      - name: Pre-Checkout Print working directory and list files
+        run: |
+          pwd
+          ls -la
+        shell: bash
       
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Post-Checkout Print working directory, branch and list files
+        run: |
+          pwd
+          echo "GITHUB_REF=$GITHUB_REF"
+          # print current branch (works in normal and detached HEAD contexts)
+          git rev-parse --abbrev-ref HEAD || git branch --show-current || echo "(detached or unknown)"
+          git status --porcelain --branch | sed -n '1,4p'
+          git branch
+          ls -la
+        shell: bash
+
+      - name: Ensure pr-checks script is executable and run
+        run: |
+          chmod +x devops/scripts/pr-checks.sh
+          devops/scripts/pr-checks.sh
+        shell: bash
