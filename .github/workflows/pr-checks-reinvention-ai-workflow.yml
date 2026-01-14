@@ -3,14 +3,15 @@ name: Reinvention AI Workflow for PR Checks
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
-  placeholder:
+  run-pr-checks:
     runs-on: ubuntu-latest
     steps:
-      - name: Placeholder step
-        run: echo "PR Checks skeleton"
-      - name: Print working directory
-        run: pwd
-
-
-      
+      - name: Ensure pr-checks script is executable
+        run: | 
+          chmod +x devops/scripts/pr-checks.sh
+          devops/scripts/pr-checks.sh
+        shell: bash
