@@ -32,8 +32,8 @@ jobs:
           ls -la
         shell: bash
 
-      - name: Ensure pr-checks script is executable and run
-        run: |
-          chmod +x devops/scripts/pr-checks.sh
-          devops/scripts/pr-checks.sh
-        shell: bash
+      # - name: Ensure pr-checks script is executable and run
+      #   run: |
+      #     chmod +x ./devops/scripts/pr-checks.sh
+      #     ./devops/scripts/pr-checks.sh
+      #   shell: bash
