@@ -1,0 +1,174 @@
+# =============================================================================
+# Setup EKS Access - Composite Action
+# =============================================================================
+# Configures kubectl access to an EKS cluster by reading configuration from SSM
+# and setting up kubeconfig. Optionally whitelists the runner IP.
+# 
+# This action consolidates the common pattern of reading EKS info from SSM,
+# updating kubeconfig, and whitelisting runner IP that's repeated across
+# keycloak, temporal, milvus, and opa workflows.
+#
+# Usage:
+#   - uses: ./.github/actions/setup-eks-access
+#     with:
+#       environment: 'devops03'
+#       aws-region: 'us-east-1'
+#       whitelist-runner-ip: 'true'
+#
+# Documentation:
+#   - Reusable Actions Guide: .github/docs/reusable-actions.md
+# =============================================================================
+
+name: 'Setup EKS Access'
+description: 'Configure kubectl access to EKS cluster via SSM parameters'
+
+inputs:
+  environment:
+    description: 'Target environment name for SSM parameter prefix'
+    required: true
+  
+  aws-region:
+    description: 'AWS region for the EKS cluster'
+    required: true
+  
+  whitelist-runner-ip:
+    description: 'Whether to add runner IP to EKS public access CIDR list'
+    required: false
+    default: 'true'
+  
+  ssm-prefix:
+    description: 'SSM parameter prefix (default: /{environment}/riai)'
+    required: false
+    default: ''
+
+outputs:
+  eks-cluster-name:
+    description: 'The EKS cluster name from SSM'
+    value: ${{ steps.read-ssm.outputs.eks_cluster_name }}
+  
+  eks-cluster-endpoint:
+    description: 'The EKS cluster endpoint from SSM (if available)'
+    value: ${{ steps.read-ssm.outputs.eks_cluster_endpoint }}
+  
+  runner-ip:
+    description: 'The runner IP that was whitelisted (if enabled)'
+    value: ${{ steps.whitelist.outputs.runner_ip }}
+
+runs:
+  using: 'composite'
+  steps:
+    # =========================================================================
+    # Step 1: Read EKS Configuration from SSM
+    # =========================================================================
+    - name: Read EKS Configuration from SSM
+      id: read-ssm
+      shell: bash
+      run: |
+        ENVIRONMENT="${{ inputs.environment }}"
+        SSM_PREFIX="${{ inputs.ssm-prefix }}"
+        
+        # Default SSM prefix if not provided
+        if [ -z "$SSM_PREFIX" ]; then
+          SSM_PREFIX="/${ENVIRONMENT}/riai"
+        fi
+        
+        echo "📋 Reading EKS configuration from SSM..."
+        echo "   SSM Prefix: ${SSM_PREFIX}"
+        
+        # Read EKS cluster name (required)
+        EKS_CLUSTER_NAME=$(aws ssm get-parameter \
+          --name "${SSM_PREFIX}/eks/cluster_name" \
+          --query 'Parameter.Value' \
+          --output text)
+        
+        if [ -z "$EKS_CLUSTER_NAME" ]; then
+          echo "❌ ERROR: Could not read EKS cluster name from ${SSM_PREFIX}/eks/cluster_name"
+          exit 1
+        fi
+        
+        echo "eks_cluster_name=${EKS_CLUSTER_NAME}" >> $GITHUB_OUTPUT
+        echo "✅ EKS Cluster: ${EKS_CLUSTER_NAME}"
+        
+        # Try to read EKS cluster endpoint (optional)
+        EKS_CLUSTER_ENDPOINT=$(aws ssm get-parameter \
+          --name "${SSM_PREFIX}/eks/cluster_endpoint" \
+          --query 'Parameter.Value' \
+          --output text 2>/dev/null || echo "")
+        
+        if [ -n "$EKS_CLUSTER_ENDPOINT" ]; then
+          echo "eks_cluster_endpoint=${EKS_CLUSTER_ENDPOINT}" >> $GITHUB_OUTPUT
+          echo "✅ EKS Endpoint: ${EKS_CLUSTER_ENDPOINT}"
+        fi
+
+    # =========================================================================
+    # Step 2: Update kubeconfig
+    # =========================================================================
+    - name: Update kubeconfig for EKS
+      shell: bash
+      run: |
+        EKS_CLUSTER="${{ steps.read-ssm.outputs.eks_cluster_name }}"
+        AWS_REGION="${{ inputs.aws-region }}"
+        
+        echo "=> Updating kubeconfig for cluster: ${EKS_CLUSTER}"
+        
+        aws eks update-kubeconfig \
+          --name "${EKS_CLUSTER}" \
+          --region "${AWS_REGION}"
+        
+        echo "✅ kubeconfig updated successfully"
+
+    # =========================================================================
+    # Step 3: Whitelist Runner IP (if enabled)
+    # =========================================================================
+    - name: Add Runner IP to EKS Whitelist
+      id: whitelist
+      if: inputs.whitelist-runner-ip == 'true'
+      shell: bash
+      run: |
+        EKS_CLUSTER_NAME="${{ steps.read-ssm.outputs.eks_cluster_name }}"
+        AWS_REGION="${{ inputs.aws-region }}"
+        
+        echo "=> Adding runner IP to EKS whitelist..."
+        
+        # Get runner's public IP
+        RUNNER_IP=$(curl -s https://checkip.amazonaws.com)
+        RUNNER_CIDR="${RUNNER_IP}/32"
+        
+        if [ -z "$RUNNER_IP" ]; then
+          echo "❌ ERROR: Failed to retrieve runner IP."
+          exit 1
+        fi
+        
+        echo "runner_ip=${RUNNER_IP}" >> $GITHUB_OUTPUT
+        echo "Runner IP/CIDR: $RUNNER_CIDR"
+        
+        # Get existing CIDRs
+        EXISTING_CIDRS=$(aws eks describe-cluster \
+          --name "$EKS_CLUSTER_NAME" \
+          --region "$AWS_REGION" \
+          --query 'cluster.resourcesVpcConfig.publicAccessCidrs' \
+          --output text)
+        
+        echo "Existing CIDRs: $EXISTING_CIDRS"
+        
+        # Check if IP already whitelisted
+        if echo "$EXISTING_CIDRS" | tr '\t' '\n' | grep -q "^${RUNNER_CIDR}$"; then
+          echo "✅ Runner IP already whitelisted. No update needed."
+          exit 0
+        fi
+        
+        NEW_CIDRS=$(echo "$EXISTING_CIDRS" | tr '\t' ','),${RUNNER_CIDR}
+        echo "=> Adding runner IP to whitelist..."
+        echo "New CIDR list: $NEW_CIDRS"
+        
+        aws eks update-cluster-config \
+          --name "$EKS_CLUSTER_NAME" \
+          --region "$AWS_REGION" \
+          --resources-vpc-config publicAccessCidrs="$NEW_CIDRS" \
+          --no-cli-pager
+
+        echo "=> Waiting for EKS cluster update..."
+        sleep 10
+        aws eks wait cluster-active --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+        
+        echo "✅ Runner IP added to EKS whitelist"

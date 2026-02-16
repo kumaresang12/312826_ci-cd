@@ -1,0 +1,179 @@
+name: 'Checkov Security Scan'
+description: 'Run Checkov security and compliance scan on Infrastructure as Code'
+author: 'RIAI DevOps'
+
+inputs:
+  directory:
+    description: 'Directory to scan for IaC files'
+    required: true
+  
+  framework:
+    description: 'IaC framework to scan (terraform, cloudformation, kubernetes, helm, arm, etc.)'
+    required: true
+  
+  soft-fail:
+    description: 'Runs checks but always returns exit code 0. Set to true to prevent pipeline failure'
+    required: false
+    default: 'false'
+  
+  output-format:
+    description: 'Output format (cli, json, junitxml, github_failed_only, sarif)'
+    required: false
+    default: 'cli'
+  
+  output-file-path:
+    description: 'Path to save the output file'
+    required: false
+    default: 'checkov-results'
+  
+  skip-check:
+    description: 'Comma-separated list of check IDs to skip (e.g., CKV_AWS_1,CKV_AWS_2)'
+    required: false
+    default: ''
+  
+  compact:
+    description: 'Compact output (only failed checks)'
+    required: false
+    default: 'false'
+  
+  quiet:
+    description: 'Quiet mode, only display failed checks'
+    required: false
+    default: 'false'
+  
+  download-external-modules:
+    description: 'Download external Terraform modules'
+    required: false
+    default: 'true'
+  
+  checkov-version:
+    description: 'Checkov version to use (e.g., 2.3.123 or latest)'
+    required: false
+    default: 'latest'
+  
+  baseline:
+    description: 'Path to a baseline file to compare against'
+    required: false
+    default: ''
+
+outputs:
+  exit-code:
+    description: 'Exit code from Checkov scan'
+    value: ${{ steps.checkov.outputs.exit-code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    
+    - name: Install Checkov
+      shell: bash
+      run: |
+        CHECKOV_VERSION='${{ inputs.checkov-version }}'
+        if [ "$CHECKOV_VERSION" = "latest" ]; then
+          python -m pip install checkov
+        else
+          # Allow only typical version characters to avoid shell injection
+          if ! [[ "$CHECKOV_VERSION" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid checkov-version input: '$CHECKOV_VERSION'" >&2
+            exit 1
+          fi
+          python -m pip install "checkov==$CHECKOV_VERSION"
+        fi
+    
+    - name: Run Checkov Scan
+      id: checkov
+      shell: bash
+      run: |
+        set +e  # Don't exit on error
+        
+        # Build Checkov command as an array to avoid command injection and handle spaces safely
+        CHECKOV_ARGS=( -d "${{ inputs.directory }}" --framework "${{ inputs.framework }}" )
+        
+        # Add optional parameters
+        if [ "${{ inputs.soft-fail }}" == "true" ]; then
+          CHECKOV_ARGS+=( "--soft-fail" )
+        fi
+        
+        if [ -n "${{ inputs.skip-check }}" ]; then
+          CHECKOV_ARGS+=( "--skip-check" "${{ inputs.skip-check }}" )
+        fi
+        
+        if [ "${{ inputs.compact }}" == "true" ]; then
+          CHECKOV_ARGS+=( "--compact" )
+        fi
+        
+        if [ "${{ inputs.quiet }}" == "true" ]; then
+          CHECKOV_ARGS+=( "--quiet" )
+        fi
+        
+        if [ "${{ inputs.download-external-modules }}" == "true" ]; then
+          CHECKOV_ARGS+=( "--download-external-modules" "true" )
+        fi
+        
+        if [ -n "${{ inputs.baseline }}" ]; then
+          CHECKOV_ARGS+=( "--baseline" "${{ inputs.baseline }}" )
+        fi
+        
+        # Add output format
+        CHECKOV_ARGS+=( -o "${{ inputs.output-format }}" )
+        
+        # Add output file if not cli format
+        if [ "${{ inputs.output-format }}" != "cli" ]; then
+          CHECKOV_ARGS+=( "--output-file-path" "${{ inputs.output-file-path }}" )
+        fi
+        
+        # Run Checkov
+        echo "Running: checkov ${CHECKOV_ARGS[*]}"
+        checkov "${CHECKOV_ARGS[@]}"
+        EXIT_CODE=$?
+        
+        echo "exit-code=$EXIT_CODE" >> $GITHUB_OUTPUT
+        echo "Checkov scan completed with exit code: $EXIT_CODE"
+        
+        # Exit with the actual code unless soft-fail is enabled
+        if [ "${{ inputs.soft-fail }}" == "true" ]; then
+          exit 0
+        else
+          exit $EXIT_CODE
+        fi
+    
+    - name: Debug - List generated files
+      if: always()
+      shell: bash
+      run: |
+        echo "Current directory: $(pwd)"
+        echo "Looking for files matching: ${{ inputs.output-file-path }}*"
+        ls -la ${{ inputs.output-file-path }}* 2>/dev/null || echo "No files found matching ${{ inputs.output-file-path }}*"
+        echo ""
+        echo "All checkov-results files:"
+        find . -name "checkov-results*" -type f 2>/dev/null || echo "No checkov-results files found"
+        echo ""
+        echo "SARIF file check:"
+        if [ -f "${{ inputs.output-file-path }}/results_sarif.sarif" ]; then
+          echo "✓ SARIF file exists: ${{ inputs.output-file-path }}/results_sarif.sarif"
+          ls -lh "${{ inputs.output-file-path }}/results_sarif.sarif"
+        else
+          echo "✗ SARIF file NOT found: ${{ inputs.output-file-path }}/results_sarif.sarif"
+        fi
+
+      
+    - name: Upload Checkov Results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: checkov-results-${{ inputs.framework }}
+        path: |
+          ${{ inputs.output-file-path }}*
+          checkov-results*
+        retention-days: 30
+        if-no-files-found: ignore
+    
+    - name: Upload SARIF file
+      if: always() && inputs.output-format == 'sarif'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.output-file-path }}/results_sarif.sarif

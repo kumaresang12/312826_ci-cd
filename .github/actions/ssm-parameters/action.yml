@@ -1,0 +1,129 @@
+# =============================================================================
+# SSM Parameters - Composite Action
+# =============================================================================
+# Retrieves multiple SSM parameters and exports them as outputs.
+# 
+# This action simplifies reading configuration from SSM Parameter Store,
+# which is the central configuration source for downstream modules.
+#
+# Usage:
+#   - uses: ./.github/actions/ssm-parameters
+#     id: ssm
+#     with:
+#       environment: 'devops03'
+#       parameters: |
+#         eks_cluster_name=/riai/eks/cluster_name
+#         aurora_endpoint=/riai/aurora/endpoint
+#         vpc_id=/riai/vpc/id
+#
+#   # Access outputs:
+#   - run: echo "Cluster: ${{ steps.ssm.outputs.eks_cluster_name }}"
+#
+# Documentation:
+#   - Reusable Actions Guide: .github/docs/reusable-actions.md
+# =============================================================================
+
+name: 'SSM Parameters'
+description: 'Retrieve SSM parameters and export as outputs'
+
+inputs:
+  environment:
+    description: 'Target environment name for SSM parameter prefix'
+    required: true
+  
+  parameters:
+    description: |
+      Newline-separated list of parameters to retrieve.
+      Format: output_name=ssm_path (relative to /{environment} prefix)
+      Example:
+        eks_cluster_name=/riai/eks/cluster_name
+        vpc_id=/riai/vpc/id
+    required: true
+  
+  fail-on-missing:
+    description: 'Whether to fail if a parameter is not found'
+    required: false
+    default: 'true'
+
+outputs:
+  # Dynamic outputs are set in the script based on input parameters
+  # Common outputs:
+  eks_cluster_name:
+    description: 'EKS cluster name (if requested)'
+    value: ${{ steps.read.outputs.eks_cluster_name }}
+  
+  eks_cluster_endpoint:
+    description: 'EKS cluster endpoint (if requested)'
+    value: ${{ steps.read.outputs.eks_cluster_endpoint }}
+  
+  aurora_endpoint:
+    description: 'Aurora endpoint (if requested)'
+    value: ${{ steps.read.outputs.aurora_endpoint }}
+  
+  vpc_id:
+    description: 'VPC ID (if requested)'
+    value: ${{ steps.read.outputs.vpc_id }}
+  
+  alb_https_listener_arn:
+    description: 'ALB HTTPS listener ARN (if requested)'
+    value: ${{ steps.read.outputs.alb_https_listener_arn }}
+  
+  domain_name:
+    description: 'Domain name (if requested)'
+    value: ${{ steps.read.outputs.domain_name }}
+  
+  base_url:
+    description: 'Base URL (if requested)'
+    value: ${{ steps.read.outputs.base_url }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Read SSM Parameters
+      id: read
+      shell: bash
+      run: |
+        ENVIRONMENT="${{ inputs.environment }}"
+        FAIL_ON_MISSING="${{ inputs.fail-on-missing }}"
+        
+        echo "📋 Reading SSM parameters for environment: ${ENVIRONMENT}"
+        
+        # Process each parameter line
+        while IFS= read -r line; do
+          # Skip empty lines
+          if [ -z "$line" ]; then
+            continue
+          fi
+          
+          # Parse output_name=ssm_path
+          OUTPUT_NAME=$(echo "$line" | cut -d'=' -f1 | xargs)
+          SSM_PATH=$(echo "$line" | cut -d'=' -f2- | xargs)
+          
+          # Construct full SSM path with environment prefix
+          FULL_PATH="/${ENVIRONMENT}${SSM_PATH}"
+          
+          echo "   Reading: ${OUTPUT_NAME} from ${FULL_PATH}"
+          
+          # Get parameter value
+          VALUE=$(aws ssm get-parameter \
+            --name "${FULL_PATH}" \
+            --query 'Parameter.Value' \
+            --output text 2>/dev/null || echo "")
+          
+          if [ -z "$VALUE" ]; then
+            if [ "$FAIL_ON_MISSING" == "true" ]; then
+              echo "❌ ERROR: Parameter not found: ${FULL_PATH}"
+              exit 1
+            else
+              echo "   ⚠️ Parameter not found: ${FULL_PATH} (continuing...)"
+              continue
+            fi
+          fi
+          
+          # Export as output
+          echo "${OUTPUT_NAME}=${VALUE}" >> $GITHUB_OUTPUT
+          echo "   ✅ ${OUTPUT_NAME}: ${VALUE}"
+          
+        done <<< "${{ inputs.parameters }}"
+        
+        echo "✅ SSM parameters retrieved successfully"

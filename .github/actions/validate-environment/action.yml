@@ -1,0 +1,101 @@
+# =============================================================================
+# Validate Environment - Composite Action
+# =============================================================================
+# Validates that a GitHub Environment exists and is properly configured.
+# 
+# This action provides consistent environment validation across all workflows,
+# with helpful error messages guiding users to configure missing resources.
+#
+# Usage:
+#   - uses: ./.github/actions/validate-environment
+#     with:
+#       environment: 'devops03'
+#       github-token: ${{ secrets.GITHUB_TOKEN }}
+#       required-ssm-parameters: |
+#         /${{ inputs.environment }}/riai/eks/cluster_name
+#         /${{ inputs.environment }}/riai/vpc/id
+#
+# Documentation:
+#   - Reusable Actions Guide: .github/docs/reusable-actions.md
+#   - Environment Setup: .github/docs/github-environment-setup.md
+# =============================================================================
+
+name: 'Validate Environment'
+description: 'Validate GitHub Environment exists and is properly configured'
+
+inputs:
+  environment:
+    description: 'Target environment name to validate'
+    required: true
+  
+  github-token:
+    description: 'GitHub token for API calls'
+    required: true
+  
+  required-ssm-parameters:
+    description: 'Newline-separated list of required SSM parameters (for documentation only)'
+    required: false
+    default: ''
+  
+  module-name:
+    description: 'Name of the module being deployed (for error message context)'
+    required: false
+    default: ''
+
+outputs:
+  valid:
+    description: 'Whether the environment is valid'
+    value: ${{ steps.validate.outputs.valid }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Check Environment Exists
+      id: validate
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        MODULE_NAME: ${{ inputs.module-name }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GITHUB_REPO: ${{ github.repository }}
+      run: |
+        echo "Checking if environment '${ENVIRONMENT}' exists..."
+        
+        response=$(curl -s -w "\n%{http_code}" \
+          -H "Authorization: Bearer ${GH_TOKEN}" \
+          -H "Accept: application/vnd.github+json" \
+          "https://api.github.com/repos/${GITHUB_REPO}/environments/${ENVIRONMENT}")
+        
+        http_code=$(echo "$response" | tail -n1)
+        
+        if [ "$http_code" != "200" ]; then
+          echo "❌ ERROR: Environment '${ENVIRONMENT}' does not exist in GitHub repository settings."
+          echo ""
+          echo "Please create the environment at:"
+          echo "https://github.com/${GITHUB_REPO}/settings/environments"
+          echo ""
+          echo "Required environment variables for '${ENVIRONMENT}':"
+          echo "  - AWS_ACCOUNT_ID (AWS Account ID for OIDC role derivation)"
+          echo "  - AWS_ACCOUNT_TYPE (sandbox or engineering)"
+          echo "  - AWS_REGION"
+          echo "  - ENVIRONMENT_TYPE (sandbox, development, test, performance, or production)"
+          echo "  - CLIENT_ID"
+          echo "  - PRODUCT (common, tools, connectors, etc.)"
+          echo "  - OWNER (SRE, PE, etc.)"
+          
+          if [ -n "${{ inputs.required-ssm-parameters }}" ]; then
+            echo ""
+            echo "Note: The following SSM parameters are required by this module:"
+            echo "${{ inputs.required-ssm-parameters }}" | while read -r param; do
+              if [ -n "$param" ]; then
+                echo "  ${param}"
+              fi
+            done
+          fi
+          
+          echo "valid=false" >> $GITHUB_OUTPUT
+          exit 1
+        fi
+        
+        echo "✅ Environment '${ENVIRONMENT}' exists and is valid."
+        echo "valid=true" >> $GITHUB_OUTPUT
