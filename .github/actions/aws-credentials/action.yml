@@ -1,0 +1,211 @@
+# =============================================================================
+# AWS Credentials Resolution - Composite Action
+# =============================================================================
+# Resolves AWS credentials dynamically based on account name.
+# Supports both OIDC (preferred) and static credentials (IAM bootstrap only).
+#
+# Naming Convention:
+#   Repository Variables:
+#     - AWS_<ACCOUNT_NAME>_ACCOUNT_ID (e.g., AWS_SANDBOX_ACCOUNT_ID)
+#     - AWS_<ACCOUNT_NAME>_ALB_CERTIFICATE_ARN
+#     - OT_BACKEND_BUCKET_<ACCOUNT_NAME>
+#     - AWS_HUB_ACCOUNT_ID, AWS_HUB_REGION (Hub account)
+#
+#   Repository Secrets:
+#     - AWS_<ACCOUNT_NAME>_ACCESS_KEY_ID (only for IAM bootstrap)
+#     - AWS_<ACCOUNT_NAME>_SECRET_ACCESS_KEY (only for IAM bootstrap)
+#     - AWS_HUB_ACCESS_KEY_ID, AWS_HUB_SECRET_ACCESS_KEY (permanent)
+#
+#   Environment Variables:
+#     - AWS_ACCOUNT_NAME (value can be any case, normalized to uppercase)
+#     - AWS_REGION
+#
+# Usage:
+#   # OIDC authentication (preferred for all deployments)
+#   - uses: ./.github/actions/aws-credentials
+#     with:
+#       account-name: ${{ vars.AWS_ACCOUNT_NAME }}
+#       aws-region: ${{ vars.AWS_REGION }}
+#       mode: oidc
+#
+#   # Static credentials (only for IAM bootstrap)
+#   - uses: ./.github/actions/aws-credentials
+#     with:
+#       account-name: SANDBOX
+#       aws-region: eu-west-1
+#       mode: static
+#       access-key-id: ${{ secrets.AWS_SANDBOX_ACCESS_KEY_ID }}
+#       secret-access-key: ${{ secrets.AWS_SANDBOX_SECRET_ACCESS_KEY }}
+# =============================================================================
+
+name: 'AWS Credentials Resolution'
+description: 'Resolve and configure AWS credentials based on account name'
+
+inputs:
+  account-name:
+    description: 'AWS account name (SANDBOX, ENGINEERING, PRODUCTION, HUB). Will be normalized to uppercase.'
+    required: true
+
+  aws-region:
+    description: 'AWS region to configure'
+    required: true
+
+  mode:
+    description: 'Authentication mode: oidc (default) or static'
+    required: false
+    default: 'oidc'
+
+  aws-account-id:
+    description: 'AWS Account ID (for OIDC mode). If not provided, derived from AWS_<ACCOUNT_NAME>_ACCOUNT_ID variable.'
+    required: false
+    default: ''
+
+  role-name:
+    description: 'IAM role name for OIDC (default: github-actions-deploy)'
+    required: false
+    default: 'github-actions-deploy'
+
+  access-key-id:
+    description: 'AWS Access Key ID (for static mode only)'
+    required: false
+    default: ''
+
+  secret-access-key:
+    description: 'AWS Secret Access Key (for static mode only)'
+    required: false
+    default: ''
+
+  environment:
+    description: 'Environment name for session naming (e.g., devops03, prod01)'
+    required: false
+    default: ''
+
+  role-duration-seconds:
+    description: 'Duration for the assumed role session (default: 3600)'
+    required: false
+    default: '3600'
+
+outputs:
+  account-name-upper:
+    description: 'The account name normalized to uppercase'
+    value: ${{ steps.normalize.outputs.account_name_upper }}
+
+  aws-account-id:
+    description: 'The AWS Account ID'
+    value: ${{ steps.resolve.outputs.aws_account_id }}
+
+  role-arn:
+    description: 'The IAM role ARN (OIDC mode only)'
+    value: ${{ steps.resolve.outputs.role_arn }}
+
+  backend-bucket-var:
+    description: 'The variable name for backend bucket (OT_BACKEND_BUCKET_<ACCOUNT>)'
+    value: ${{ steps.normalize.outputs.backend_bucket_var }}
+
+runs:
+  using: 'composite'
+  steps:
+    # =========================================================================
+    # Step 1: Normalize Account Name to Uppercase
+    # =========================================================================
+    - name: Normalize Account Name
+      id: normalize
+      shell: bash
+      run: |
+        ACCOUNT_NAME="${{ inputs.account-name }}"
+        ACCOUNT_NAME_UPPER=$(echo "$ACCOUNT_NAME" | tr '[:lower:]' '[:upper:]')
+        
+        echo "account_name_upper=${ACCOUNT_NAME_UPPER}" >> $GITHUB_OUTPUT
+        echo "backend_bucket_var=OT_BACKEND_BUCKET_${ACCOUNT_NAME_UPPER}" >> $GITHUB_OUTPUT
+        echo "account_id_var=AWS_${ACCOUNT_NAME_UPPER}_ACCOUNT_ID" >> $GITHUB_OUTPUT
+        
+        echo "📋 Account Name Normalization:"
+        echo "   Input: ${ACCOUNT_NAME}"
+        echo "   Normalized: ${ACCOUNT_NAME_UPPER}"
+
+    # =========================================================================
+    # Step 2: Resolve AWS Account ID and Role ARN
+    # =========================================================================
+    - name: Resolve AWS Account ID
+      id: resolve
+      shell: bash
+      run: |
+        MODE="${{ inputs.mode }}"
+        ACCOUNT_NAME_UPPER="${{ steps.normalize.outputs.account_name_upper }}"
+        AWS_ACCOUNT_ID="${{ inputs.aws-account-id }}"
+        ROLE_NAME="${{ inputs.role-name }}"
+        
+        # If AWS Account ID not provided, it should be passed from the workflow
+        if [ -z "$AWS_ACCOUNT_ID" ]; then
+          echo "❌ ERROR: aws-account-id input is required."
+          echo "   Define a repository variable named AWS_<ACCOUNT>_ACCOUNT_ID and pass it as the aws-account-id input from your workflow (e.g. aws-account-id: \${{ vars.AWS_<ACCOUNT>_ACCOUNT_ID }})."
+          exit 1
+        fi
+        
+        # Construct Role ARN for OIDC mode
+        ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/${ROLE_NAME}"
+        
+        echo "aws_account_id=${AWS_ACCOUNT_ID}" >> $GITHUB_OUTPUT
+        echo "role_arn=${ROLE_ARN}" >> $GITHUB_OUTPUT
+        
+        echo "📋 AWS Credentials Resolution:"
+        echo "   Account Name: ${ACCOUNT_NAME_UPPER}"
+        echo "   Account ID: ${AWS_ACCOUNT_ID}"
+        echo "   Mode: ${MODE}"
+        if [ "$MODE" == "oidc" ]; then
+          echo "   Role ARN: ${ROLE_ARN}"
+        fi
+
+    # =========================================================================
+    # Step 3: Configure AWS Credentials (OIDC Mode)
+    # =========================================================================
+    - name: Determine Session Name
+      if: inputs.mode == 'oidc'
+      id: session
+      shell: bash
+      run: |
+        ENVIRONMENT="${{ inputs.environment }}"
+        ACCOUNT_NAME="${{ steps.normalize.outputs.account_name_upper }}"
+        REPO_NAME=$(echo "${{ github.repository }}" | sed 's/.*\///')
+        
+        if [ -n "$ENVIRONMENT" ]; then
+          SESSION_NAME="GHA-${ENVIRONMENT}-${REPO_NAME}-${{ github.run_id }}"
+        else
+          SESSION_NAME="GHA-${ACCOUNT_NAME}-${REPO_NAME}-${{ github.run_id }}"
+        fi
+        
+        # Truncate to 64 chars (AWS limit)
+        SESSION_NAME="${SESSION_NAME:0:64}"
+        echo "session_name=${SESSION_NAME}" >> $GITHUB_OUTPUT
+        echo "🔐 Session Name: ${SESSION_NAME}"
+
+    - name: Configure AWS Credentials (OIDC)
+      if: inputs.mode == 'oidc'
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ steps.resolve.outputs.role_arn }}
+        role-session-name: ${{ steps.session.outputs.session_name }}
+        role-duration-seconds: ${{ inputs.role-duration-seconds }}
+        aws-region: ${{ inputs.aws-region }}
+
+    # =========================================================================
+    # Step 4: Configure AWS Credentials (Static Mode - IAM Bootstrap Only)
+    # =========================================================================
+    - name: Configure AWS Credentials (Static)
+      if: inputs.mode == 'static'
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ inputs.access-key-id }}
+        aws-secret-access-key: ${{ inputs.secret-access-key }}
+        aws-region: ${{ inputs.aws-region }}
+
+    # =========================================================================
+    # Step 5: Verify AWS Access
+    # =========================================================================
+    - name: Verify AWS Access
+      shell: bash
+      run: |
+        echo "✅ AWS Authentication Successful"
+        echo ""
+        echo "📋 Caller Identity:"
+        aws sts get-caller-identity --output table

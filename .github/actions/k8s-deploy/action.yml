@@ -1,0 +1,290 @@
+# =============================================================================
+# Kubernetes Deployment - Composite Action
+# =============================================================================
+# Deploys applications to Kubernetes clusters using kubectl or kustomize.
+# Supports image replacement, environment-specific configurations, and rollback.
+#
+# This action is designed to be called from application repositories
+# within the same GitHub organization.
+#
+# Prerequisites:
+# 1. AWS credentials must be configured (use aws-oidc-auth action)
+# 2. EKS access must be set up (use setup-eks-access action)
+#
+# Usage from another repository:
+#   - uses: your-org/312826_Infrastructure/.github/actions/k8s-deploy@main
+#     with:
+#       manifests-path: k8s/
+#       namespace: my-app
+#       image: 123456789.dkr.ecr.us-east-1.amazonaws.com/my-app:v1.0.0
+#
+# Documentation:
+#   - Reusable Actions Guide: .github/docs/reusable-actions.md
+# =============================================================================
+
+name: 'Kubernetes Deploy'
+description: 'Deploy application to Kubernetes cluster using kubectl/kustomize'
+
+inputs:
+  manifests-path:
+    description: 'Path to Kubernetes manifests directory'
+    required: true
+    default: 'k8s/'
+  
+  namespace:
+    description: 'Kubernetes namespace for deployment'
+    required: true
+  
+  image:
+    description: 'Full container image URI with tag to deploy'
+    required: true
+  
+  image-placeholder:
+    description: 'Placeholder string in manifests to replace with actual image'
+    required: false
+    default: 'IMAGE_PLACEHOLDER'
+  
+  deployment-name:
+    description: 'Name of the Deployment resource (for rollout status)'
+    required: false
+    default: ''
+  
+  use-kustomize:
+    description: 'Use kustomize for manifest generation'
+    required: false
+    default: 'true'
+  
+  kustomize-overlay:
+    description: 'Kustomize overlay path (relative to manifests-path)'
+    required: false
+    default: ''
+  
+  additional-args:
+    description: 'Additional kubectl apply arguments'
+    required: false
+    default: ''
+  
+  dry-run:
+    description: 'Perform dry-run only (no actual deployment)'
+    required: false
+    default: 'false'
+  
+  wait-for-rollout:
+    description: 'Wait for deployment rollout to complete'
+    required: false
+    default: 'true'
+  
+  rollout-timeout:
+    description: 'Timeout for rollout wait (e.g., 5m, 300s)'
+    required: false
+    default: '5m'
+  
+  create-namespace:
+    description: 'Create namespace if it does not exist'
+    required: false
+    default: 'true'
+  
+  environment-config:
+    description: 'Environment-specific config values as KEY=VALUE pairs (one per line)'
+    required: false
+    default: ''
+
+outputs:
+  result:
+    description: 'Deployment result (success/failure)'
+    value: ${{ steps.deploy.outputs.result }}
+  
+  deployed-image:
+    description: 'The image that was deployed'
+    value: ${{ inputs.image }}
+  
+  rollout-status:
+    description: 'Rollout status message'
+    value: ${{ steps.rollout.outputs.status }}
+
+runs:
+  using: 'composite'
+  steps:
+    # =========================================================================
+    # Step 1: Verify kubectl access
+    # =========================================================================
+    - name: Verify kubectl Access
+      shell: bash
+      run: |
+        echo "🔍 Verifying kubectl access..."
+        kubectl cluster-info
+        echo "✅ kubectl access verified"
+
+    # =========================================================================
+    # Step 2: Create namespace if needed
+    # =========================================================================
+    - name: Create Namespace
+      if: inputs.create-namespace == 'true'
+      shell: bash
+      run: |
+        NAMESPACE="${{ inputs.namespace }}"
+        
+        if ! kubectl get namespace "${NAMESPACE}" 2>/dev/null; then
+          echo "📦 Creating namespace: ${NAMESPACE}"
+          kubectl create namespace "${NAMESPACE}"
+          
+          # Add standard labels
+          kubectl label namespace "${NAMESPACE}" \
+            app.kubernetes.io/managed-by=github-actions \
+            --overwrite
+          echo "✅ Namespace created"
+        else
+          echo "✅ Namespace already exists"
+        fi
+
+    # =========================================================================
+    # Step 3: Prepare manifests
+    # =========================================================================
+    - name: Prepare Manifests
+      id: prepare
+      shell: bash
+      run: |
+        MANIFESTS_PATH="${{ inputs.manifests-path }}"
+        IMAGE="${{ inputs.image }}"
+        PLACEHOLDER="${{ inputs.image-placeholder }}"
+        USE_KUSTOMIZE="${{ inputs.use-kustomize }}"
+        OVERLAY="${{ inputs.kustomize-overlay }}"
+        
+        # Create temp directory for processed manifests
+        PROCESSED_DIR=$(mktemp -d)
+        echo "processed_dir=${PROCESSED_DIR}" >> $GITHUB_OUTPUT
+        
+        if [ "${USE_KUSTOMIZE}" == "true" ]; then
+          # Determine kustomization path
+          if [ -n "${OVERLAY}" ]; then
+            KUSTOMIZE_PATH="${MANIFESTS_PATH}/${OVERLAY}"
+          else
+            KUSTOMIZE_PATH="${MANIFESTS_PATH}"
+          fi
+          
+          echo "📋 Generating manifests with kustomize..."
+          echo "   Path: ${KUSTOMIZE_PATH}"
+          echo "   Image: ${IMAGE}"
+          echo "   Placeholder: ${PLACEHOLDER}"
+          
+          # Generate manifests with kustomize
+          kubectl kustomize "${KUSTOMIZE_PATH}" > "${PROCESSED_DIR}/manifests_raw.yaml"
+          
+          echo "📄 Raw kustomize output (image lines):"
+          grep -E "^\s*image:" "${PROCESSED_DIR}/manifests_raw.yaml" || echo "No image lines found"
+          
+          # Replace image reference - handle indentation and optional whitespace around the colon
+          # Match lines like "  image: PLACEHOLDER" or "image : PLACEHOLDER:tag" and preserve the prefix
+          sed -E "s|(^[[:space:]]*image[[:space:]]*:[[:space:]]*)${PLACEHOLDER}(:[^[:space:]]*)?|\\1${IMAGE}|g" \
+            "${PROCESSED_DIR}/manifests_raw.yaml" > "${PROCESSED_DIR}/manifests.yaml"
+          
+          # Validate that at least one image reference was updated
+          if ! grep -q "${IMAGE}" "${PROCESSED_DIR}/manifests.yaml"; then
+            echo "❌ Failed to replace image placeholder '${PLACEHOLDER}' with '${IMAGE}' in kustomize output."
+            echo "   Please ensure your manifests use the expected placeholder and format (image: ${PLACEHOLDER})."
+            exit 1
+          fi
+          
+          echo "📄 Processed manifests (image lines):"
+          grep -E "^\s*image:" "${PROCESSED_DIR}/manifests.yaml" || echo "No image lines found"
+        else
+          echo "📋 Processing raw manifests..."
+          
+          # Copy and process manifests
+          for f in "${MANIFESTS_PATH}"/*.yaml "${MANIFESTS_PATH}"/*.yml; do
+            if [ -f "$f" ]; then
+              sed "s|${PLACEHOLDER}|${IMAGE}|g" "$f" >> "${PROCESSED_DIR}/manifests.yaml"
+              echo "---" >> "${PROCESSED_DIR}/manifests.yaml"
+            fi
+          done
+        fi
+        
+        # Apply environment-specific config
+        if [ -n "${{ inputs.environment-config }}" ]; then
+          echo "📝 Applying environment configuration..."
+          while IFS='=' read -r key value; do
+            if [ -n "$key" ] && [ -n "$value" ]; then
+              sed -i "s|\${${key}}|${value}|g" "${PROCESSED_DIR}/manifests.yaml"
+            fi
+          done <<< "${{ inputs.environment-config }}"
+        fi
+        
+        echo "📄 Processed manifests:"
+        cat "${PROCESSED_DIR}/manifests.yaml"
+
+    # =========================================================================
+    # Step 4: Deploy to Kubernetes
+    # =========================================================================
+    - name: Deploy
+      id: deploy
+      shell: bash
+      run: |
+        PROCESSED_DIR="${{ steps.prepare.outputs.processed_dir }}"
+        NAMESPACE="${{ inputs.namespace }}"
+        DRY_RUN="${{ inputs.dry-run }}"
+        ADDITIONAL_ARGS="${{ inputs.additional-args }}"
+        
+        DRY_RUN_FLAG=""
+        if [ "${DRY_RUN}" == "true" ]; then
+          DRY_RUN_FLAG="--dry-run=client"
+          echo "🔍 DRY RUN MODE - No changes will be applied"
+        fi
+        
+        echo "🚀 Deploying to namespace: ${NAMESPACE}"
+        
+        if kubectl apply -f "${PROCESSED_DIR}/manifests.yaml" \
+            --namespace "${NAMESPACE}" \
+            ${DRY_RUN_FLAG} \
+            ${ADDITIONAL_ARGS}; then
+          echo "result=success" >> $GITHUB_OUTPUT
+          echo "✅ Deployment applied successfully"
+        else
+          echo "result=failure" >> $GITHUB_OUTPUT
+          echo "❌ Deployment failed"
+          exit 1
+        fi
+
+    # =========================================================================
+    # Step 5: Wait for rollout
+    # =========================================================================
+    - name: Wait for Rollout
+      id: rollout
+      if: inputs.wait-for-rollout == 'true' && inputs.dry-run != 'true' && inputs.deployment-name != ''
+      shell: bash
+      run: |
+        NAMESPACE="${{ inputs.namespace }}"
+        DEPLOYMENT="${{ inputs.deployment-name }}"
+        TIMEOUT="${{ inputs.rollout-timeout }}"
+        
+        echo "⏳ Waiting for rollout of ${DEPLOYMENT}..."
+        
+        if kubectl rollout status deployment/${DEPLOYMENT} \
+            --namespace "${NAMESPACE}" \
+            --timeout="${TIMEOUT}"; then
+          echo "status=success" >> $GITHUB_OUTPUT
+          echo "✅ Rollout completed successfully"
+          
+          # Show deployment info
+          kubectl get deployment "${DEPLOYMENT}" -n "${NAMESPACE}" -o wide
+          kubectl get pods -n "${NAMESPACE}" -l app.kubernetes.io/name="${DEPLOYMENT}" -o wide
+        else
+          echo "status=failure" >> $GITHUB_OUTPUT
+          echo "❌ Rollout failed or timed out"
+          
+          # Show debug info
+          kubectl describe deployment "${DEPLOYMENT}" -n "${NAMESPACE}"
+          kubectl get events -n "${NAMESPACE}" --sort-by='.lastTimestamp' | tail -20
+          exit 1
+        fi
+
+    # =========================================================================
+    # Step 6: Cleanup
+    # =========================================================================
+    - name: Cleanup
+      if: always()
+      shell: bash
+      run: |
+        PROCESSED_DIR="${{ steps.prepare.outputs.processed_dir }}"
+        if [ -d "${PROCESSED_DIR}" ]; then
+          rm -rf "${PROCESSED_DIR}"
+        fi

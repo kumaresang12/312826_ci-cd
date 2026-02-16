@@ -1,0 +1,85 @@
+name: 'Test & Lint (Python)'
+description: 'Run linting, type checking, and tests with coverage for Python projects.'
+author: 'RIAI-SRE Team'
+
+inputs:
+  python-version:
+    description: 'Python version to use'
+    required: false
+    default: '3.11'
+  requirements-file:
+    description: 'Path to requirements.txt (ignored if install-method is editable or pep517)'
+    required: false
+    default: 'requirements.txt'
+  install-method:
+    description: 'Dependency install method: requirements, editable, or pep517'
+    required: false
+    default: 'requirements'
+  lint-paths:
+    description: 'Paths to lint (space-separated)'
+    required: false
+    default: 'app service middleware data tests'
+  coverage-threshold:
+    description: 'Coverage fail-under threshold (%)'
+    required: false
+    default: '80'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: 'pip'
+
+    - name: Install Dependencies
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        if [ "${{ inputs.install-method }}" = "requirements" ]; then
+          pip install -r "${{ inputs.requirements-file }}"
+        elif [ "${{ inputs.install-method }}" = "editable" ]; then
+          pip install -e ".[dev]"
+        elif [ "${{ inputs.install-method }}" = "pep517" ]; then
+          pip install .
+        else
+          echo "Unknown install-method: ${{ inputs.install-method }}" >&2
+          exit 1
+        fi
+        pip install ruff mypy pytest pytest-cov
+
+    - name: Run Linting
+      shell: bash
+      run: |
+        echo "Running ruff..."
+        ruff check ${{ inputs.lint-paths }} || echo "Linting completed with warnings"
+
+    - name: Run Type Checking
+      shell: bash
+      run: |
+        echo "Running mypy..."
+        mypy ${{ inputs.lint-paths }} --ignore-missing-imports || echo "Type checking completed with warnings"
+
+    - name: Run Tests with Coverage
+      shell: bash
+      run: |
+        echo "Running pytest with coverage..."
+        # Try to infer coverage targets from lint-paths, fallback to src/app/service/middleware/data
+        COV_TARGETS=""
+        for path in ${{ inputs.lint-paths }}; do
+          if [ -d "$path" ]; then
+            COV_TARGETS="$COV_TARGETS --cov=$path"
+          fi
+        done
+        if [ -z "$COV_TARGETS" ]; then
+          COV_TARGETS="--cov=app --cov=service --cov=middleware --cov=data"
+        fi
+        pytest $COV_TARGETS --cov-report=xml --cov-report=term-missing --cov-fail-under=${{ inputs.coverage-threshold }}
+
+    - name: Upload Coverage Report
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage-report
+        path: coverage.xml
+        retention-days: 7

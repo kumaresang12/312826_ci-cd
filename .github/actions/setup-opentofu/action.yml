@@ -1,0 +1,54 @@
+# =============================================================================
+# Setup OpenTofu - Composite Action
+# =============================================================================
+# Installs OpenTofu CLI with specified version and verifies installation.
+# 
+# This action standardizes OpenTofu installation across all workflows,
+# ensuring consistent tooling and reducing code duplication.
+#
+# Usage:
+#   - uses: ./.github/actions/setup-opentofu
+#     with:
+#       version: '1.10.6'  # Optional, defaults to 1.10.6
+#
+# Documentation:
+#   - Reusable Actions Guide: .github/docs/reusable-actions.md
+# =============================================================================
+
+name: 'Setup OpenTofu'
+description: 'Install and configure OpenTofu CLI'
+
+inputs:
+  version:
+    description: 'OpenTofu version to install'
+    required: false
+    default: '1.10.6'
+
+outputs:
+  version:
+    description: 'The installed OpenTofu version'
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install OpenTofu
+      id: install
+      shell: bash
+      run: |
+        VERSION="${{ inputs.version }}"
+        
+        echo "=> Installing OpenTofu v${VERSION}..."
+        
+        # Download and install OpenTofu
+        curl -sL "https://github.com/opentofu/opentofu/releases/download/v${VERSION}/tofu_${VERSION}_linux_amd64.zip" -o opentofu.zip
+        unzip -q opentofu.zip -d /tmp
+        sudo mv /tmp/tofu /usr/local/bin/
+        sudo chmod +x /usr/local/bin/tofu
+        rm -f opentofu.zip
+        
+        # Verify installation
+        INSTALLED_VERSION=$(tofu --version | head -n1 | cut -d' ' -f2)
+        echo "version=${INSTALLED_VERSION}" >> $GITHUB_OUTPUT
+        
+        echo "✅ OpenTofu ${INSTALLED_VERSION} installed successfully"

@@ -1,0 +1,159 @@
+# =============================================================================
+# Composite Action: Commit Outputs with Retry
+# =============================================================================
+# Commits output files to the repository with automatic retry and rebase
+# to handle concurrent pipeline commits. Each pipeline writes to its own
+# output file, so there should be no merge conflicts.
+# =============================================================================
+
+name: 'Commit Outputs with Retry'
+description: 'Commit output files with automatic pull/rebase and retry for concurrent pipelines'
+
+inputs:
+  commit_message:
+    description: 'The commit message'
+    required: true
+  file_pattern:
+    description: 'File pattern to commit (e.g., environments/devops01/outputs/*.yaml)'
+    required: true
+  max_retries:
+    description: 'Maximum number of retry attempts'
+    required: false
+    default: '5'
+  retry_delay:
+    description: 'Delay between retries in seconds'
+    required: false
+    default: '10'
+
+outputs:
+  committed:
+    description: 'Whether a commit was made (true/false)'
+    value: ${{ steps.commit.outputs.committed }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Commit and Push with Retry
+      id: commit
+      shell: bash
+      run: |
+        MAX_RETRIES=${{ inputs.max_retries }}
+        RETRY_DELAY=${{ inputs.retry_delay }}
+        FILE_PATTERN="${{ inputs.file_pattern }}"
+        COMMIT_MESSAGE="${{ inputs.commit_message }}"
+        
+        echo "============================================"
+        echo "Commit Outputs with Retry"
+        echo "============================================"
+        echo "File pattern: $FILE_PATTERN"
+        echo "Max retries: $MAX_RETRIES"
+        echo "============================================"
+        
+        # Configure git
+        git config --local user.name "github-actions[bot]"
+        git config --local user.email "github-actions[bot]@users.noreply.github.com"
+        
+        # Check if there are changes to commit
+        git add $FILE_PATTERN 2>/dev/null || true
+        
+        if git diff --staged --quiet; then
+          echo "✅ No changes to commit"
+          echo "committed=false" >> $GITHUB_OUTPUT
+          exit 0
+        fi
+        
+        echo "=> Changes detected, proceeding with commit..."
+        
+        # Get current branch
+        BRANCH=$(git rev-parse --abbrev-ref HEAD)
+        echo "Current branch: $BRANCH"
+        
+        for ((attempt=1; attempt<=MAX_RETRIES; attempt++)); do
+          echo ""
+          echo "=> Commit attempt $attempt/$MAX_RETRIES"
+          
+          # Fetch latest changes
+          echo "=> Fetching latest changes..."
+          git fetch origin "$BRANCH" --quiet
+          
+          # Try to rebase if we're behind
+          LOCAL_COMMIT=$(git rev-parse HEAD)
+          REMOTE_COMMIT=$(git rev-parse "origin/$BRANCH" 2>/dev/null || echo "$LOCAL_COMMIT")
+          
+          if [ "$LOCAL_COMMIT" != "$REMOTE_COMMIT" ]; then
+            echo "=> Local branch is behind, rebasing..."
+            
+            # Stash any uncommitted changes (staged files)
+            git stash --include-untracked --quiet 2>/dev/null || true
+            
+            # Pull with rebase
+            if git pull --rebase origin "$BRANCH" --quiet 2>/dev/null; then
+              echo "✅ Rebase successful"
+            else
+              echo "⚠️ Rebase failed, trying reset..."
+              git rebase --abort 2>/dev/null || true
+              git reset --hard "origin/$BRANCH" --quiet
+            fi
+            
+            # Restore stashed changes
+            git stash pop --quiet 2>/dev/null || true
+            
+            # Re-add the files after rebase
+            git add $FILE_PATTERN 2>/dev/null || true
+            
+            # Check again if there are changes (might have been committed by another pipeline)
+            if git diff --staged --quiet; then
+              echo "✅ Changes already present in remote (committed by another pipeline)"
+              echo "committed=false" >> $GITHUB_OUTPUT
+              exit 0
+            fi
+          fi
+          
+          # Create the commit
+          echo "=> Creating commit..."
+          git commit -m "$COMMIT_MESSAGE" --quiet 2>/dev/null || {
+            echo "⚠️ Nothing to commit (changes may have been committed already)"
+            echo "committed=false" >> $GITHUB_OUTPUT
+            exit 0
+          }
+          
+          # Try to push
+          echo "=> Pushing to origin/$BRANCH..."
+          if git push origin "$BRANCH" 2>&1; then
+            echo "✅ Push successful!"
+            echo "committed=true" >> $GITHUB_OUTPUT
+            exit 0
+          else
+            echo "⚠️ Push failed, will retry..."
+            
+            # Reset the commit so we can retry
+            git reset --soft HEAD~1 2>/dev/null || true
+            
+            if [ $attempt -lt $MAX_RETRIES ]; then
+              # Add some jitter to avoid thundering herd
+              JITTER=$((RANDOM % 5))
+              SLEEP_TIME=$((RETRY_DELAY + JITTER))
+              echo "=> Waiting ${SLEEP_TIME}s before retry..."
+              sleep $SLEEP_TIME
+            fi
+          fi
+        done
+        
+        echo "❌ ERROR: Failed to push after $MAX_RETRIES attempts"
+        echo "=> Attempting force push as last resort..."
+        
+        # Last resort: force push (safe because each pipeline writes to its own file)
+        git add $FILE_PATTERN 2>/dev/null || true
+        if ! git diff --staged --quiet; then
+          git commit -m "$COMMIT_MESSAGE" --quiet
+          if git push origin "$BRANCH" --force-with-lease 2>&1; then
+            echo "✅ Force push successful!"
+            echo "committed=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+        fi
+        
+        echo "❌ ERROR: All commit attempts failed"
+        echo "committed=false" >> $GITHUB_OUTPUT
+        # Don't fail the workflow for commit issues
+        exit 0

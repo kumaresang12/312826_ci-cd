@@ -1,0 +1,253 @@
+# =============================================================================
+# Docker Build and Push to ECR - Composite Action
+# =============================================================================
+# Builds a Docker image and pushes it to Amazon ECR.
+# Supports multi-platform builds, caching, and semantic versioning.
+#
+# This action is designed to be called from application repositories
+# within the same GitHub organization.
+#
+# Prerequisites:
+# 1. AWS credentials must already be configured (use aws-oidc-auth action)
+# 2. ECR repository must exist (or enable auto-create)
+#
+# Usage from another repository:
+#   - uses: your-org/312826_Infrastructure/.github/actions/docker-build-push-ecr@main
+#     with:
+#       ecr-repository: my-app
+#       aws-region: us-east-1
+#       image-tag: ${{ github.sha }}
+#
+# Documentation:
+#   - Reusable Actions Guide: .github/docs/reusable-actions.md
+# =============================================================================
+
+name: 'Docker Build and Push to ECR'
+description: 'Build Docker image and push to Amazon ECR with caching and multi-platform support'
+
+inputs:
+  ecr-repository:
+    description: 'ECR repository name (will be created with environment prefix if not exists)'
+    required: true
+  
+  aws-region:
+    description: 'AWS region for ECR'
+    required: true
+    default: 'us-east-1'
+  
+  aws-account-id:
+    description: 'AWS Account ID for ECR registry. If not provided, derived from current credentials.'
+    required: false
+    default: ''
+  
+  dockerfile:
+    description: 'Path to Dockerfile'
+    required: false
+    default: 'Dockerfile'
+  
+  context:
+    description: 'Docker build context path'
+    required: false
+    default: '.'
+  
+  build-args:
+    description: 'Docker build arguments (one per line: KEY=VALUE)'
+    required: false
+    default: ''
+  
+  target:
+    description: 'Docker build target stage'
+    required: false
+    default: ''
+  
+  image-tag:
+    description: 'Primary image tag (default: git SHA)'
+    required: false
+    default: ''
+  
+  additional-tags:
+    description: 'Additional image tags (one per line)'
+    required: false
+    default: ''
+  
+  platforms:
+    description: 'Target platforms for multi-platform build (comma-separated)'
+    required: false
+    default: 'linux/amd64'
+  
+  push:
+    description: 'Whether to push the image to ECR'
+    required: false
+    default: 'true'
+  
+  cache-from:
+    description: 'Enable cache from ECR (type=registry)'
+    required: false
+    default: 'true'
+  
+  create-repository:
+    description: 'Create ECR repository if it does not exist'
+    required: false
+    default: 'true'
+
+outputs:
+  image-uri:
+    description: 'Full ECR image URI with tag'
+    value: ${{ steps.output.outputs.image_uri }}
+  
+  image-digest:
+    description: 'Docker image digest'
+    value: ${{ steps.build.outputs.digest }}
+  
+  ecr-registry:
+    description: 'ECR registry URL'
+    value: ${{ steps.ecr-login.outputs.registry }}
+  
+  metadata:
+    description: 'Docker build metadata JSON'
+    value: ${{ steps.meta.outputs.json }}
+
+runs:
+  using: 'composite'
+  steps:
+    # =========================================================================
+    # Step 1: Get AWS Account ID if not provided
+    # =========================================================================
+    - name: Get AWS Account ID
+      id: aws-account
+      shell: bash
+      run: |
+        if [ -n "${{ inputs.aws-account-id }}" ]; then
+          ACCOUNT_ID="${{ inputs.aws-account-id }}"
+        else
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+        fi
+        echo "account_id=${ACCOUNT_ID}" >> $GITHUB_OUTPUT
+        echo "📋 AWS Account ID: ${ACCOUNT_ID}"
+
+    # =========================================================================
+    # Step 2: Login to Amazon ECR
+    # =========================================================================
+    - name: Login to Amazon ECR
+      id: ecr-login
+      uses: aws-actions/amazon-ecr-login@v2
+      with:
+        registries: ${{ steps.aws-account.outputs.account_id }}
+
+    # =========================================================================
+    # Step 3: Create ECR Repository if needed
+    # =========================================================================
+    - name: Create ECR Repository
+      if: inputs.create-repository == 'true'
+      shell: bash
+      run: |
+        REPO_NAME="${{ inputs.ecr-repository }}"
+        REGION="${{ inputs.aws-region }}"
+        
+        echo "🔍 Checking if ECR repository exists: ${REPO_NAME}"
+        
+        if ! aws ecr describe-repositories --repository-names "${REPO_NAME}" --region "${REGION}" 2>/dev/null; then
+          echo "📦 Creating ECR repository: ${REPO_NAME}"
+          aws ecr create-repository \
+            --repository-name "${REPO_NAME}" \
+            --region "${REGION}" \
+            --image-scanning-configuration scanOnPush=true \
+            --encryption-configuration encryptionType=AES256 \
+            --tags Key=ManagedBy,Value=GitHubActions Key=Application,Value="${REPO_NAME}"
+          
+          # Set lifecycle policy to limit untagged images
+          aws ecr put-lifecycle-policy \
+            --repository-name "${REPO_NAME}" \
+            --region "${REGION}" \
+            --lifecycle-policy-text '{
+              "rules": [
+                {
+                  "rulePriority": 1,
+                  "description": "Expire untagged images after 7 days",
+                  "selection": {
+                    "tagStatus": "untagged",
+                    "countType": "sinceImagePushed",
+                    "countUnit": "days",
+                    "countNumber": 7
+                  },
+                  "action": {"type": "expire"}
+                },
+                {
+                  "rulePriority": 2,
+                  "description": "Keep only last 50 tagged images",
+                  "selection": {
+                    "tagStatus": "tagged",
+                    "tagPrefixList": ["v", "sha-"],
+                    "countType": "imageCountMoreThan",
+                    "countNumber": 50
+                  },
+                  "action": {"type": "expire"}
+                }
+              ]
+            }'
+          echo "✅ ECR repository created with lifecycle policy"
+        else
+          echo "✅ ECR repository already exists"
+        fi
+
+    # =========================================================================
+    # Step 4: Set up Docker Buildx
+    # =========================================================================
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    # =========================================================================
+    # Step 5: Prepare Docker metadata (tags and labels)
+    # =========================================================================
+    - name: Docker Metadata
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecr-repository }}
+        tags: |
+          type=raw,value=${{ inputs.image-tag }},enable=${{ inputs.image-tag != '' }}
+          type=sha,prefix=sha-
+          type=ref,event=branch
+          type=ref,event=pr
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+          ${{ inputs.additional-tags }}
+        labels: |
+          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          org.opencontainers.image.revision=${{ github.sha }}
+
+    # =========================================================================
+    # Step 6: Build and Push Docker Image
+    # =========================================================================
+    - name: Build and Push
+      id: build
+      uses: docker/build-push-action@v5
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.dockerfile }}
+        push: ${{ inputs.push }}
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        platforms: ${{ inputs.platforms }}
+        target: ${{ inputs.target }}
+        build-args: ${{ inputs.build-args }}
+        cache-from: ${{ inputs.cache-from == 'true' && format('type=registry,ref={0}/{1}:cache', steps.ecr-login.outputs.registry, inputs.ecr-repository) || '' }}
+        cache-to: ${{ inputs.push == 'true' && format('type=registry,ref={0}/{1}:cache,mode=max', steps.ecr-login.outputs.registry, inputs.ecr-repository) || '' }}
+        provenance: false
+
+    # =========================================================================
+    # Step 7: Output Image URI
+    # =========================================================================
+    - name: Output Image Info
+      id: output
+      shell: bash
+      run: |
+        REGISTRY="${{ steps.ecr-login.outputs.registry }}"
+        REPO="${{ inputs.ecr-repository }}"
+        TAG="${{ inputs.image-tag || github.sha }}"
+        
+        IMAGE_URI="${REGISTRY}/${REPO}:${TAG}"
+        echo "image_uri=${IMAGE_URI}" >> $GITHUB_OUTPUT
+        
+        echo "📦 Image URI: ${IMAGE_URI}"
+        echo "📋 Digest: ${{ steps.build.outputs.digest }}"

@@ -1,0 +1,176 @@
+# =============================================================================
+# SSM EnvSubst - Composite Action
+# =============================================================================
+# Retrieves SSM parameters and exports them as environment variables for use
+# with envsubst to replace placeholders in Kubernetes manifests.
+#
+# This action reads SSM parameters (without the environment prefix) and returns
+# them in a format suitable for shell export and envsubst substitution.
+#
+# Usage:
+#   - uses: Accenture-NEU/312826_Infrastructure/.github/actions/ssm-envsubst@dev
+#     id: ssm-vars
+#     with:
+#       environment: 'devops11'
+#       parameters: |
+#         KEYCLOAK_URL=/riai/keycloak/url
+#         DATABASE_HOST=/riai/aurora/endpoint
+#         OPA_URL=/riai/opa/url
+#
+#   # Use envsubst to replace placeholders:
+#   - name: Substitute SSM values in manifests
+#     run: |
+#       export KEYCLOAK_URL="${{ steps.ssm-vars.outputs.KEYCLOAK_URL }}"
+#       export DATABASE_HOST="${{ steps.ssm-vars.outputs.DATABASE_HOST }}"
+#       envsubst < k8s/kustomization.yaml.tpl > k8s/kustomization.yaml
+#
+# Documentation:
+#   - Reusable Actions Guide: .github/docs/reusable-actions.md
+# =============================================================================
+
+name: 'SSM EnvSubst'
+description: 'Retrieve SSM parameters and export as environment variables for envsubst substitution'
+
+inputs:
+  environment:
+    description: 'Target environment name for SSM parameter prefix'
+    required: true
+  
+  parameters:
+    description: |
+      Newline-separated list of parameters to retrieve.
+      Format: ENV_VAR_NAME=ssm_path (relative to /{environment} prefix)
+      The ENV_VAR_NAME should match the placeholder in your templates (e.g., ${KEYCLOAK_URL})
+      Example:
+        KEYCLOAK_URL=/riai/keycloak/url
+        DATABASE_HOST=/riai/aurora/endpoint
+    required: true
+  
+  fail-on-missing:
+    description: 'Whether to fail if a parameter is not found'
+    required: false
+    default: 'true'
+  
+  mask-values:
+    description: 'Whether to mask sensitive values in logs'
+    required: false
+    default: 'false'
+
+outputs:
+  # Dynamic outputs are set based on input parameters at runtime
+  # Access them using: ${{ steps.<step-id>.outputs.<VAR_NAME> }}
+  
+  # Export file for sourcing all variables at once
+  env-file:
+    description: 'Path to file containing all exported variables (can be sourced)'
+    value: ${{ steps.read.outputs.env_file }}
+  
+  # JSON output for programmatic access
+  json-output:
+    description: 'JSON object containing all parameter values'
+    value: ${{ steps.read.outputs.json_output }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Read SSM Parameters for EnvSubst
+      id: read
+      shell: bash
+      run: |
+        ENVIRONMENT="${{ inputs.environment }}"
+        FAIL_ON_MISSING="${{ inputs.fail-on-missing }}"
+        MASK_VALUES="${{ inputs.mask-values }}"
+        
+        echo "Reading SSM parameters for envsubst (environment: ${ENVIRONMENT})"
+        echo ""
+        
+        # Create temp file for environment exports
+        ENV_FILE=$(mktemp)
+        echo "env_file=${ENV_FILE}" >> $GITHUB_OUTPUT
+        
+        # Initialize JSON output file for proper escaping
+        JSON_FILE=$(mktemp)
+        echo '{}' > "${JSON_FILE}"
+        
+        # Process each parameter line
+        while IFS= read -r line; do
+          # Skip empty lines and comments
+          if [ -z "$line" ] || [[ "$line" == \#* ]]; then
+            continue
+          fi
+          
+          # Parse ENV_VAR_NAME=ssm_path
+          VAR_NAME=$(echo "$line" | cut -d'=' -f1 | xargs)
+          SSM_PATH=$(echo "$line" | cut -d'=' -f2- | xargs)
+          
+          # Validate variable name (must be valid env var name)
+          if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+            echo "❌ ERROR: '${VAR_NAME}' is not a valid environment variable name (use UPPER_SNAKE_CASE)"
+            exit 1
+          fi
+          
+          # Normalize SSM_PATH to ensure it begins with a single '/'
+          NORMALIZED_SSM_PATH="/${SSM_PATH##/}"
+          
+          # Construct full SSM path with environment prefix
+          FULL_PATH="/${ENVIRONMENT}${NORMALIZED_SSM_PATH}"
+          
+          echo "   Reading: ${VAR_NAME} from ${FULL_PATH}"
+          
+          # Get parameter value
+          VALUE=$(aws ssm get-parameter \
+            --name "${FULL_PATH}" \
+            --with-decryption \
+            --query 'Parameter.Value' \
+            --output text 2>/dev/null || echo "")
+          
+          if [ -z "$VALUE" ]; then
+            if [ "$FAIL_ON_MISSING" == "true" ]; then
+              echo "❌ ERROR: Parameter not found: ${FULL_PATH}"
+              exit 1
+            else
+              echo "   ⚠️ Parameter not found: ${FULL_PATH} (continuing...)"
+              continue
+            fi
+          fi
+          
+          # Mask value in logs if requested
+          if [ "$MASK_VALUES" == "true" ]; then
+            echo "::add-mask::${VALUE}"
+            echo "   ✅ ${VAR_NAME}: ***masked***"
+          else
+            echo "   ✅ ${VAR_NAME}: ${VALUE}"
+          fi
+          
+          # Export as GitHub output (escape newlines for multi-line values)
+          if [[ "$VALUE" == *$'\n'* ]]; then
+            # Multi-line value: use delimiter syntax
+            EOF_MARKER="EOF_$(date +%s%N)"
+            echo "${VAR_NAME}<<${EOF_MARKER}" >> $GITHUB_OUTPUT
+            echo "${VALUE}" >> $GITHUB_OUTPUT
+            echo "${EOF_MARKER}" >> $GITHUB_OUTPUT
+          else
+            echo "${VAR_NAME}=${VALUE}" >> $GITHUB_OUTPUT
+          fi
+          
+          # Add to env file for sourcing (escape special characters)
+          # Use single quotes and escape any single quotes in the value
+          ESCAPED_VALUE="${VALUE//\'/\'\\\'\'}"
+          echo "export ${VAR_NAME}='${ESCAPED_VALUE}'" >> "${ENV_FILE}"
+          
+          # Add to JSON output using jq for proper escaping
+          jq --arg key "$VAR_NAME" --arg val "$VALUE" '. + {($key): $val}' "${JSON_FILE}" > "${JSON_FILE}.tmp"
+          mv "${JSON_FILE}.tmp" "${JSON_FILE}"
+          
+        done <<< "${{ inputs.parameters }}"
+        
+        # Output JSON (compact, single line)
+        JSON_OUTPUT=$(jq -c '.' "${JSON_FILE}")
+        echo "json_output=${JSON_OUTPUT}" >> $GITHUB_OUTPUT
+        rm -f "${JSON_FILE}"
+        
+        echo ""
+        echo "✅ SSM parameters retrieved successfully"
+        echo "Environment file: ${ENV_FILE}"
+        echo ""
+        echo "Usage: source ${ENV_FILE} && envsubst < template.yaml > output.yaml"

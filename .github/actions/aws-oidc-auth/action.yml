@@ -1,0 +1,152 @@
+# =============================================================================
+# AWS OIDC Authentication - Composite Action
+# =============================================================================
+# Authenticates with AWS using OIDC (OpenID Connect) federation.
+# Derives IAM role ARN dynamically from AWS Account ID.
+#
+# This action eliminates the need for long-term AWS credentials (access keys)
+# by using GitHub's OIDC token to assume an IAM role.
+#
+# Prerequisites:
+# 1. GitHub OIDC IAM role must be created using the iam-bootstrap module
+# 2. GitHub environment must have AWS_ACCOUNT_ID configured
+# 3. Workflow must have permissions: id-token: write
+#
+# ARN Derivation Pattern (Account-Level Role):
+#   arn:aws:iam::${AWS_ACCOUNT_ID}:role/github-actions-deploy
+#
+# The role is ACCOUNT-LEVEL (not environment-specific) and can deploy
+# multiple environments within the same AWS account.
+#
+# Documentation:
+#   - Bootstrap Module: aws/iam-bootstrap/README.md
+#   - Setup Guide: .github/docs/github-environment-setup.md
+#   - ARN Derivation: .github/docs/aws-arn-derivation.md
+# =============================================================================
+
+name: 'AWS OIDC Authentication'
+description: 'Authenticate with AWS using OIDC federation and role assumption'
+
+inputs:
+  aws-account-id:
+    description: 'AWS Account ID for role ARN derivation'
+    required: true
+  
+  aws-region:
+    description: 'AWS Region to configure'
+    required: true
+    default: 'us-east-1'
+  
+  role-name:
+    description: 'IAM role name to assume (default: github-actions-deploy)'
+    required: false
+    default: 'github-actions-deploy'
+  
+  environment:
+    description: 'Environment name for session naming and logging (e.g., devops03, prod01)'
+    required: false
+    default: ''
+  
+  role-session-name:
+    description: 'Session name for CloudTrail auditing'
+    required: false
+    default: ''
+  
+  role-duration-seconds:
+    description: 'Duration for the assumed role session (default: 3600)'
+    required: false
+    default: '3600'
+
+outputs:
+  role-arn:
+    description: 'The IAM role ARN that was assumed'
+    value: ${{ steps.derive-arn.outputs.role_arn }}
+  
+  aws-account-id:
+    description: 'The AWS Account ID used'
+    value: ${{ inputs.aws-account-id }}
+
+runs:
+  using: 'composite'
+  steps:
+    # =========================================================================
+    # Step 1: Derive IAM Role ARN from Account ID
+    # =========================================================================
+    - name: Derive IAM Role ARN
+      id: derive-arn
+      shell: bash
+      run: |
+        # Determine role name (default: github-actions-deploy)
+        ROLE_NAME="${{ inputs.role-name }}"
+        ENVIRONMENT="${{ inputs.environment }}"
+        
+        # Default to account-level role name
+        if [ -z "$ROLE_NAME" ]; then
+          ROLE_NAME="github-actions-deploy"
+        fi
+        
+        # Construct Role ARN using derivation pattern
+        # Pattern: arn:aws:iam::${ACCOUNT_ID}:role/${RoleName}
+        AWS_ACCOUNT_ID="${{ inputs.aws-account-id }}"
+        ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/${ROLE_NAME}"
+        
+        echo "role_arn=${ROLE_ARN}" >> $GITHUB_OUTPUT
+        echo "role_name=${ROLE_NAME}" >> $GITHUB_OUTPUT
+        
+        echo "📋 Role ARN Derivation:"
+        echo "   Account ID:   ${AWS_ACCOUNT_ID}"
+        echo "   Role Name:    ${ROLE_NAME}"
+        echo "   Role ARN:     ${ROLE_ARN}"
+        if [ -n "$ENVIRONMENT" ]; then
+          echo "   Environment:  ${ENVIRONMENT}"
+        fi
+    
+    # =========================================================================
+    # Step 2: Determine Session Name
+    # =========================================================================
+    - name: Determine Session Name
+      id: session
+      shell: bash
+      run: |
+        SESSION_NAME="${{ inputs.role-session-name }}"
+        ENVIRONMENT="${{ inputs.environment }}"
+        
+        if [ -z "$SESSION_NAME" ]; then
+          # Default: GHA-{env}-{repo}-{run_id}
+          REPO_NAME=$(echo "${{ github.repository }}" | sed 's/.*\///')
+          if [ -n "$ENVIRONMENT" ]; then
+            SESSION_NAME="GHA-${ENVIRONMENT}-${REPO_NAME}-${{ github.run_id }}"
+          else
+            SESSION_NAME="GHA-${REPO_NAME}-${{ github.run_id }}"
+          fi
+          
+          # Truncate to 64 chars (AWS limit)
+          SESSION_NAME="${SESSION_NAME:0:64}"
+        fi
+        
+        echo "session_name=${SESSION_NAME}" >> $GITHUB_OUTPUT
+        echo "🔐 Session Name: ${SESSION_NAME}"
+    
+    # =========================================================================
+    # Step 3: Configure AWS Credentials via OIDC
+    # =========================================================================
+    - name: Configure AWS Credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ steps.derive-arn.outputs.role_arn }}
+        role-session-name: ${{ steps.session.outputs.session_name }}
+        role-duration-seconds: ${{ inputs.role-duration-seconds }}
+        aws-region: ${{ inputs.aws-region }}
+    
+    # =========================================================================
+    # Step 4: Verify AWS Access
+    # =========================================================================
+    - name: Verify AWS Access
+      shell: bash
+      run: |
+        echo "✅ AWS OIDC Authentication Successful"
+        echo ""
+        echo "📋 Caller Identity:"
+        aws sts get-caller-identity --output table
+        echo ""
+        echo "🔐 Using Role: ${{ steps.derive-arn.outputs.role_arn }}"
