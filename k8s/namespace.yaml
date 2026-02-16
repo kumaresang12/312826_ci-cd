@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: golden-fastapi
+  labels:
+    app.kubernetes.io/name: golden-fastapi-template
+    # Enable Istio sidecar injection if using service mesh
+    # istio-injection: enabled

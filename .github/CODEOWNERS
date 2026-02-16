@@ -1,4 +1,6 @@
-# CODEOWNERS file for reinvention.ai CI/CD pipelines repository
-# Ownership is with the DevOps team
+# CODEOWNERS file
+# This file defines the default code owners for this repository
+# For more information, see: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
-* @Accenture-NEU/312826_devops_write
+# Default owners for everything in the repo
+* @Accenture-NEU/312826_sre_Write

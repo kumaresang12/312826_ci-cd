@@ -1,0 +1,14 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: golden-fastapi-template
+  namespace: golden-fastapi
+  labels:
+    app.kubernetes.io/name: golden-fastapi-template
+spec:
+  # Ensure at least 1 pod is available during voluntary disruptions
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: golden-fastapi-template
+      app.kubernetes.io/component: api

@@ -1,0 +1,81 @@
+# Docker Compose for local development
+# Usage: docker compose up --build
+
+services:
+  app:
+    build:
+      context: .
+      target: development
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_SERVICE_NAME=golden-fastapi-template
+      - APP_ENVIRONMENT=local
+      - APP_DEBUG=true
+      - APP_LOG_LEVEL=DEBUG
+      - APP_ENABLE_TRACING=true
+      - APP_ENABLE_METRICS=true
+      # OPA configuration (disabled by default)
+      - APP_OPA_ENABLED=false
+      - APP_OPA_URL=http://opa:8181
+      # OpenTelemetry (connect to collector if available)
+      # - APP_OTLP_ENDPOINT=http://otel-collector:4317
+    volumes:
+      # Mount source for hot reload
+      - ./src:/app/src:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/healthz', timeout=5).raise_for_status()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - app-network
+
+  # Optional: OPA sidecar for policy enforcement
+  opa:
+    image: openpolicyagent/opa:latest
+    ports:
+      - "8181:8181"
+    command:
+      - "run"
+      - "--server"
+      - "--log-level=info"
+      - "/policies"
+    volumes:
+      - ./policies:/policies:ro
+    networks:
+      - app-network
+    profiles:
+      - with-opa
+
+  # Optional: OpenTelemetry Collector
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "8889:8889"   # Prometheus metrics
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    networks:
+      - app-network
+    profiles:
+      - with-otel
+
+  # Optional: Jaeger for trace visualization
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    ports:
+      - "16686:16686"  # Jaeger UI
+      - "14268:14268"  # Jaeger collector
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    networks:
+      - app-network
+    profiles:
+      - with-otel
+
+networks:
+  app-network:
+    driver: bridge

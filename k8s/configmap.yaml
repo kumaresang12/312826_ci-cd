@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: golden-fastapi-config
+  namespace: golden-fastapi
+  labels:
+    app.kubernetes.io/name: golden-fastapi-template
+    app.kubernetes.io/component: config
+data:
+  # Application configuration
+  APP_SERVICE_NAME: "golden-fastapi-template"
+  APP_ENVIRONMENT: "prod"
+  APP_LOG_LEVEL: "INFO"
+  APP_DEBUG: "false"
+  
+  # Server configuration
+  APP_HOST: "0.0.0.0"
+  APP_PORT: "8000"
+  
+  # Telemetry configuration
+  APP_ENABLE_TRACING: "true"
+  APP_ENABLE_METRICS: "true"
+  # Configure OTLP endpoint for your observability stack
+  # APP_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4317"
+  
+  # OPA configuration
+  APP_OPA_ENABLED: "false"
+  # APP_OPA_URL: "http://opa.opa-system.svc.cluster.local:8181"
+  # APP_OPA_POLICY_PATH: "/v1/data/authz/allow"
+
+  # Keycloak configuration (substituted from SSM during deployment)
+  KEYCLOAK_URL: "${KEYCLOAK_URL}"
+  
+  # Multi-tenancy defaults
+  APP_DEFAULT_TENANT_ID: "default"
+  APP_DEFAULT_REGION: "us-east-1"
+  
+  # Resilience configuration
+  APP_RETRY_MAX_ATTEMPTS: "3"
+  APP_RETRY_BASE_DELAY_SECONDS: "0.5"
+  APP_CIRCUIT_BREAKER_FAILURE_THRESHOLD: "5"
+  APP_CIRCUIT_BREAKER_RECOVERY_TIMEOUT: "30"

@@ -1,0 +1,25 @@
+# Prometheus ServiceMonitor for scraping metrics
+# Requires prometheus-operator to be installed
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: golden-fastapi-template
+  namespace: golden-fastapi
+  labels:
+    app.kubernetes.io/name: golden-fastapi-template
+    # Label for Prometheus to discover this ServiceMonitor
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: golden-fastapi-template
+      app.kubernetes.io/component: api
+  namespaceSelector:
+    matchNames:
+      - golden-fastapi
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      scheme: http

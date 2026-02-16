@@ -1,0 +1,70 @@
+# Ignore Python cache and compiled files
+**/__pycache__
+**/*.py[cod]
+**/*.pyo
+**/*.pyd
+**/.Python
+
+# Ignore virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Ignore IDE and editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Ignore test and coverage files
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+
+# Ignore build artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Ignore documentation builds
+docs/_build/
+
+# Ignore local configuration
+.env
+.env.local
+*.local
+
+# Ignore logs
+*.log
+logs/
+
+# Ignore git
+.git/
+.gitignore
+
+# Ignore Docker files (we don't need them in the image)
+Dockerfile*
+docker-compose*.yaml
+.dockerignore
+
+# Ignore Kubernetes manifests
+k8s/
+
+# Ignore documentation
+*.md
+LICENSE
+
+# Ignore test files (for production image)
+tests/
+
+# Ignore development configs
+.pre-commit-config.yaml
+.ruff_cache/
+.mypy_cache/
