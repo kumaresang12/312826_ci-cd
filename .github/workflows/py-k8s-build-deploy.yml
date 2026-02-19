@@ -1,0 +1,425 @@
+# =============================================================================
+# Reusable Workflow: Build, Push and Deploy Application
+# =============================================================================
+# This reusable workflow builds a Docker image, pushes it to ECR, and 
+# optionally deploys it to a Kubernetes cluster.
+#
+# Designed to be called from application repositories using workflow_call.
+#
+# Usage in application repository:
+#   jobs:
+#     deploy:
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/app-build-deploy.yml@dev
+#       with:
+#         environment: devops03
+#         ecr-repository: my-app
+#         deploy: true
+#       secrets: inherit
+#
+# Prerequisites:
+# 1. GitHub Environment must be configured with AWS_ACCOUNT_ID, AWS_REGION
+# 2. IAM role must allow access from calling repository
+# 3. ECR and EKS access must be enabled in iam-bootstrap
+# =============================================================================
+
+name: Python Application Build and Deploy (k8s)
+
+on:
+  workflow_call:
+    inputs:
+      # Environment configuration
+      environment:
+        description: 'Target environment (e.g., devops03, prod01)'
+        required: true
+        type: string
+
+      # Test & Lint configuration
+      python-version:
+        description: 'Python version to use for test & lint'
+        required: false
+        type: string
+        default: '3.11'
+      install-method:
+        description: 'Dependency install method: requirements, editable, or pep517'
+        required: false
+        type: string
+        default: 'requirements'
+      requirements-file:
+        description: 'Path to requirements.txt (ignored if install-method is editable or pep517)'
+        required: false
+        type: string
+        default: 'requirements.txt'
+      lint-paths:
+        description: 'Paths to lint (space-separated)'
+        required: false
+        type: string
+        default: 'app service middleware data tests'
+      coverage-threshold:
+        description: 'Coverage fail-under threshold (%)'
+        required: false
+        type: string
+        default: '80'
+
+      # ECR configuration
+      ecr-repository:
+        description: 'ECR repository name for the application'
+        required: true
+        type: string
+
+      # Build configuration
+      dockerfile:
+        description: 'Path to Dockerfile'
+        required: false
+        type: string
+        default: 'Dockerfile'
+
+      docker-context:
+        description: 'Docker build context path'
+        required: false
+        type: string
+        default: '.'
+
+      docker-target:
+        description: 'Docker build target stage'
+        required: false
+        type: string
+        default: ''
+
+      docker-build-args:
+        description: 'Docker build arguments (one per line: KEY=VALUE)'
+        required: false
+        type: string
+        default: ''
+
+      image-tag:
+        description: 'Image tag (default: git SHA)'
+        required: false
+        type: string
+        default: ''
+
+      additional-tags:
+        description: 'Additional Docker image tags'
+        required: false
+        type: string
+        default: ''
+
+      # Deployment configuration
+      deploy:
+        description: 'Whether to deploy to Kubernetes'
+        required: false
+        type: boolean
+        default: false
+
+      k8s-namespace:
+        description: 'Kubernetes namespace for deployment'
+        required: false
+        type: string
+        default: ''
+
+      k8s-manifests-path:
+        description: 'Path to Kubernetes manifests'
+        required: false
+        type: string
+        default: 'k8s/'
+
+      k8s-deployment-name:
+        description: 'Name of the Kubernetes Deployment resource'
+        required: false
+        type: string
+        default: ''
+
+      image-placeholder:
+        description: 'Image name placeholder in manifests to replace with ECR URI'
+        required: false
+        type: string
+        default: ''
+
+      use-kustomize:
+        description: 'Use kustomize for manifest generation'
+        required: false
+        type: boolean
+        default: true
+
+      kustomize-overlay:
+        description: 'Kustomize overlay path for the environment'
+        required: false
+        type: string
+        default: ''
+
+      # Behavior configuration
+      dry-run:
+        description: 'Perform dry-run deployment (no actual changes)'
+        required: false
+        type: boolean
+        default: false
+
+      # SSM Parameter configuration
+      ssm-parameters:
+        description: |
+          SSM parameters to read and substitute in manifests using envsubst.
+          Format: ENV_VAR_NAME=/ssm/path (path relative to /{environment} prefix)
+          Example:
+            KEYCLOAK_URL=/riai/keycloak/url
+            DATABASE_HOST=/riai/aurora/endpoint
+          The placeholders ${ENV_VAR_NAME} in k8s manifests will be replaced.
+        required: false
+        type: string
+        default: ''
+
+      ssm-fail-on-missing:
+        description: 'Whether to fail if an SSM parameter is not found'
+        required: false
+        type: boolean
+        default: false
+
+    outputs:
+      image-uri:
+        description: 'The full ECR image URI that was built'
+        value: ${{ jobs.build.outputs.image-uri }}
+      
+      image-digest:
+        description: 'The Docker image digest'
+        value: ${{ jobs.build.outputs.image-digest }}
+      
+      deployment-result:
+        description: 'Deployment result (success/failure/skipped)'
+        value: ${{ jobs.deploy.outputs.result }}  # ============================================
+
+jobs:
+  # ============================================
+  # JOB 1: TEST & LINT
+  # ============================================
+  test-lint:
+    name: Test & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Calling Repository
+        uses: actions/checkout@v4
+
+      - name: Test & Lint (Reusable Action)
+        uses: ./.github/actions/test-lint-python
+        with:
+          python-version: ${{ inputs.python-version }}
+          install-method: ${{ inputs.install-method }}
+          requirements-file: ${{ inputs.requirements-file }}
+          lint-paths: ${{ inputs.lint-paths }}
+          coverage-threshold: ${{ inputs.coverage-threshold }}
+
+  # ============================================
+  # JOB 2: DETERMINE ENVIRONMENT
+  # ============================================
+  determine-environment:
+    name: Determine Environment
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      should-deploy: ${{ steps.env.outputs.should_deploy }}
+    
+    steps:
+      - name: Determine Target Environment
+        id: env
+        run: |
+          # Manual trigger with explicit environment
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            ENV="${{ inputs.environment }}"
+            DEPLOY="${{ inputs.deploy }}"
+          # Push to main -> dev01 (development), with deployment
+          elif [ "${{ github.ref }}" == "refs/heads/main" ]; then
+            ENV="dev01"
+            DEPLOY="true"
+          # Push to sandbox -> devops11 (sandbox), no auto-deploy
+          elif [ "${{ github.ref }}" == "refs/heads/develop" ]; then
+            ENV="devops11"
+            DEPLOY="true"
+          # PR -> devops03, no deploy
+          else
+            ENV="devops03"
+            DEPLOY="false"
+          fi
+          
+          echo "environment=${ENV}" >> $GITHUB_OUTPUT
+          echo "should_deploy=${DEPLOY}" >> $GITHUB_OUTPUT
+          
+          echo "📋 Target Environment: ${ENV}"
+          echo "🚀 Will Deploy: ${DEPLOY}"
+
+  # ============================================
+  # JOB 3: BUILD AND PUSH
+  # ============================================
+  build:
+    name: Build & Push - ${{ inputs.environment }}
+    needs: test-lint
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      image-uri: ${{ steps.build-push.outputs.image-uri }}
+      image-digest: ${{ steps.build-push.outputs.image-digest }}
+      ecr-registry: ${{ steps.build-push.outputs.ecr-registry }}
+    steps:
+      - name: Checkout Calling Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          environment: ${{ inputs.environment }}
+
+      - name: Build and Push to ECR
+        id: build-push
+        uses: ./.github/actions/docker-build-push-ecr
+        with:
+          ecr-repository: ${{ inputs.ecr-repository }}
+          aws-region: ${{ vars.AWS_REGION }}
+          dockerfile: ${{ inputs.dockerfile }}
+          context: ${{ inputs.docker-context }}
+          target: ${{ inputs.docker-target }}
+          build-args: ${{ inputs.docker-build-args }}
+          image-tag: ${{ inputs.image-tag || github.sha }}
+          additional-tags: ${{ inputs.additional-tags }}
+
+      - name: Build Summary
+        run: |
+          echo "## 📦 Build Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Image URI | \`${{ steps.build-push.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Digest | \`${{ steps.build-push.outputs.image-digest }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ inputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # JOB 4: DEPLOY TO KUBERNETES
+  # ============================================
+  deploy:
+    name: Deploy - ${{ inputs.environment }}
+    needs: build
+    if: inputs.deploy
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      result: ${{ steps.deploy.outputs.result }}
+    steps:
+      - name: Checkout Calling Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          environment: ${{ inputs.environment }}
+
+      - name: Setup EKS Access
+        id: eks-access
+        uses: ./.github/actions/setup-eks-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
+
+      # ----------------------------------------
+      # SSM Parameter Substitution (Optional)
+      # ----------------------------------------
+      - name: Read SSM Parameters
+        id: ssm-vars
+        if: inputs.ssm-parameters != ''
+        uses: ./.github/actions/ssm-envsubst
+        with:
+          environment: ${{ inputs.environment }}
+          parameters: ${{ inputs.ssm-parameters }}
+          fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
+
+      - name: Substitute SSM values in manifests
+        if: inputs.ssm-parameters != ''
+        shell: bash
+        run: |
+          echo "📝 Substituting SSM parameters in Kubernetes manifests..."
+          
+          # Source the environment file with all SSM values
+          if [ -f "${{ steps.ssm-vars.outputs.env-file }}" ]; then
+            source "${{ steps.ssm-vars.outputs.env-file }}"
+          fi
+          
+          # Find and substitute in all yaml files in manifests path
+          # Using null-delimited loop to safely handle filenames with spaces/special chars
+          MANIFESTS_PATH="${{ inputs.k8s-manifests-path }}"
+          
+          find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
+          while IFS= read -r -d '' file; do
+            if grep -q '\${' "$file"; then
+              echo "   Substituting in: $file"
+              envsubst < "$file" > "${file}.tmp"
+              mv "${file}.tmp" "$file"
+            fi
+          done
+          
+          echo "✅ SSM parameter substitution complete"
+
+      - name: Deploy to Kubernetes
+        id: deploy
+        uses: ./.github/actions/k8s-deploy
+        with:
+          manifests-path: ${{ inputs.k8s-manifests-path }}
+          namespace: ${{ inputs.k8s-namespace || inputs.ecr-repository }}
+          image: ${{ needs.build.outputs.image-uri }}
+          image-placeholder: ${{ inputs.image-placeholder || inputs.ecr-repository }}
+          deployment-name: ${{ inputs.k8s-deployment-name || inputs.ecr-repository }}
+          use-kustomize: ${{ inputs.use-kustomize }}
+          kustomize-overlay: ${{ inputs.kustomize-overlay }}
+          dry-run: ${{ inputs.dry-run }}
+
+      - name: Remove Runner IP from EKS whitelist
+        if: always()
+        uses: ./.github/actions/eks-ip-whitelist
+        with:
+          action: remove
+          eks_cluster_name: ${{ steps.eks-access.outputs.eks-cluster-name }}
+          aws_region: ${{ vars.AWS_REGION }}
+
+      - name: Deployment Summary
+        run: |
+          echo "## 🚀 Deployment Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ inputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Namespace | ${{ inputs.k8s-namespace || inputs.ecr-repository }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Image | \`${{ needs.build.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Cluster | ${{ steps.eks-access.outputs.eks-cluster-name }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # JOB 5: SECURITY SCAN (Optional)
+  # ============================================
+  security-scan:
+    name: Security Scan
+    needs: build
+    runs-on: ubuntu-latest
+    # Only run on PRs or main branch
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy scan results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-results.sarif'          
