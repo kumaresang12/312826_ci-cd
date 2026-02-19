@@ -23,6 +23,10 @@ inputs:
     description: 'Coverage fail-under threshold (%)'
     required: false
     default: '80'
+  working-directory:
+    description: 'Working directory containing the Python project (relative to repo root). Defaults to repo root.'
+    required: false
+    default: '.'
 
 runs:
   using: 'composite'
@@ -32,9 +36,11 @@ runs:
       with:
         python-version: ${{ inputs.python-version }}
         cache: 'pip'
+        cache-dependency-path: ${{ inputs.working-directory }}/pyproject.toml
 
     - name: Install Dependencies
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: |
         python -m pip install --upgrade pip
         if [ "${{ inputs.install-method }}" = "requirements" ]; then
@@ -51,18 +57,21 @@ runs:
 
     - name: Run Linting
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: |
         echo "Running ruff..."
         ruff check ${{ inputs.lint-paths }} || echo "Linting completed with warnings"
 
     - name: Run Type Checking
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: |
         echo "Running mypy..."
         mypy ${{ inputs.lint-paths }} --ignore-missing-imports || echo "Type checking completed with warnings"
 
     - name: Run Tests with Coverage
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: |
         echo "Running pytest with coverage..."
         # Try to infer coverage targets from lint-paths, fallback to src/app/service/middleware/data
@@ -81,5 +90,5 @@ runs:
       uses: actions/upload-artifact@v4
       with:
         name: coverage-report
-        path: coverage.xml
+        path: ${{ inputs.working-directory }}/coverage.xml
         retention-days: 7

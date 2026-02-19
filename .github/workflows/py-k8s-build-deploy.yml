@@ -198,9 +198,6 @@ jobs:
   test-lint:
     name: Test & Lint
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ${{ inputs.working-directory }}
     steps:
       - name: Checkout Calling Repository
         uses: actions/checkout@v4
@@ -213,6 +210,7 @@ jobs:
           requirements-file: ${{ inputs.requirements-file }}
           lint-paths: ${{ inputs.lint-paths }}
           coverage-threshold: ${{ inputs.coverage-threshold }}
+          working-directory: ${{ inputs.working-directory }}
 
   # ============================================
   # JOB 2: DETERMINE ENVIRONMENT
