@@ -76,11 +76,18 @@ runs:
           echo "=> Adding runner IP to whitelist..."
           
         elif [ "$ACTION" == "remove" ]; then
-          # Remove runner IP from the list
-          NEW_CIDRS=$(echo "$EXISTING_CIDRS" | tr '\t' '\n' | grep -v "^${RUNNER_CIDR}$" | tr '\n' ',' | sed 's/,$//')
+          # Check if IP is in the list first
+          if ! echo "$EXISTING_CIDRS" | tr '\t' '\n' | grep -q "^${RUNNER_CIDR}$"; then
+            echo "✅ Runner IP not in whitelist. No update needed."
+            exit 0
+          fi
+          
+          # Remove runner IP from the list (use grep -v with || true to handle empty result)
+          NEW_CIDRS=$(echo "$EXISTING_CIDRS" | tr '\t' '\n' | grep -v "^${RUNNER_CIDR}$" | tr '\n' ',' | sed 's/,$//' || true)
           
           if [ -z "$NEW_CIDRS" ]; then
-            echo "⚠️ Cleanup list is empty, setting to default placeholder"
+            echo "⚠️ After removing runner IP, CIDR list would be empty."
+            echo "=> Setting to 0.0.0.0/0 as placeholder (EKS requires at least one CIDR)."
             NEW_CIDRS="0.0.0.0/0"
           fi
           

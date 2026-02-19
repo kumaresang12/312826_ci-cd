@@ -10,10 +10,6 @@ inputs:
     description: "Policy version (e.g., v1, v2)"
     required: false
     default: "v1"
-  environment:
-    description: "Target environment (dev=alpha, staging=beta, prod=prod)"
-    required: true
-    default: "dev"
   bump-type:
     description: "Version bump type (major, minor, patch)"
     required: false
@@ -29,7 +25,7 @@ inputs:
   opa-version:
     description: "OPA CLI version to use"
     required: false
-    default: "0.68.0"
+    default: "1.13.1"
   output-dir:
     description: "Directory where bundle should be placed"
     required: false
@@ -73,48 +69,30 @@ runs:
         echo "$PWD" >> $GITHUB_PATH
         ./opa version
 
-    - name: Set policy version
-      id: policy_version
-      shell: bash
-      run: |
-        POLICY_VERSION="${{ inputs.policy-version }}"
-        echo "Using policy version: $POLICY_VERSION"
-        echo "POLICY_VERSION=$POLICY_VERSION" >> $GITHUB_OUTPUT
-
     - name: Determine semantic version
       id: semver
       shell: bash
       run: |
         
-        # Map environment to pre-release suffix
-        ENVIRONMENT="${{ inputs.environment }}"
-        case "$ENVIRONMENT" in
-          dev)     PRERELEASE="alpha" ;;
-          staging) PRERELEASE="beta" ;;
-          prod)    PRERELEASE="prod" ;;
-          *)       PRERELEASE="alpha" ;;
-        esac
-        
-        echo "Environment: $ENVIRONMENT -> Prerelease: $PRERELEASE"
-        
-        # Auto-increment using git tags
+        # Auto-increment using git tags based on semantic version only
         git fetch --tags
-          
-        # Get last tag matching this environment's pattern
-        LAST_TAG=$(git tag -l "*-${PRERELEASE}" | sort -V | tail -n1)
         
-        if [[ -z "$LAST_TAG" ]]; then
-          # No previous tag, start at 0.0.1
-          NEW_VERSION="0.0.1-${PRERELEASE}"
-          echo "No previous tags found, starting at $NEW_VERSION"
+        # Get all opa tags and extract semantic versions
+        # Tag format: opa-0.0.1
+        ALL_VERSIONS=$(git tag -l "opa-*" | sed 's/^opa-//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+        
+        if [[ -z "$ALL_VERSIONS" ]]; then
+          # No previous tags, start at 0.0.1
+          NEW_VERSION="0.0.1"
+          echo "No previous version tags found, starting at $NEW_VERSION"
         else
-          # Extract version and increment based on bump_type
-          BASE_VERSION=$(echo "$LAST_TAG" | sed "s/-${PRERELEASE}//")
-          MAJOR=$(echo "$BASE_VERSION" | cut -d. -f1)
-          MINOR=$(echo "$BASE_VERSION" | cut -d. -f2)
-          PATCH=$(echo "$BASE_VERSION" | cut -d. -f3)
+          # Get the highest semantic version
+          LAST_VERSION=$(echo "$ALL_VERSIONS" | tail -n1)
+          MAJOR=$(echo "$LAST_VERSION" | cut -d. -f1)
+          MINOR=$(echo "$LAST_VERSION" | cut -d. -f2)
+          PATCH=$(echo "$LAST_VERSION" | cut -d. -f3)
           
-          echo "Last version: $BASE_VERSION (from tag: $LAST_TAG)"
+          echo "Current highest version: $LAST_VERSION"
           
           BUMP_TYPE="${{ inputs.bump-type }}"
           case "$BUMP_TYPE" in
@@ -136,12 +114,11 @@ runs:
               ;;
           esac
           
-          NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}-${PRERELEASE}"
-          echo "Bumped $BUMP_TYPE version to: $NEW_VERSION"
+          NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          echo "Bumped $BUMP_TYPE: $LAST_VERSION -> $NEW_VERSION"
         fi
         
         echo "SEMANTIC_VERSION=$NEW_VERSION" >> $GITHUB_OUTPUT
-        echo "PRERELEASE=$PRERELEASE" >> $GITHUB_OUTPUT
 
     - name: Compute revision
       id: rev
@@ -254,7 +231,8 @@ runs:
           fi
 
           # Build a standard OPA bundle (tar.gz) containing policies + data + .manifest
-          opa build -t rego -o "$BUNDLE_OUTPUT" "$WORKDIR"
+          # Change to WORKDIR so paths in bundle are relative (policies/, data/) not /tmp/xxx/policies/
+          (cd "$WORKDIR" && opa build -t rego -o "$BUNDLE_OUTPUT" .)
 
           # Show contents for debugging
           tar -tzf "$BUNDLE_OUTPUT"
@@ -268,6 +246,7 @@ runs:
           
           set -euo pipefail
           BASE_REF="${{ inputs.base-ref }}"
+          POLICY_PATH="${{ inputs.policy-path }}"
 
           # Ensure base ref exists locally
           REMOTE="origin"
@@ -286,9 +265,9 @@ runs:
           # Ensure base ref exists locally
           git fetch "$REMOTE" "$FETCH_REF" --prune
 
-          # Capture changes in policies/ and data/
+          # Capture changes in policies/ and data/ (use full paths for git diff)
           # Added/Modified: A/M; Deleted: D; Renamed: R*
-          git diff --name-status "$DIFF_REF"...HEAD -- "${POLICIES_DIR}" "${DATA_DIR}" > /tmp/changes.txt || true
+          git diff --name-status "$DIFF_REF"...HEAD -- "${POLICY_PATH}/${POLICIES_DIR}" "${POLICY_PATH}/${DATA_DIR}" > /tmp/changes.txt || true
 
           # Check if there are any changes
           if [[ ! -s /tmp/changes.txt ]]; then
@@ -313,14 +292,19 @@ runs:
           touch "$DELETIONS_FILE"
 
           # Parse changes and copy only added/modified files; list deletions
+          # Paths from git diff are relative to repo root, we need to:
+          # 1. Use full path to check if file exists
+          # 2. Strip POLICY_PATH prefix for the bundle structure
           while IFS=$'\t' read -r status rest; do
             case "$status" in
               A|M)
-                path="$rest"
-                echo "Including changed file: $path"
-                if [[ -f "$path" ]]; then
-                  mkdir -p "$DELTA_DIR/$(dirname "$path")"
-                  cp "$path" "$DELTA_DIR/$path"
+                full_path="$rest"
+                # Strip the POLICY_PATH prefix to get the relative path for the bundle
+                rel_path="${full_path#${POLICY_PATH}/}"
+                echo "Including changed file: $full_path -> $rel_path"
+                if [[ -f "$GITHUB_WORKSPACE/$full_path" ]]; then
+                  mkdir -p "$DELTA_DIR/$(dirname "$rel_path")"
+                  cp "$GITHUB_WORKSPACE/$full_path" "$DELTA_DIR/$rel_path"
                 fi
                 ;;
               R[0-9]*)
@@ -328,17 +312,21 @@ runs:
                 old=$(echo "$rest" | cut -f1)
                 new=$(echo "$rest" | cut -f2)
                 echo "Rename detected: $old -> $new"
+                # Strip POLICY_PATH prefix
+                old_rel="${old#${POLICY_PATH}/}"
+                new_rel="${new#${POLICY_PATH}/}"
                 # treat as add new + delete old
-                if [[ -f "$new" ]]; then
-                  mkdir -p "$DELTA_DIR/$(dirname "$new")"
-                  cp "$new" "$DELTA_DIR/$new"
+                if [[ -f "$GITHUB_WORKSPACE/$new" ]]; then
+                  mkdir -p "$DELTA_DIR/$(dirname "$new_rel")"
+                  cp "$GITHUB_WORKSPACE/$new" "$DELTA_DIR/$new_rel"
                 fi
-                echo "$old" >> "$DELETIONS_FILE"
+                echo "$old_rel" >> "$DELETIONS_FILE"
                 ;;
               D)
-                path="$rest"
-                echo "Deleted: $path"
-                echo "$path" >> "$DELETIONS_FILE"
+                full_path="$rest"
+                rel_path="${full_path#${POLICY_PATH}/}"
+                echo "Deleted: $rel_path"
+                echo "$rel_path" >> "$DELETIONS_FILE"
                 ;;
               *)
                 echo "Unhandled status: $status $rest"
@@ -352,7 +340,6 @@ runs:
           "revision": "${{ steps.rev.outputs.REVISION }}",
           "semantic_version": "${{ steps.semver.outputs.SEMANTIC_VERSION }}",
           "policy_version": "${{ inputs.policy-version }}",
-          "environment": "${{ inputs.environment }}",
           "bundle_type": "delta",
           "build_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
           "roots": ["policies", "data"],
@@ -368,7 +355,7 @@ runs:
           echo "Delta bundle contents:"
           tar -tzf "$DELTA_BUNDLE_OUTPUT"
           
-          FILES_CHANGED_COUNT=$(tar -tzf "$DELTA_BUNDLE_OUTPUT" | grep -E '\.(rego|json)$' | wc -l)
+          FILES_CHANGED_COUNT=$(tar -tzf "$DELTA_BUNDLE_OUTPUT" | grep -E '\.(rego|json)$' | wc -l || echo "0")
           echo "FILES_CHANGED_COUNT=$FILES_CHANGED_COUNT"
         fi
 
@@ -378,29 +365,28 @@ runs:
       run: |
         BUNDLE_TYPE="${{ inputs.bundle-type }}"
         OUTPUT_DIR="${{ inputs.output-dir }}"
-        POLICY_VERSION="${{ inputs.policy-version }}"
         SEMANTIC_VERSION="${{ steps.semver.outputs.SEMANTIC_VERSION }}"
         BUNDLE_FILE="$GITHUB_WORKSPACE/bundle.tar.gz"
         DELTA_BUNDLE_FILE="$GITHUB_WORKSPACE/bundle-delta.tar.gz"
         
         mkdir -p "$OUTPUT_DIR"
         
-        # Create versioned bundle name: v1-0.0.1-alpha-bundle.tar.gz
-        BUNDLE_NAME="${POLICY_VERSION}-${SEMANTIC_VERSION}-bundle.tar.gz"
+        # Use semantic version only as bundle name: 0.0.1
+        BUNDLE_NAME="${SEMANTIC_VERSION}"
         
         if [[ "$BUNDLE_TYPE" == "full" ]]; then
-          cp "$BUNDLE_FILE" "$OUTPUT_DIR/$BUNDLE_NAME"
+          cp "$BUNDLE_FILE" "$OUTPUT_DIR/${BUNDLE_NAME}.tar.gz"
           # Also create generic name for compatibility
           cp "$BUNDLE_FILE" "$OUTPUT_DIR/bundle.tar.gz"
         else
-          cp "$DELTA_BUNDLE_FILE" "$OUTPUT_DIR/$BUNDLE_NAME"
+          cp "$DELTA_BUNDLE_FILE" "$OUTPUT_DIR/${BUNDLE_NAME}.tar.gz"
           # Also create generic name for compatibility
           cp "$DELTA_BUNDLE_FILE" "$OUTPUT_DIR/bundle.tar.gz"
         fi
         
-        echo "bundle_path=$OUTPUT_DIR/$BUNDLE_NAME" >> $GITHUB_OUTPUT
+        echo "bundle_path=$OUTPUT_DIR/${BUNDLE_NAME}.tar.gz" >> $GITHUB_OUTPUT
         echo "bundle_name=$BUNDLE_NAME" >> $GITHUB_OUTPUT
         
-        echo "✅ Bundle available at: $OUTPUT_DIR/$BUNDLE_NAME"
-        ls -lh "$OUTPUT_DIR/$BUNDLE_NAME"
+        echo "✅ Bundle available at: $OUTPUT_DIR/${BUNDLE_NAME}.tar.gz"
+        ls -lh "$OUTPUT_DIR/${BUNDLE_NAME}.tar.gz"
         ls -lh "$OUTPUT_DIR/bundle.tar.gz"

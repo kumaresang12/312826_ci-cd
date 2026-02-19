@@ -87,6 +87,10 @@ outputs:
   tfvars-file:
     description: 'The tfvars file used'
     value: ${{ steps.plan.outputs.tfvars_file }}
+  
+  plan-summary:
+    description: 'Summary of planned changes (e.g., "2 to add, 1 to change, 0 to destroy")'
+    value: ${{ steps.plan.outputs.plan_summary }}
 
 runs:
   using: 'composite'
@@ -165,11 +169,23 @@ runs:
         # Run plan (with destroy flag if needed)
         echo "=> Running tofu plan..."
         if [ "$STAGE" == "destroy" ]; then
-          tofu plan -destroy "${PLAN_ARGS[@]}"
+          PLAN_OUTPUT=$(tofu plan -destroy "${PLAN_ARGS[@]}" 2>&1 | tee /dev/stderr)
         else
-          tofu plan "${PLAN_ARGS[@]}"
+          PLAN_OUTPUT=$(tofu plan "${PLAN_ARGS[@]}" 2>&1 | tee /dev/stderr)
+        fi
+        
+        # Extract plan summary
+        if echo "$PLAN_OUTPUT" | grep -q "No changes"; then
+          PLAN_SUMMARY="No changes"
+        else
+          # Extract "X to add, Y to change, Z to destroy" pattern
+          PLAN_SUMMARY=$(echo "$PLAN_OUTPUT" | grep -oE "[0-9]+ to add, [0-9]+ to change, [0-9]+ to destroy" | tail -1)
+          if [ -z "$PLAN_SUMMARY" ]; then
+            PLAN_SUMMARY="Plan completed"
+          fi
         fi
         
         echo "plan_file=${PLAN_FILE}" >> $GITHUB_OUTPUT
         echo "tfvars_file=${TF_VARS_FILE}" >> $GITHUB_OUTPUT
-        echo "✅ Plan generated successfully"
+        echo "plan_summary=${PLAN_SUMMARY}" >> $GITHUB_OUTPUT
+        echo "✅ Plan generated successfully: ${PLAN_SUMMARY}"

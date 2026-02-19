@@ -90,14 +90,35 @@ runs:
         echo "   Region: ${BACKEND_REGION}"
         echo "   Key: ${STATE_KEY}"
         
-        # Run tofu init
+        # Run tofu init with retry logic for transient network errors
         echo "=> Running tofu init..."
-        tofu init \
-          -backend-config="bucket=${BACKEND_BUCKET}" \
-          -backend-config="key=${STATE_KEY}" \
-          -backend-config="region=${BACKEND_REGION}" \
-          -backend-config="encrypt=true" \
-          ${{ inputs.additional-args }}
+        MAX_RETRIES=3
+        RETRY_DELAY=30
+        
+        for ((attempt=1; attempt<=MAX_RETRIES; attempt++)); do
+          echo "=> Attempt $attempt/$MAX_RETRIES..."
+          
+          if tofu init \
+            -backend-config="bucket=${BACKEND_BUCKET}" \
+            -backend-config="key=${STATE_KEY}" \
+            -backend-config="region=${BACKEND_REGION}" \
+            -backend-config="encrypt=true" \
+            ${{ inputs.additional-args }}; then
+            echo "✅ tofu init successful"
+            break
+          else
+            EXIT_CODE=$?
+            if [ $attempt -lt $MAX_RETRIES ]; then
+              echo "⚠️ tofu init failed (exit code $EXIT_CODE), retrying in ${RETRY_DELAY}s..."
+              sleep $RETRY_DELAY
+              # Increase delay for next attempt (exponential backoff)
+              RETRY_DELAY=$((RETRY_DELAY * 2))
+            else
+              echo "❌ tofu init failed after $MAX_RETRIES attempts"
+              exit $EXIT_CODE
+            fi
+          fi
+        done
         
         # Validate configuration
         echo "=> Running tofu validate..."

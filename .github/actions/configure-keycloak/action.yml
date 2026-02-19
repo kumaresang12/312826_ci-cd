@@ -57,7 +57,7 @@ outputs:
     value: ${{ steps.configure.outputs.realm-url }}
   temporal-client-secret:
     description: 'Generated client secret for Temporal'
-    value: ${{ steps.configure.outputs.temporal-client-secret }}
+    value: ${{ steps.configure.outputs.temporal-secret }}
   configuration-status:
     description: 'Status of the configuration (success/failure)'
     value: ${{ steps.configure.outputs.status }}

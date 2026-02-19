@@ -48,7 +48,11 @@ runs:
         rm -f opentofu.zip
         
         # Verify installation
-        INSTALLED_VERSION=$(tofu --version | head -n1 | cut -d' ' -f2)
+        # Use process substitution to avoid SIGPIPE (exit 141) with pipefail
+        INSTALLED_VERSION=$(tofu --version 2>/dev/null | head -n1 | cut -d' ' -f2 || true)
+        if [ -z "$INSTALLED_VERSION" ]; then
+          INSTALLED_VERSION=$(tofu version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || echo "unknown")
+        fi
         echo "version=${INSTALLED_VERSION}" >> $GITHUB_OUTPUT
         
         echo "✅ OpenTofu ${INSTALLED_VERSION} installed successfully"
