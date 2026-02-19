@@ -12,7 +12,7 @@
 # 2. EKS access must be set up (use setup-eks-access action)
 #
 # Usage from another repository:
-#   - uses: your-org/312826_Infrastructure/.github/actions/k8s-deploy@main
+#   - uses: your-org/312826_ci-cd/.github/actions/k8s-deploy@main
 #     with:
 #       manifests-path: k8s/
 #       namespace: my-app

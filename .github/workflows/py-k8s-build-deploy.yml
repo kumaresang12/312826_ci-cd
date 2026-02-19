@@ -9,7 +9,7 @@
 # Usage in application repository:
 #   jobs:
 #     deploy:
-#       uses: Accenture-NEU/312826_Infrastructure/.github/workflows/app-build-deploy.yml@dev
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/app-build-deploy.yml@dev
 #       with:
 #         environment: devops03
 #         ecr-repository: my-app

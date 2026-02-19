@@ -18,7 +18,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
       - name: Test & Lint (Reusable Action)
-        uses: Accenture-NEU/312826_Infrastructure/.github/actions/test-lint-python@dev
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@dev
         with:
           python-version: '3.11'
           requirements-file: requirements.txt

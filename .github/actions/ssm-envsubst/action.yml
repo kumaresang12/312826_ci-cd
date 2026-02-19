@@ -8,7 +8,7 @@
 # them in a format suitable for shell export and envsubst substitution.
 #
 # Usage:
-#   - uses: Accenture-NEU/312826_Infrastructure/.github/actions/ssm-envsubst@dev
+#   - uses: Accenture-NEU/312826_ci-cd/.github/actions/ssm-envsubst@dev
 #     id: ssm-vars
 #     with:
 #       environment: 'devops11'

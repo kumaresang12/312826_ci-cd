@@ -12,7 +12,7 @@
 # 2. ECR repository must exist (or enable auto-create)
 #
 # Usage from another repository:
-#   - uses: your-org/312826_Infrastructure/.github/actions/docker-build-push-ecr@main
+#   - uses: your-org/312826_ci-cd/.github/actions/docker-build-push-ecr@main
 #     with:
 #       ecr-repository: my-app
 #       aws-region: us-east-1
