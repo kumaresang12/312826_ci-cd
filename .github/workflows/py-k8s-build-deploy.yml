@@ -33,6 +33,12 @@ on:
         required: true
         type: string
 
+      working-directory:
+        description: 'Working directory containing the application source code, relative to the repository root (e.g., python-fastapi). Affects test execution, Docker build context, and manifest paths.'
+        required: false
+        type: string
+        default: '.'
+
       # Test & Lint configuration
       python-version:
         description: 'Python version to use for test & lint'
@@ -192,6 +198,9 @@ jobs:
   test-lint:
     name: Test & Lint
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     steps:
       - name: Checkout Calling Repository
         uses: actions/checkout@v4
@@ -269,14 +278,34 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           environment: ${{ inputs.environment }}
 
+      - name: Compute effective build paths
+        id: build-paths
+        shell: bash
+        run: |
+          WD="${{ inputs.working-directory }}"
+          WD="${WD%/}"  # Strip trailing slash
+          DF="${{ inputs.dockerfile }}"
+          CTX="${{ inputs.docker-context }}"
+          if [ "${WD}" = "." ] || [ -z "${WD}" ]; then
+            echo "dockerfile=${DF}" >> $GITHUB_OUTPUT
+            echo "context=${CTX}" >> $GITHUB_OUTPUT
+          else
+            echo "dockerfile=${WD}/${DF}" >> $GITHUB_OUTPUT
+            if [ "${CTX}" = "." ]; then
+              echo "context=${WD}" >> $GITHUB_OUTPUT
+            else
+              echo "context=${WD}/${CTX}" >> $GITHUB_OUTPUT
+            fi
+          fi
+
       - name: Build and Push to ECR
         id: build-push
         uses: ./.github/actions/docker-build-push-ecr
         with:
           ecr-repository: ${{ inputs.ecr-repository }}
           aws-region: ${{ vars.AWS_REGION }}
-          dockerfile: ${{ inputs.dockerfile }}
-          context: ${{ inputs.docker-context }}
+          dockerfile: ${{ steps.build-paths.outputs.dockerfile }}
+          context: ${{ steps.build-paths.outputs.context }}
           target: ${{ inputs.docker-target }}
           build-args: ${{ inputs.docker-build-args }}
           image-tag: ${{ inputs.image-tag || github.sha }}
@@ -309,6 +338,19 @@ jobs:
     steps:
       - name: Checkout Calling Repository
         uses: actions/checkout@v4
+
+      - name: Compute effective manifests path
+        id: deploy-paths
+        shell: bash
+        run: |
+          WD="${{ inputs.working-directory }}"
+          WD="${WD%/}"  # Strip trailing slash
+          MANIFESTS="${{ inputs.k8s-manifests-path }}"
+          if [ "${WD}" = "." ] || [ -z "${WD}" ]; then
+            echo "manifests-path=${MANIFESTS}" >> $GITHUB_OUTPUT
+          else
+            echo "manifests-path=${WD}/${MANIFESTS}" >> $GITHUB_OUTPUT
+          fi
 
       - name: Configure AWS Credentials (OIDC)
         uses: ./.github/actions/aws-oidc-auth
@@ -350,7 +392,7 @@ jobs:
           
           # Find and substitute in all yaml files in manifests path
           # Using null-delimited loop to safely handle filenames with spaces/special chars
-          MANIFESTS_PATH="${{ inputs.k8s-manifests-path }}"
+          MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
           while IFS= read -r -d '' file; do
@@ -367,7 +409,7 @@ jobs:
         id: deploy
         uses: ./.github/actions/k8s-deploy
         with:
-          manifests-path: ${{ inputs.k8s-manifests-path }}
+          manifests-path: ${{ steps.deploy-paths.outputs.manifests-path }}
           namespace: ${{ inputs.k8s-namespace || inputs.ecr-repository }}
           image: ${{ needs.build.outputs.image-uri }}
           image-placeholder: ${{ inputs.image-placeholder || inputs.ecr-repository }}
