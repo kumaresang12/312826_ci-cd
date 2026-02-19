@@ -1,0 +1,89 @@
+# =============================================================================
+# Wait for EKS API - Composite Action
+# =============================================================================
+# Waits for the Kubernetes API to become reachable after CIDR changes.
+# Tests the actual K8s API endpoint, not just the AWS EKS API.
+#
+# Usage:
+#   - uses: ./.github/actions/wait-for-eks-api
+#     with:
+#       eks-cluster-name: 'my-cluster'
+#       aws-region: 'us-east-1'
+#       initial-wait: '15'      # Optional, default 15s
+#       max-attempts: '6'       # Optional, default 6
+#       retry-interval: '30'    # Optional, default 30s
+# =============================================================================
+
+name: 'Wait for EKS API'
+description: 'Wait for Kubernetes API to become reachable after CIDR changes'
+
+inputs:
+  eks-cluster-name:
+    description: 'Name of the EKS cluster'
+    required: true
+  aws-region:
+    description: 'AWS region'
+    required: true
+  initial-wait:
+    description: 'Initial wait time in seconds before testing'
+    required: false
+    default: '15'
+  max-attempts:
+    description: 'Maximum number of retry attempts'
+    required: false
+    default: '6'
+  retry-interval:
+    description: 'Time in seconds between retry attempts'
+    required: false
+    default: '30'
+
+outputs:
+  reachable:
+    description: 'Whether the API is reachable (true/false)'
+    value: ${{ steps.wait.outputs.reachable }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Wait for Kubernetes API
+      id: wait
+      shell: bash
+      run: |
+        echo "=> Waiting ${{ inputs.initial-wait }}s for EKS public access CIDR changes to propagate..."
+        sleep ${{ inputs.initial-wait }}
+        
+        EKS_CLUSTER="${{ inputs.eks-cluster-name }}"
+        AWS_REGION="${{ inputs.aws-region }}"
+        MAX_ATTEMPTS=${{ inputs.max-attempts }}
+        RETRY_INTERVAL=${{ inputs.retry-interval }}
+        
+        echo "=> Testing Kubernetes API connectivity for cluster: $EKS_CLUSTER"
+        
+        for ((i=1; i<=MAX_ATTEMPTS; i++)); do
+          # Get the cluster endpoint
+          ENDPOINT=$(aws eks describe-cluster --name "$EKS_CLUSTER" --region "$AWS_REGION" --query 'cluster.endpoint' --output text 2>/dev/null || echo "")
+          
+          if [ -n "$ENDPOINT" ]; then
+            # Test actual Kubernetes API connectivity (not just AWS API)
+            # HTTP 401/403 means API is reachable but auth is required (which is expected)
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 10 -k "${ENDPOINT}/healthz" 2>/dev/null || echo "000")
+            
+            if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
+              echo "✅ Kubernetes API is reachable (HTTP $HTTP_CODE)"
+              echo "reachable=true" >> $GITHUB_OUTPUT
+              exit 0
+            fi
+            echo "Attempt $i/$MAX_ATTEMPTS: Kubernetes API not yet reachable (HTTP $HTTP_CODE), waiting ${RETRY_INTERVAL}s..."
+          else
+            echo "Attempt $i/$MAX_ATTEMPTS: Could not get cluster endpoint, waiting ${RETRY_INTERVAL}s..."
+          fi
+          
+          if [ $i -lt $MAX_ATTEMPTS ]; then
+            sleep $RETRY_INTERVAL
+          fi
+        done
+        
+        echo "⚠️ Warning: Kubernetes API may not be fully reachable yet after $MAX_ATTEMPTS attempts"
+        echo "reachable=false" >> $GITHUB_OUTPUT
+        # Don't fail - let the actual terraform/kubectl command fail if there's really a problem
+        exit 0
