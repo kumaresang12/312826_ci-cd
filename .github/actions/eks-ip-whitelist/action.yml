@@ -87,8 +87,8 @@ runs:
           
           if [ -z "$NEW_CIDRS" ]; then
             echo "⚠️ After removing runner IP, CIDR list would be empty."
-            echo "=> Setting to 0.0.0.0/0 as placeholder (EKS requires at least one CIDR)."
-            NEW_CIDRS="0.0.0.0/0"
+            echo "=> Setting to 192.0.2.1/32 as placeholder (EKS requires at least one CIDR, using this from IPv4 Documentation Address Space (RFC 5737))."
+            NEW_CIDRS="192.0.2.1/32"
           fi
           
           echo "=> Removing runner IP from whitelist..."
