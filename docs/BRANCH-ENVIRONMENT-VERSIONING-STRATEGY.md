@@ -9,6 +9,7 @@ This document defines the comprehensive branching, environment mapping, and Dock
 - [Environment Mapping](#environment-mapping)
 - [Versioning and Tagging Strategy](#versioning-and-tagging-strategy)
 - [Workflow Diagrams](#workflow-diagrams)
+- [Artifacts Management](#artifacts-management)
 - [GitHub Actions Implementation](#github-actions-implementation)
 - [Traceability Matrix](#traceability-matrix)
 - [Best Practices](#best-practices)
@@ -342,6 +343,163 @@ flowchart LR
     MERGE_MAIN --> DEPLOY_PROD
     DEPLOY_PROD --> MERGE_DEV
 ```
+
+---
+
+## Artifacts Management
+
+This section describes the separation of concerns between build and deployment pipelines, and how artifacts flow from source code to deployed environments.
+
+### Build vs Deploy Pipeline Separation
+
+The CI/CD strategy follows a clear separation of responsibilities:
+
+| Aspect | Build Pipelines | Deploy Pipelines |
+|--------|-----------------|------------------|
+| **Location** | Application code repository | Infrastructure repository |
+| **Responsibility** | Build and publish artifacts | Read artifacts and deploy to environments |
+| **Trigger** | Code changes (push, PR, tag) | Manual dispatch, scheduled, or artifact updates |
+| **Output** | Versioned artifacts in registry | Running workloads in target environment |
+
+### Artifacts Flow Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│                              ARTIFACTS MANAGEMENT FLOW                                   │
+├─────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                          │
+│  ┌──────────────────────────────────┐       ┌──────────────────────────────────┐        │
+│  │     APPLICATION REPOSITORY       │       │    INFRASTRUCTURE REPOSITORY     │        │
+│  │   (e.g., 312826_my-service)      │       │     (312826_Infrastructure)      │        │
+│  ├──────────────────────────────────┤       ├──────────────────────────────────┤        │
+│  │                                  │       │                                  │        │
+│  │  📁 src/                         │       │  📁 environments/                │        │
+│  │  📁 tests/                       │       │      └── dev01/                  │        │
+│  │  📄 Dockerfile                   │       │      └── prod01/                 │        │
+│  │  📁 .github/                     │       │  📁 .github/                     │        │
+│  │      └── workflows/              │       │      └── workflows/              │        │
+│  │          └── build.yml ◄─────┐   │       │          └── deploy.yml ◄────┐   │        │
+│  │                              │   │       │                              │   │        │
+│  └──────────────────────────────┼───┘       └──────────────────────────────┼───┘        │
+│                                 │                                          │            │
+│                          BUILD PIPELINE                             DEPLOY PIPELINE     │
+│                                 │                                          │            │
+│                                 ▼                                          │            │
+│  ┌──────────────────────────────────────────────────────────────────┐      │            │
+│  │                                                                  │      │            │
+│  │                     ARTIFACT REPOSITORY                          │      │            │
+│  │                        (TBD - ECR/GAR)                           │      │            │
+│  │                                                                  │      │            │
+│  │   ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │      │            │
+│  │   │  my-service:    │  │  my-service:    │  │  my-service:    │  │      │            │
+│  │   │  sha-abc123     │  │  v1.2.0         │  │  latest         │  │◄─────┘            │
+│  │   └─────────────────┘  └─────────────────┘  └─────────────────┘  │                   │
+│  │                                                                  │                   │
+│  └──────────────────────────────────────────────────────────────────┘                   │
+│                                         │                                               │
+│                                         │ PULL IMAGE                                    │
+│                                         ▼                                               │
+│  ┌──────────────────────────────────────────────────────────────────────────────────┐   │
+│  │                            TARGET ENVIRONMENTS                                    │   │
+│  │                                                                                   │   │
+│  │   ┌────────────┐    ┌────────────┐    ┌────────────┐    ┌────────────┐           │   │
+│  │   │   dev01    │    │    test    │    │    demo    │    │   prod01   │           │   │
+│  │   │  (AWS EKS) │    │  (AWS EKS) │    │  (AWS EKS) │    │  (AWS EKS) │           │   │
+│  │   └────────────┘    └────────────┘    └────────────┘    └────────────┘           │   │
+│  │                                                                                   │   │
+│  └──────────────────────────────────────────────────────────────────────────────────┘   │
+│                                                                                          │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Pipeline Responsibilities
+
+#### Build Pipeline (Application Repository)
+
+The build pipeline lives within each application's code repository and is responsible for:
+
+1. **Code Quality Checks** - Linting, formatting, static analysis
+2. **Testing** - Unit tests, integration tests, coverage
+3. **Security Scanning** - Dependency vulnerabilities, container scanning
+4. **Artifact Creation** - Build Docker images, compile binaries
+5. **Artifact Publishing** - Push to artifact repository with proper tags
+
+```yaml
+# Example: .github/workflows/build.yml (in application repo)
+on:
+  push:
+    branches: [main, dev, 'feature/*']
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build Docker image
+        run: docker build -t $IMAGE_NAME:$TAG .
+      
+      - name: Push to Artifact Repository
+        run: docker push $REGISTRY/$IMAGE_NAME:$TAG
+```
+
+#### Deploy Pipeline (Infrastructure Repository)
+
+The deploy pipeline lives in the Infrastructure repository and is responsible for:
+
+1. **Artifact Retrieval** - Pull specific version from artifact repository
+2. **Environment Configuration** - Apply environment-specific settings
+3. **Deployment Execution** - Deploy to target Kubernetes cluster
+4. **Verification** - Health checks, smoke tests
+5. **Rollback** - Revert to previous version if deployment fails
+
+```yaml
+# Example: .github/workflows/deploy.yml (in infrastructure repo)
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options: [dev01, test, demo, prod01]
+      image_tag:
+        description: 'Image tag to deploy'
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull artifact from repository
+        run: docker pull $REGISTRY/$IMAGE_NAME:${{ inputs.image_tag }}
+      
+      - name: Deploy to Kubernetes
+        run: kubectl set image deployment/$APP $APP=$REGISTRY/$IMAGE_NAME:${{ inputs.image_tag }}
+```
+
+### Artifact Repository Options
+
+> **Note:** The artifact repository solution is to be defined. The choice depends on which artifact types are needed (Docker images, Python packages, universal/generic files, etc.).
+
+| Option | Supported Artifact Types | Pros | Cons |
+|--------|--------------------------|------|------|
+| **AWS ECR** | Docker/OCI images | Native AWS integration, IAM-based auth, seamless EKS integration | Docker images only, AWS-specific |
+| **AWS CodeArtifact** | npm, PyPI, Maven, NuGet, Swift, Cargo, Ruby | Native AWS integration, upstream repo proxying, fine-grained IAM | No Docker images, AWS-specific |
+| **Azure Artifacts** | npm, NuGet, Maven, PyPI, Universal Packages, Cargo | Multi-format including universal packages, Azure DevOps integration | Best with Azure ecosystem |
+| **GitHub Packages** | Docker/OCI, npm, Maven, NuGet, RubyGems | Integrated with GitHub Actions, free for public repos | Limited retention policies, no PyPI |
+| **JFrog Artifactory** | Docker, npm, PyPI, Maven, NuGet, Go, Helm, Generic/Universal | Universal multi-format support, advanced features | Additional cost/complexity, self-managed or SaaS |
+| **Sonatype Nexus** | Docker, npm, PyPI, Maven, NuGet, Go, Helm, Raw/Generic | Open-source option (OSS), universal format support | Self-managed, less polished UI |
+
+#### Artifact Type Requirements (TBD)
+
+| Artifact Type | Use Case | Candidate Repositories |
+|---------------|----------|------------------------|
+| Docker/OCI Images | Container deployments to K8s | ECR, GitHub Packages, Artifactory, Nexus |
+| Python Packages (PyPI) | Internal Python libraries | CodeArtifact, Azure Artifacts, Artifactory, Nexus |
+| npm Packages | Internal JS/TS libraries | CodeArtifact, Azure Artifacts, GitHub Packages, Artifactory, Nexus |
+| Universal/Generic Files | Zip archives, binaries, configs | Azure Artifacts, Artifactory, Nexus |
+| Helm Charts | Kubernetes package management | ECR, Artifactory, Nexus |
 
 ---
 
