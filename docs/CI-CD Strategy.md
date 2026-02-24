@@ -72,7 +72,7 @@ We follow a modified GitFlow branching model optimized for continuous delivery:
 <type>/<ticket-id>-<short-description>
 
 Examples:
-  feature/PROJ-123-user-authentication
+  feat/PROJ-123-user-authentication
   bugfix/PROJ-456-fix-login-timeout
   hotfix/PROJ-789-critical-security-patch
   release/v1.2.0
@@ -123,8 +123,8 @@ flowchart TB
 | `prod01` | Production | `main` | ❌ | ✅ | ✅ (2 reviewers) |
 | `demo` | UAT/Demo | `dev`, `release/*` | ❌ | ✅ | ✅ (1 reviewer) |
 | `dev01` | Development | `dev` | ✅ | ✅ | ❌ |
-| `test` | Integration Testing | `feature/*`, `bugfix/*` | ✅ (on PR) | ✅ | ❌ |
-| `perf` | Performance Testing | `feature/*`, `dev`, `bugfix/*` | ✅ (on PR) | ✅ | ❌ |
+| `test` | Integration Testing | `feat/*`, `bugfix/*` | ✅ (on PR) | ✅ | ❌ |
+| `perf` | Performance Testing | `feat/*`, `dev`, `bugfix/*` | ✅ (on PR) | ✅ | ❌ |
 | `devops*` | Sandbox/Experimentation | Any | ❌ | ✅ | ❌ |
 
 ### Branch → Environment Deployment Matrix
@@ -134,7 +134,7 @@ flowchart LR
     subgraph Branches["📁 Branches"]
         MAIN["main"]
         DEV["dev"]
-        FEAT["feature/*"]
+        FEAT["feat/*"]
         BUG["bugfix/*"]
         HOT["hotfix/*"]
         REL["release/*"]
@@ -171,7 +171,7 @@ Every Docker image receives multiple tags for different use cases:
 | Tag Type | Format | Example | Purpose |
 |----------|--------|---------|---------|
 | **Commit SHA** | `sha-<7-char>` | `sha-a1b2c3d` | Immutable, traceable to exact commit |
-| **Branch** | `<branch-name>` | `dev`, `feature-xyz` | Latest from branch (mutable) |
+| **Branch** | `<branch-name>` | `dev`, `feat-xyz` | Latest from branch (mutable) |
 | **PR** | `pr-<number>` | `pr-42` | Pull request preview |
 | **Semantic Version** | `v<major>.<minor>.<patch>` | `v1.2.3` | Release versions |
 | **Latest** | `latest` | `latest` | Latest from `main` (production) |
@@ -246,7 +246,7 @@ sequenceDiagram
     participant K8s as Kubernetes
     
     Note over Dev,K8s: Feature Branch Flow
-    Dev->>GH: Push feature/PROJ-123
+    Dev->>GH: Push feat/PROJ-123
     GH->>CI: Trigger build
     CI->>ECR: Push sha-abc123
     CI->>ECR: Push pr-42
@@ -431,7 +431,7 @@ The build pipeline lives within each application's code repository and is respon
 # Example: .github/workflows/build.yml (in application repo)
 on:
   push:
-    branches: [main, dev, 'feature/*']
+    branches: [main, dev, 'feat/*']
   pull_request:
     branches: [main, dev]
 
@@ -530,7 +530,7 @@ The versioning strategy ensures full traceability from deployment back to source
 │   Git Commit: a1b2c3d4e5f6...                                               │
 │        │                                                                     │
 │        ▼                                                                     │
-│   Pull Request: #42 (feature/PROJ-123-new-feature)                          │
+│   Pull Request: #42 (feat/PROJ-123-new-feature)                          │
 │        │                                                                     │
 │        ▼                                                                     │
 │   Jira Ticket: PROJ-123                                                      │

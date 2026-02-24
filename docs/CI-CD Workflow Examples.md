@@ -34,7 +34,7 @@ on:
     branches:
       - main
       - dev
-      - 'feature/**'
+      - 'feat/**'
       - 'bugfix/**'
       - 'hotfix/**'
       - 'release/**'
@@ -155,8 +155,8 @@ jobs:
             ENVIRONMENT="dev01"
             SHOULD_DEPLOY="true"
           
-          # Feature/bugfix branch push
-          elif [[ "$REF_NAME" == feature/* ]] || [[ "$REF_NAME" == bugfix/* ]]; then
+          # feat/bugfix branch push
+          elif [[ "$REF_NAME" == feat/* ]] || [[ "$REF_NAME" == bugfix/* ]]; then
             ENVIRONMENT="test"
             SHOULD_DEPLOY="false"  # Deploy on PR, not push
           
@@ -202,8 +202,8 @@ jobs:
             IFS='.' read -r MAJOR MINOR PATCH <<< "$LATEST_VERSION"
             
             REF_NAME="${{ github.ref_name }}"
-            if [[ "$REF_NAME" == feature/* ]] || [[ "$REF_NAME" == release/* ]]; then
-              # Feature/release = minor bump
+            if [[ "$REF_NAME" == feat/* ]] || [[ "$REF_NAME" == release/* ]]; then
+              # feat/release = minor bump
               MINOR=$((MINOR + 1))
               PATCH=0
             else
