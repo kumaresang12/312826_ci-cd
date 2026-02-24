@@ -484,7 +484,7 @@ jobs:
 
 | Option | Supported Artifact Types | Pros | Cons |
 |--------|--------------------------|------|------|
-| **AWS ECR** | Docker/OCI images | Native AWS integration, IAM-based auth, seamless EKS integration | Docker images only, AWS-specific |
+| **AWS ECR + S3** | Docker/OCI images, Universal packages | Native AWS integration, IAM-based auth, seamless EKS integration | Docker images only, AWS-specific |
 | **AWS CodeArtifact** | npm, PyPI, Maven, NuGet, Swift, Cargo, Ruby | Native AWS integration, upstream repo proxying, fine-grained IAM | No Docker images, AWS-specific |
 | **Azure Artifacts** | npm, NuGet, Maven, PyPI, Universal Packages, Cargo | Multi-format including universal packages, Azure DevOps integration | Best with Azure ecosystem |
 | **GitHub Packages** | Docker/OCI, npm, Maven, NuGet, RubyGems | Integrated with GitHub Actions, free for public repos | Limited retention policies, no PyPI |
