@@ -209,8 +209,7 @@ runs:
           done <<< "${{ inputs.environment-config }}"
         fi
         
-        echo "📄 Processed manifests:"
-        cat "${PROCESSED_DIR}/manifests.yaml"
+        echo "📄 Manifests Processed"
 
     # =========================================================================
     # Step 4: Deploy to Kubernetes
