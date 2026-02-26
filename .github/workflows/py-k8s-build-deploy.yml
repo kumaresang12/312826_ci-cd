@@ -376,6 +376,7 @@ jobs:
           environment: ${{ inputs.environment }}
           parameters: ${{ inputs.ssm-parameters }}
           fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
+          mask-values: 'true'
 
       - name: Substitute SSM values in manifests
         if: inputs.ssm-parameters != ''
