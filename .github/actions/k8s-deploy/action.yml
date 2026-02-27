@@ -168,10 +168,29 @@ runs:
           echo "   Placeholder: ${PLACEHOLDER}"
           
           # Generate manifests with kustomize
-          kubectl kustomize "${KUSTOMIZE_PATH}" > "${PROCESSED_DIR}/manifests_raw.yaml"
+          echo "🔧 Running: kubectl kustomize ${KUSTOMIZE_PATH}"
+          kubectl kustomize "${KUSTOMIZE_PATH}" > "${PROCESSED_DIR}/manifests_raw.yaml" 2>&1
+          KUST_EXIT=$?
+          echo "   Kustomize exit code: ${KUST_EXIT}"
+          
+          # Debug: Show file size
+          echo "📄 Raw manifest file size:"
+          ls -la "${PROCESSED_DIR}/manifests_raw.yaml"
+          wc -l "${PROCESSED_DIR}/manifests_raw.yaml"
+          
+          # Debug: Show first 100 lines
+          echo "📄 Raw manifest content (first 100 lines):"
+          head -100 "${PROCESSED_DIR}/manifests_raw.yaml"
           
           echo "📄 Raw kustomize output (image lines):"
           grep -E "^[[:space:]]*image:" "${PROCESSED_DIR}/manifests_raw.yaml" || echo "No image lines found"
+          
+          # Debug: Try alternative grep patterns
+          echo "📄 Trying alternative grep patterns:"
+          echo "   Pattern 'image:' (basic):"
+          grep "image:" "${PROCESSED_DIR}/manifests_raw.yaml" || echo "   No matches"
+          echo "   Pattern 'image' (looser):"
+          grep -n "image" "${PROCESSED_DIR}/manifests_raw.yaml" | head -20 || echo "   No matches"
           
           # Replace image reference - handle indentation and optional whitespace around the colon
           # Match lines like "  image: PLACEHOLDER" or "image : PLACEHOLDER:tag" and preserve the prefix
