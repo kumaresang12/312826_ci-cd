@@ -183,7 +183,7 @@ runs:
           head -100 "${PROCESSED_DIR}/manifests_raw.yaml"
           
           echo "📄 Raw kustomize output (image lines):"
-          grep -E "^[[:space:]]*image:" "${PROCESSED_DIR}/manifests_raw.yaml" || echo "No image lines found"
+          grep -E "^[[:space:]]*(-[[:space:]]+)?image:" "${PROCESSED_DIR}/manifests_raw.yaml" || echo "No image lines found"
           
           # Debug: Try alternative grep patterns
           echo "📄 Trying alternative grep patterns:"
@@ -192,9 +192,9 @@ runs:
           echo "   Pattern 'image' (looser):"
           grep -n "image" "${PROCESSED_DIR}/manifests_raw.yaml" | head -20 || echo "   No matches"
           
-          # Replace image reference - handle indentation and optional whitespace around the colon
-          # Match lines like "  image: PLACEHOLDER" or "image : PLACEHOLDER:tag" and preserve the prefix
-          sed -E "s|(^[[:space:]]*image[[:space:]]*:[[:space:]]*)${PLACEHOLDER}(:[^[:space:]]*)?|\\1${IMAGE}|g" \
+          # Replace image reference - handle indentation, YAML list markers, and optional whitespace
+          # Match lines like "  image: PLACEHOLDER", "  - image: PLACEHOLDER" or "image : PLACEHOLDER:tag"
+          sed -E "s|(^[[:space:]]*(-[[:space:]]+)?image[[:space:]]*:[[:space:]]*)${PLACEHOLDER}(:[^[:space:]]*)?|\\1${IMAGE}|g" \
             "${PROCESSED_DIR}/manifests_raw.yaml" > "${PROCESSED_DIR}/manifests.yaml"
           
           # Validate that at least one image reference was updated
@@ -205,7 +205,7 @@ runs:
           fi
           
           echo "📄 Processed manifests (image lines):"
-          grep -E "^[[:space:]]*image:" "${PROCESSED_DIR}/manifests.yaml" || echo "No image lines found"
+          grep -E "^[[:space:]]*(-[[:space:]]+)?image:" "${PROCESSED_DIR}/manifests.yaml" || echo "No image lines found"
         else
           echo "📋 Processing raw manifests..."
           
