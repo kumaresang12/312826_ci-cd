@@ -171,7 +171,7 @@ runs:
           kubectl kustomize "${KUSTOMIZE_PATH}" > "${PROCESSED_DIR}/manifests_raw.yaml"
           
           echo "📄 Raw kustomize output (image lines):"
-          grep -E "^\s*image:" "${PROCESSED_DIR}/manifests_raw.yaml" || echo "No image lines found"
+          grep -E "^[[:space:]]*image:" "${PROCESSED_DIR}/manifests_raw.yaml" || echo "No image lines found"
           
           # Replace image reference - handle indentation and optional whitespace around the colon
           # Match lines like "  image: PLACEHOLDER" or "image : PLACEHOLDER:tag" and preserve the prefix
@@ -186,7 +186,7 @@ runs:
           fi
           
           echo "📄 Processed manifests (image lines):"
-          grep -E "^\s*image:" "${PROCESSED_DIR}/manifests.yaml" || echo "No image lines found"
+          grep -E "^[[:space:]]*image:" "${PROCESSED_DIR}/manifests.yaml" || echo "No image lines found"
         else
           echo "📋 Processing raw manifests..."
           
