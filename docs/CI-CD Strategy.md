@@ -11,6 +11,7 @@ This document defines the comprehensive branching, environment mapping, and Dock
 - [Workflow Diagrams](#workflow-diagrams)
 - [Artifacts Management](#artifacts-management)
 - [GitHub Actions Implementation](#github-actions-implementation)
+- [GitHub Environment Setup](#github-environment-setup)
 - [Traceability Matrix](#traceability-matrix)
 - [Best Practices](#best-practices)
 
@@ -505,6 +506,135 @@ jobs:
 | npm Packages | Internal JS/TS libraries | CodeArtifact, Azure Artifacts, GitHub Packages, Artifactory, Nexus |
 | Universal/Generic Files | Zip archives, binaries, k8s configs | Azure Artifacts, Artifactory, Nexus |
 | Helm Charts | Kubernetes package management | ECR, Artifactory, Nexus |
+
+---
+
+## GitHub Environment Setup
+
+Each application repository must configure GitHub Environments to enable secure AWS deployments via OIDC. This section provides step-by-step instructions for setting up environments, variables, and branch protection rules.
+
+### Environment Configuration Overview
+
+| Environment | AWS Account | Branch Restrictions | Approval Required |
+|-------------|-------------|---------------------|-------------------|
+| `prod01` | Production | `main`, `hotfix/*` | ✅ 2 reviewers |
+| `uat` | Staging | `main`, `release/*`, `hotfix/*` | ✅ 1 reviewer |
+| `demo` | Staging | `main`, `release/*`, `hotfix/*` | ✅ 1 reviewer |
+| `performance` | Staging | `main`, `release/*`, `hotfix/*` | ❌ |
+| `dev01` | Engineering | `main`, `release/*`, `dev`, `feat/*`, `bugfix/*` | ❌ |
+| `test` | Engineering | `main`, `release/*`, `dev`, `feat/*`, `bugfix/*` | ❌ |
+| `devops*` | Sandbox | All branches | ❌ |
+
+### Step 1: Create Environments
+
+1. Navigate to your repository → **Settings** → **Environments**
+2. Click **New environment**
+3. Create each environment listed above
+
+### Step 2: Configure Environment Variables
+
+For each environment, add the following variables:
+
+| Variable | Description | Values by Environment |
+|----------|-------------|----------------------|
+| `AWS_ACCOUNT_ID` | AWS Account ID for this environment | See table below |
+| `AWS_REGION` | AWS Region for deployment | `us-east-1` |
+
+#### AWS Account IDs
+
+| Environment | AWS Account ID |
+|-------------|---------------|
+| `prod01` | `405226342779` |
+| `uat` | `219024422597` |
+| `demo` | `219024422597` |
+| `performance` | `219024422597` |
+| `dev01` | `952787156724` |
+| `test` | `952787156724` |
+| `devops11` | `787673060237` |
+| `devops*` | `787673060237` |
+
+### Step 3: Configure Branch Protection (Deployment Branches)
+
+Branch protection ensures only authorized branches can deploy to each environment:
+
+1. Go to **Settings** → **Environments** → Select environment
+2. Under **Deployment branches**, select **Selected branches**
+3. Add the allowed branch patterns:
+
+#### Production (`prod01`)
+```
+main
+hotfix/*
+```
+
+#### Staging (`uat`, `demo`, `performance`)
+```
+main
+release/*
+hotfix/*
+```
+
+#### Engineering (`dev01`, `test`)
+```
+main
+release/*
+dev
+feat/*
+bugfix/*
+```
+
+#### Sandbox (`devops*`)
+- Select **All branches** (no restrictions)
+
+### Step 4: Configure Approval Rules
+
+For environments requiring approval:
+
+1. Go to **Settings** → **Environments** → Select environment
+2. Check **Required reviewers**
+3. Add the required reviewers or teams
+
+| Environment | Required Reviewers |
+|-------------|-------------------|
+| `prod01` | 2 reviewers (e.g., `@platform-team`, `@tech-leads`) |
+| `uat` | 1 reviewer |
+| `demo` | 1 reviewer |
+
+### Step 5: Additional Protection Rules (Optional)
+
+Consider enabling these additional protections for production:
+
+- **Wait timer**: Add a delay before deployment (e.g., 5 minutes for `prod01`)
+- **Prevent self-review**: Require approval from someone other than the PR author
+
+### Workflow Usage Example
+
+Once environments are configured, workflows can use them:
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}  # e.g., 'prod01', 'dev01'
+    
+    steps:
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+      
+      - name: Deploy
+        run: |
+          echo "Deploying to ${{ inputs.environment }}"
+          # Your deployment commands here
+```
+
+The IAM role trust policy (configured via `312826_Infrastructure/aws/iam-bootstrap`) validates that:
+1. The request comes from a repo matching `312826_*`
+2. The environment name matches the account's allowed environments
+
+GitHub Environment protection rules enforce that only allowed branches can trigger deployments to each environment.
 
 ---
 
