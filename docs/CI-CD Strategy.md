@@ -90,18 +90,15 @@ flowchart TB
         PROD[("prod01<br/>Production")]
     end
     
-    subgraph Release["🔶 Release Tier"]
+    subgraph Release["🔶 Staging Tier"]
         DEMO[("demo<br/>Demo/UAT/Performance")]
     end
     
     subgraph Development["🔵 Development Tier"]
         DEV[("dev01<br/>Development")]
-    end
-    
-    subgraph Testing["🟢 Testing Tier"]
         TEST[("test<br/>Integration Testing")]
     end
-    
+       
     subgraph Sandbox["⚪ Sandbox Tier"]
         DEVOPS11[("devops11<br/>Sandbox 1")]
         DEVOPS15[("devops15<br/>Sandbox 2")]
@@ -121,10 +118,11 @@ flowchart TB
 | Environment | Purpose | Branch Source | Auto Deploy | Manual Deploy | Approval Required |
 |-------------|---------|---------------|-------------|---------------|-------------------|
 | `prod01` | Production | `main` | ❌ | ✅ | ✅ (2 reviewers) |
-| `demo` | UAT/Demo | `dev`, `release/*` | ❌ | ✅ | ✅ (1 reviewer) |
+| `demo` | Demo | `dev`, `release/*` | ❌ | ✅ | ✅ (1 reviewer) |
+| `uat` | UAT | `dev`, `release/*` | ❌ | ✅ | ✅ (1 reviewer) |
+| `perf` | Performance Testing | `dev`, `release/*` | ❌ | ✅ | ✅ (1 reviewer) |
 | `dev01` | Development | `dev` | ✅ | ✅ | ❌ |
 | `test` | Integration Testing | `feat/*`, `bugfix/*` | ✅ (on PR) | ✅ | ❌ |
-| `perf` | Performance Testing | `feat/*`, `dev`, `bugfix/*` | ✅ (on PR) | ✅ | ❌ |
 | `devops*` | Sandbox/Experimentation | Any | ❌ | ✅ | ❌ |
 
 ### Branch → Environment Deployment Matrix
@@ -141,7 +139,8 @@ flowchart LR
     end
     
     subgraph Environments["🎯 Environments"]
-        PROD_ENV["prod01"]
+        PROD_ENV["prod"]
+        UAT_ENV["uat"]
         DEMO_ENV["demo"]
         PERF_ENV["performance"]
         DEV_ENV["dev01"]
@@ -152,12 +151,15 @@ flowchart LR
     MAIN -->|"manual + approval"| PROD_ENV
     REL -->|"manual"| DEMO_ENV
     REL -->|"manual"| PERF_ENV
-    REL -->|"manual"| TEST_ENV
+    REL -->|"manual"| UAT_ENV
     DEV -->|"auto on merge"| DEV_ENV
     DEV -->|"daily"| DEV_ENV
     FEAT -->|"manual"| SANDBOX
     BUG -->|"manual"| SANDBOX
+    FEAT -->|"auto on PR"| TEST_ENV
+    BUG -->|"auto on PR"| TEST_ENV
     HOT -->|"manual + approval"| PROD_ENV
+    HOT -->|"manual"| UAT_ENV
 ```
 
 ---
@@ -330,7 +332,7 @@ flowchart TB
     subgraph Development["💻 Development"]
         HOTFIX["Create hotfix/*"]
         FIX["Implement Fix"]
-        TEST_HOTFIX["Test in sandbox"]
+        TEST_HOTFIX["Test in uat"]
     end
     
     subgraph Deployment["🚀 Deployment"]
