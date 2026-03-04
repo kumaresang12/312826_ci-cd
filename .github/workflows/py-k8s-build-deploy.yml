@@ -117,6 +117,12 @@ on:
         type: string
         default: ''
       
+      caller-ref-name:
+        description: 'Caller git ref name (github.ref_name from the calling workflow). Should match caller-ref for correct branch/tag detection.'
+        required: false
+        type: string
+        default: ''
+      
       pr-number:
         description: 'Pull request number (github.event.pull_request.number from the calling workflow). Required for PR detection when called from a reusable workflow.'
         required: false
@@ -255,7 +261,7 @@ jobs:
         with:
           sha: ${{ github.sha }}
           ref: ${{ inputs.caller-ref || github.ref }}
-          ref-name: ${{ github.ref_name }}
+          ref-name: ${{ inputs.caller-ref-name || github.ref_name }}
           pr-number: ${{ inputs.pr-number || github.event.pull_request.number }}
           environment: ${{ steps.env.outputs.environment }}
       
