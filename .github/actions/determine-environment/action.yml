@@ -23,24 +23,20 @@ name: 'Determine Environment'
 description: 'Determines target environment and deployment settings based on git context'
 
 inputs:
-  # Manual override inputs (from workflow_dispatch)
+  # Manual override inputs (from workflow_dispatch or reusable workflow)
   manual-environment:
-    description: 'Environment override (from workflow_dispatch input)'
+    description: 'Environment override. When provided, this takes precedence over automatic detection.'
     required: false
     default: ''
   
   manual-deploy:
-    description: 'Deploy override (from workflow_dispatch input)'
+    description: 'Deploy override. Only used when manual-environment is set.'
     required: false
-    default: ''
+    default: 'false'
   
-  # Git context (automatically derived if not provided)
-  event-name:
-    description: 'GitHub event name (github.event_name)'
-    required: true
-  
+  # Git context (required for automatic detection)
   git-ref:
-    description: 'Git ref (github.ref)'
+    description: 'Git ref (github.ref). Used to detect branch/tag/PR context.'
     required: true
   
   # Environment mappings (customizable defaults)
@@ -115,11 +111,10 @@ runs:
       shell: bash
       run: |
         echo "🔍 Determining target environment..."
-        echo "   Event: ${{ inputs.event-name }}"
         echo "   Ref: ${{ inputs.git-ref }}"
         
-        # Manual trigger with explicit environment
-        if [ -n "${{ inputs.manual-environment }}" ] && [ "${{ inputs.event-name }}" == "workflow_dispatch" ]; then
+        # Manual override with explicit environment (takes precedence)
+        if [ -n "${{ inputs.manual-environment }}" ]; then
           ENV="${{ inputs.manual-environment }}"
           DEPLOY="${{ inputs.manual-deploy }}"
           echo "   Mode: Manual override"
@@ -160,8 +155,8 @@ runs:
           DEPLOY="false"
           echo "   Mode: Feature/Bugfix branch"
         
-        # Pull request -> test environment, auto-deploy
-        elif [ "${{ inputs.event-name }}" == "pull_request" ]; then
+        # Pull request (detected from refs/pull/* pattern) -> test environment, auto-deploy
+        elif [[ "${{ inputs.git-ref }}" == refs/pull/* ]]; then
           ENV="${{ inputs.pr-environment }}"
           DEPLOY="${{ inputs.pr-auto-deploy }}"
           echo "   Mode: Pull request"

@@ -24,20 +24,16 @@ inputs:
     required: true
   
   ref:
-    description: 'Git ref (github.ref)'
+    description: 'Git ref (github.ref). Used to detect branches, tags, and PRs (refs/pull/*)'
     required: true
   
   ref-name:
     description: 'Git ref name (github.ref_name)'
     required: true
   
-  event-name:
-    description: 'GitHub event name (github.event_name)'
-    required: true
-  
   # Optional context
   pr-number:
-    description: 'Pull request number (github.event.pull_request.number)'
+    description: 'Pull request number. If not provided, will be parsed from ref (refs/pull/<number>/merge)'
     required: false
     default: ''
   
@@ -112,7 +108,6 @@ runs:
         echo "🏷️ Generating image tags..."
         echo "   SHA: ${{ inputs.sha }}"
         echo "   Ref: ${{ inputs.ref }}"
-        echo "   Event: ${{ inputs.event-name }}"
         
         # Primary tag: short SHA (immutable)
         SHA_LENGTH=${{ inputs.sha-length }}
@@ -138,12 +133,19 @@ runs:
           echo "   + branch-${BRANCH_TAG}"
         fi
         
-        # Add PR tag
-        if [ "${{ inputs.include-pr-tag }}" == "true" ] && [ "${{ inputs.event-name }}" == "pull_request" ] && [ -n "${{ inputs.pr-number }}" ]; then
-          TAGS="${TAGS},pr-${{ inputs.pr-number }}"
-          TAGS_LIST="${TAGS_LIST}
-        pr-${{ inputs.pr-number }}"
-          echo "   + pr-${{ inputs.pr-number }}"
+        # Add PR tag (detect from refs/pull/* pattern)
+        if [ "${{ inputs.include-pr-tag }}" == "true" ] && [[ "${{ inputs.ref }}" == refs/pull/* ]]; then
+          # Parse PR number from ref (refs/pull/<number>/merge) or use provided value
+          PR_NUM="${{ inputs.pr-number }}"
+          if [ -z "${PR_NUM}" ]; then
+            PR_NUM=$(echo "${{ inputs.ref }}" | sed -n 's|refs/pull/\([0-9]*\)/.*|\1|p')
+          fi
+          if [ -n "${PR_NUM}" ]; then
+            TAGS="${TAGS},pr-${PR_NUM}"
+            TAGS_LIST="${TAGS_LIST}
+        pr-${PR_NUM}"
+            echo "   + pr-${PR_NUM}"
+          fi
         fi
         
         # Add semver tag for release tags

@@ -231,7 +231,6 @@ jobs:
         id: env
         uses: Accenture-NEU/312826_ci-cd/.github/actions/determine-environment@dev
         with:
-          event-name: ${{ github.event_name }}
           git-ref: ${{ github.ref }}
           manual-environment: ${{ inputs.environment }}
           manual-deploy: ${{ inputs.deploy }}
@@ -243,7 +242,6 @@ jobs:
           sha: ${{ github.sha }}
           ref: ${{ github.ref }}
           ref-name: ${{ github.ref_name }}
-          event-name: ${{ github.event_name }}
           pr-number: ${{ github.event.pull_request.number }}
           environment: ${{ steps.env.outputs.environment }}
       
