@@ -144,7 +144,7 @@ runs:
           fi
           TAGS="${TAGS},branch-${BRANCH_TAG}"
           TAGS_LIST="${TAGS_LIST}
-        branch-${BRANCH_TAG}"
+branch-${BRANCH_TAG}"
           echo "   + branch-${BRANCH_TAG}"
         fi
         
@@ -158,7 +158,7 @@ runs:
           if [ -n "${PR_NUM}" ]; then
             TAGS="${TAGS},pr-${PR_NUM}"
             TAGS_LIST="${TAGS_LIST}
-        pr-${PR_NUM}"
+pr-${PR_NUM}"
             echo "   + pr-${PR_NUM}"
           fi
         fi
@@ -168,7 +168,7 @@ runs:
           VERSION="${{ inputs.ref-name }}"
           TAGS="${TAGS},${VERSION}"
           TAGS_LIST="${TAGS_LIST}
-        ${VERSION}"
+${VERSION}"
           echo "   + ${VERSION}"
         fi
         
@@ -176,7 +176,7 @@ runs:
         if [ "${{ inputs.include-latest-tag }}" == "true" ] && [ "${{ inputs.ref }}" == "refs/heads/${{ inputs.main-branch }}" ]; then
           TAGS="${TAGS},latest"
           TAGS_LIST="${TAGS_LIST}
-        latest"
+latest"
           echo "   + latest"
         fi
         
@@ -184,7 +184,7 @@ runs:
         if [ "${{ inputs.include-env-latest-tag }}" == "true" ] && [ -n "${{ inputs.environment }}" ]; then
           TAGS="${TAGS},${{ inputs.environment }}-latest"
           TAGS_LIST="${TAGS_LIST}
-        ${{ inputs.environment }}-latest"
+${{ inputs.environment }}-latest"
           echo "   + ${{ inputs.environment }}-latest"
         fi
         
