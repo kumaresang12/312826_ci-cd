@@ -20,14 +20,14 @@ jobs:
       - name: Run Black Duck Detect
         run: |
           curl -s -L https://detect.blackduck.com/detect11.sh | bash -s -- \
-		        --blackduck.url=${{ secrets.BLACKDUCK_URL }} \
-		        --blackduck.api.token=${{ secrets.BLACKDUCK_API_TOKEN }} \
-		        --detect.project.name="312826_Reinvention.AI" \
-		        --detect.project.version.name="Ongoing_Build" \
-		        --blackduck.trust.cert=true \
-		        --detect.detector.search.depth=100 \
-		        --detect.tools=DETECTOR \
-		        --detect.accuracy.required=NONE \
-		        --detect.force.success=true \
-		        --detect.detector.search.continue=true
-		        --detect.code.location.name="312826_Reinvention.AI"
+                --blackduck.url=${{ secrets.BLACKDUCK_URL }} \
+                --blackduck.api.token=${{ secrets.BLACKDUCK_API_TOKEN }} \
+                --detect.project.name="312826_Reinvention.AI" \
+                --detect.project.version.name="Ongoing_Build" \
+                --blackduck.trust.cert=true \
+                --detect.detector.search.depth=100 \
+                --detect.tools=DETECTOR \
+                --detect.accuracy.required=NONE \
+                --detect.force.success=true \
+                --detect.detector.search.continue=true
+                --detect.code.location.name="312826_Reinvention.AI"
