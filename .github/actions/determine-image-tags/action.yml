@@ -148,11 +148,12 @@ branch-${BRANCH_TAG}"
           echo "   + branch-${BRANCH_TAG}"
         fi
         
-        # Add PR tag (detect from refs/pull/* pattern)
-        if [ "${{ inputs.include-pr-tag }}" == "true" ] && [[ "${{ inputs.ref }}" == refs/pull/* ]]; then
-          # Parse PR number from ref (refs/pull/<number>/merge) or use provided value
+        # Add PR tag (detect from refs/pull/* pattern OR explicit pr-number)
+        # This handles reusable workflows where ref may be refs/heads/* but pr-number is provided
+        if [ "${{ inputs.include-pr-tag }}" == "true" ]; then
           PR_NUM="${{ inputs.pr-number }}"
-          if [ -z "${PR_NUM}" ]; then
+          # If no explicit pr-number, try to parse from ref
+          if [ -z "${PR_NUM}" ] && [[ "${{ inputs.ref }}" == refs/pull/* ]]; then
             PR_NUM=$(echo "${{ inputs.ref }}" | sed -n 's|refs/pull/\([0-9]*\)/.*|\1|p')
           fi
           if [ -n "${PR_NUM}" ]; then
