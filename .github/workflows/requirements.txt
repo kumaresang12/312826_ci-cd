@@ -1,0 +1,4 @@
+Werkzeug==3.1.4
+gunicorn==23.0.0
+Flask==3.1.2
+Flask-Cors==6.0.2
