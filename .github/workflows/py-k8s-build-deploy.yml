@@ -110,6 +110,19 @@ on:
         type: string
         default: ''
 
+      # Caller context (for reusable workflow scenarios)
+      caller-ref:
+        description: 'Caller git ref (github.ref from the calling workflow). Pass this when the reusable workflow needs the original trigger context.'
+        required: false
+        type: string
+        default: ''
+      
+      pr-number:
+        description: 'Pull request number (github.event.pull_request.number from the calling workflow). Required for PR detection when called from a reusable workflow.'
+        required: false
+        type: string
+        default: ''
+
       # Deployment configuration
       deploy:
         description: 'Whether to deploy to Kubernetes'
@@ -231,7 +244,8 @@ jobs:
         id: env
         uses: Accenture-NEU/312826_ci-cd/.github/actions/determine-environment@dev
         with:
-          git-ref: ${{ github.ref }}
+          git-ref: ${{ inputs.caller-ref || github.ref }}
+          pr-number: ${{ inputs.pr-number || github.event.pull_request.number }}
           manual-environment: ${{ inputs.environment }}
           manual-deploy: ${{ inputs.deploy }}
       
@@ -240,9 +254,9 @@ jobs:
         uses: Accenture-NEU/312826_ci-cd/.github/actions/determine-image-tags@dev
         with:
           sha: ${{ github.sha }}
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.caller-ref || github.ref }}
           ref-name: ${{ github.ref_name }}
-          pr-number: ${{ github.event.pull_request.number }}
+          pr-number: ${{ inputs.pr-number || github.event.pull_request.number }}
           environment: ${{ steps.env.outputs.environment }}
       
       - name: Context Summary

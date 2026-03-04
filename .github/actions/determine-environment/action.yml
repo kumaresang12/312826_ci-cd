@@ -39,6 +39,11 @@ inputs:
     description: 'Git ref (github.ref). Used to detect branch/tag/PR context.'
     required: true
   
+  pr-number:
+    description: 'Pull request number. If provided, indicates this is a PR context regardless of git-ref pattern.'
+    required: false
+    default: ''
+  
   # Environment mappings (customizable defaults)
   main-environment:
     description: 'Environment for main branch'
@@ -112,6 +117,13 @@ runs:
       run: |
         echo "🔍 Determining target environment..."
         echo "   Ref: ${{ inputs.git-ref }}"
+        echo "   PR Number: ${{ inputs.pr-number }}"
+        
+        # Check if this is a PR context (either from ref pattern or explicit pr-number)
+        IS_PR="false"
+        if [[ "${{ inputs.git-ref }}" == refs/pull/* ]] || [ -n "${{ inputs.pr-number }}" ]; then
+          IS_PR="true"
+        fi
         
         # Manual override with explicit environment (takes precedence)
         if [ -n "${{ inputs.manual-environment }}" ]; then
@@ -150,13 +162,20 @@ runs:
           echo "   Mode: Dev branch"
         
         # Push to feat/* or bugfix/* -> sandbox, no auto-deploy
+        # (only if NOT a PR - PRs on feature branches should go to test env)
         elif [[ "${{ inputs.git-ref }}" == refs/heads/feat/* ]] || [[ "${{ inputs.git-ref }}" == refs/heads/bugfix/* ]]; then
-          ENV="${{ inputs.feature-environment }}"
-          DEPLOY="false"
-          echo "   Mode: Feature/Bugfix branch"
+          if [ "${IS_PR}" == "true" ]; then
+            ENV="${{ inputs.pr-environment }}"
+            DEPLOY="${{ inputs.pr-auto-deploy }}"
+            echo "   Mode: Pull request (feature/bugfix branch)"
+          else
+            ENV="${{ inputs.feature-environment }}"
+            DEPLOY="false"
+            echo "   Mode: Feature/Bugfix branch"
+          fi
         
-        # Pull request (detected from refs/pull/* pattern) -> test environment, auto-deploy
-        elif [[ "${{ inputs.git-ref }}" == refs/pull/* ]]; then
+        # Pull request (detected from refs/pull/* pattern or explicit pr-number) -> test environment, auto-deploy
+        elif [ "${IS_PR}" == "true" ]; then
           ENV="${{ inputs.pr-environment }}"
           DEPLOY="${{ inputs.pr-auto-deploy }}"
           echo "   Mode: Pull request"
