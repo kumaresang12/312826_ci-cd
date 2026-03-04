@@ -123,10 +123,25 @@ runs:
         BRANCH_TAG=""
         VERSION=""
         
-        # Add branch tag (sanitized: / -> -)
+        # Add branch tag (sanitized for Docker: lowercase, valid chars, length limit)
         if [ "${{ inputs.include-branch-tag }}" == "true" ] && [[ "${{ inputs.ref }}" == refs/heads/* ]]; then
           BRANCH="${{ inputs.ref-name }}"
-          BRANCH_TAG=$(echo "${BRANCH}" | sed 's/\//-/g')
+          # Normalize to lowercase
+          BRANCH_TAG=$(echo "${BRANCH}" | tr '[:upper:]' '[:lower:]')
+          # Replace any character not allowed in Docker tags with '-'
+          # Allowed chars for the fragment: [a-z0-9_.-]
+          BRANCH_TAG=$(echo "${BRANCH_TAG}" | sed 's/[^a-z0-9_.-]/-/g')
+          # Ensure the fragment starts with an alphanumeric character
+          BRANCH_TAG=$(echo "${BRANCH_TAG}" | sed 's/^[^a-z0-9]*//')
+          # Enforce Docker tag length limit (128 chars total, including prefix)
+          PREFIX="branch-"
+          MAX_TAG_LEN=128
+          MAX_BRANCH_LEN=$((MAX_TAG_LEN - ${#PREFIX}))
+          BRANCH_TAG="${BRANCH_TAG:0:${MAX_BRANCH_LEN}}"
+          # Fallback if sanitization results in an empty fragment
+          if [ -z "${BRANCH_TAG}" ]; then
+            BRANCH_TAG="unknown"
+          fi
           TAGS="${TAGS},branch-${BRANCH_TAG}"
           TAGS_LIST="${TAGS_LIST}
         branch-${BRANCH_TAG}"
