@@ -66,7 +66,7 @@ inputs:
     default: ''
   
   additional-tags:
-    description: 'Additional image tags (one per line)'
+    description: 'Additional image tags (comma-separated plain tag names, e.g., "branch-main,latest,v1.0.0")'
     required: false
     default: ''
   
@@ -103,9 +103,9 @@ outputs:
     description: 'ECR registry URL'
     value: ${{ steps.ecr-login.outputs.registry }}
   
-  metadata:
-    description: 'Docker build metadata JSON'
-    value: ${{ steps.meta.outputs.json }}
+  tags:
+    description: 'All image tags (comma-separated full URIs)'
+    value: ${{ steps.tags-list.outputs.tags }}
 
 runs:
   using: 'composite'
@@ -197,27 +197,58 @@ runs:
       uses: docker/setup-buildx-action@v3
 
     # =========================================================================
-    # Step 5: Prepare Docker metadata (tags and labels)
+    # Step 5: Build tags list from inputs
     # =========================================================================
-    - name: Docker Metadata
-      id: meta
-      uses: docker/metadata-action@v5
-      with:
-        images: ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecr-repository }}
-        tags: |
-          type=raw,value=${{ inputs.image-tag }},enable=${{ inputs.image-tag != '' }}
-          type=sha,prefix=sha-
-          type=ref,event=branch
-          type=ref,event=pr
-          type=semver,pattern={{version}}
-          type=semver,pattern={{major}}.{{minor}}
-          ${{ inputs.additional-tags }}
-        labels: |
-          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          org.opencontainers.image.revision=${{ github.sha }}
+    - name: Build Tags List
+      id: tags-list
+      shell: bash
+      run: |
+        REGISTRY="${{ steps.ecr-login.outputs.registry }}"
+        REPO="${{ inputs.ecr-repository }}"
+        BASE="${REGISTRY}/${REPO}"
+        
+        # Start with primary tag
+        PRIMARY_TAG="${{ inputs.image-tag }}"
+        if [ -z "${PRIMARY_TAG}" ]; then
+          PRIMARY_TAG="${{ github.sha }}"
+        fi
+        
+        TAGS="${BASE}:${PRIMARY_TAG}"
+        
+        # Add additional tags (comma-separated)
+        ADDITIONAL="${{ inputs.additional-tags }}"
+        if [ -n "${ADDITIONAL}" ]; then
+          # Convert comma-separated to newline, then iterate
+          IFS=',' read -ra TAG_ARRAY <<< "${ADDITIONAL}"
+          for tag in "${TAG_ARRAY[@]}"; do
+            # Trim whitespace
+            tag=$(echo "${tag}" | xargs)
+            if [ -n "${tag}" ] && [ "${tag}" != "${PRIMARY_TAG}" ]; then
+              TAGS="${TAGS},${BASE}:${tag}"
+            fi
+          done
+        fi
+        
+        echo "tags=${TAGS}" >> $GITHUB_OUTPUT
+        echo "🏷️ Tags to build: ${TAGS}"
 
     # =========================================================================
-    # Step 6: Build and Push Docker Image
+    # Step 6: Prepare Docker labels
+    # =========================================================================
+    - name: Docker Labels
+      id: labels
+      shell: bash
+      run: |
+        {
+          echo 'labels<<EOF'
+          echo "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}"
+          echo "org.opencontainers.image.revision=${{ github.sha }}"
+          echo "org.opencontainers.image.created=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          echo 'EOF'
+        } >> $GITHUB_OUTPUT
+
+    # =========================================================================
+    # Step 7: Build and Push Docker Image
     # =========================================================================
     - name: Build and Push
       id: build
@@ -226,8 +257,8 @@ runs:
         context: ${{ inputs.context }}
         file: ${{ inputs.dockerfile }}
         push: ${{ inputs.push }}
-        tags: ${{ steps.meta.outputs.tags }}
-        labels: ${{ steps.meta.outputs.labels }}
+        tags: ${{ steps.tags-list.outputs.tags }}
+        labels: ${{ steps.labels.outputs.labels }}
         platforms: ${{ inputs.platforms }}
         target: ${{ inputs.target }}
         build-args: ${{ inputs.build-args }}
