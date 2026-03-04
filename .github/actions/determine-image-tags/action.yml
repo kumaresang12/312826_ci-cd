@@ -82,10 +82,6 @@ outputs:
     description: 'Comma-separated list of all tags'
     value: ${{ steps.tags.outputs.tags }}
   
-  tags_list:
-    description: 'Newline-separated list of all tags (for multi-line inputs)'
-    value: ${{ steps.tags.outputs.tags_list }}
-  
   short_sha:
     description: 'Short SHA used in tags'
     value: ${{ steps.tags.outputs.short_sha }}
@@ -115,9 +111,8 @@ runs:
         SHORT_SHA="${SHORT_SHA:0:$SHA_LENGTH}"
         PRIMARY_TAG="sha-${SHORT_SHA}"
         
-        # Start building tags list
+        # Start building tags list (comma-separated)
         TAGS="${PRIMARY_TAG}"
-        TAGS_LIST="${PRIMARY_TAG}"
         
         # Track individual tags for outputs
         BRANCH_TAG=""
@@ -143,8 +138,6 @@ runs:
             BRANCH_TAG="unknown"
           fi
           TAGS="${TAGS},branch-${BRANCH_TAG}"
-          TAGS_LIST="${TAGS_LIST}
-branch-${BRANCH_TAG}"
           echo "   + branch-${BRANCH_TAG}"
         fi
         
@@ -158,8 +151,6 @@ branch-${BRANCH_TAG}"
           fi
           if [ -n "${PR_NUM}" ]; then
             TAGS="${TAGS},pr-${PR_NUM}"
-            TAGS_LIST="${TAGS_LIST}
-pr-${PR_NUM}"
             echo "   + pr-${PR_NUM}"
           fi
         fi
@@ -168,24 +159,18 @@ pr-${PR_NUM}"
         if [[ "${{ inputs.ref }}" == refs/tags/v* ]]; then
           VERSION="${{ inputs.ref-name }}"
           TAGS="${TAGS},${VERSION}"
-          TAGS_LIST="${TAGS_LIST}
-${VERSION}"
           echo "   + ${VERSION}"
         fi
         
         # Add latest tag on main
         if [ "${{ inputs.include-latest-tag }}" == "true" ] && [ "${{ inputs.ref }}" == "refs/heads/${{ inputs.main-branch }}" ]; then
           TAGS="${TAGS},latest"
-          TAGS_LIST="${TAGS_LIST}
-latest"
           echo "   + latest"
         fi
         
         # Add environment-latest tag
         if [ "${{ inputs.include-env-latest-tag }}" == "true" ] && [ -n "${{ inputs.environment }}" ]; then
           TAGS="${TAGS},${{ inputs.environment }}-latest"
-          TAGS_LIST="${TAGS_LIST}
-${{ inputs.environment }}-latest"
           echo "   + ${{ inputs.environment }}-latest"
         fi
         
@@ -195,13 +180,6 @@ ${{ inputs.environment }}-latest"
         echo "short_sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
         echo "version=${VERSION}" >> $GITHUB_OUTPUT
         echo "branch_tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
-        
-        # Multi-line output for tags_list
-        {
-          echo 'tags_list<<EOF'
-          echo "${TAGS_LIST}"
-          echo 'EOF'
-        } >> $GITHUB_OUTPUT
         
         echo ""
         echo "📋 Result:"
