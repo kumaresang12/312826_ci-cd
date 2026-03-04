@@ -91,15 +91,15 @@ outputs:
     description: 'Target deployment environment'
     value: ${{ steps.determine.outputs.environment }}
   
-  should-deploy:
+  should_deploy:
     description: 'Whether to deploy automatically (true/false)'
     value: ${{ steps.determine.outputs.should_deploy }}
   
-  is-production:
+  is_production:
     description: 'Whether this is a production environment'
     value: ${{ steps.determine.outputs.is_production }}
   
-  is-staging:
+  is_staging:
     description: 'Whether this is a staging environment'
     value: ${{ steps.determine.outputs.is_staging }}
 

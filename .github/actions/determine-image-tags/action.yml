@@ -74,7 +74,7 @@ inputs:
     default: '7'
 
 outputs:
-  primary-tag:
+  primary_tag:
     description: 'Primary immutable tag (sha-<hash>)'
     value: ${{ steps.tags.outputs.primary_tag }}
   
@@ -82,11 +82,11 @@ outputs:
     description: 'Comma-separated list of all tags'
     value: ${{ steps.tags.outputs.tags }}
   
-  tags-list:
+  tags_list:
     description: 'Newline-separated list of all tags (for multi-line inputs)'
     value: ${{ steps.tags.outputs.tags_list }}
   
-  short-sha:
+  short_sha:
     description: 'Short SHA used in tags'
     value: ${{ steps.tags.outputs.short_sha }}
   
@@ -94,7 +94,7 @@ outputs:
     description: 'Semantic version (only set for v* tags)'
     value: ${{ steps.tags.outputs.version }}
   
-  branch-tag:
+  branch_tag:
     description: 'Sanitized branch tag'
     value: ${{ steps.tags.outputs.branch_tag }}
 

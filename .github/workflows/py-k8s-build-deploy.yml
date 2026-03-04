@@ -221,10 +221,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       environment: ${{ steps.env.outputs.environment }}
-      should-deploy: ${{ steps.env.outputs.should-deploy }}
-      is-production: ${{ steps.env.outputs.is-production }}
-      primary-tag: ${{ steps.tags.outputs.primary-tag }}
-      additional-tags: ${{ steps.tags.outputs.tags }}
+      should_deploy: ${{ steps.env.outputs.should_deploy }}
+      is_production: ${{ steps.env.outputs.is_production }}
+      primary_tag: ${{ steps.tags.outputs.primary_tag }}
+      additional_tags: ${{ steps.tags.outputs.tags }}
     
     steps:
       - name: Determine Target Environment
@@ -251,9 +251,9 @@ jobs:
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | ${{ steps.env.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Should Deploy | ${{ steps.env.outputs.should-deploy }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Is Production | ${{ steps.env.outputs.is-production }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Primary Tag | ${{ steps.tags.outputs.primary-tag }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Should Deploy | ${{ steps.env.outputs.should_deploy }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Is Production | ${{ steps.env.outputs.is_production }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Primary Tag | ${{ steps.tags.outputs.primary_tag }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Additional Tags | ${{ steps.tags.outputs.tags }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
@@ -312,8 +312,8 @@ jobs:
           context: ${{ steps.build-paths.outputs.context }}
           target: ${{ inputs.docker-target }}
           build-args: ${{ inputs.docker-build-args }}
-          image-tag: ${{ inputs.image-tag || needs.determine-context.outputs.primary-tag }}
-          additional-tags: ${{ inputs.additional-tags || needs.determine-context.outputs.additional-tags }}
+          image-tag: ${{ inputs.image-tag || needs.determine-context.outputs.primary_tag }}
+          additional-tags: ${{ inputs.additional-tags || needs.determine-context.outputs.additional_tags }}
 
       - name: Build Summary
         run: |
@@ -331,7 +331,7 @@ jobs:
   deploy:
     name: Deploy - ${{ needs.determine-context.outputs.environment }}
     needs: [build, determine-context]
-    if: inputs.deploy || needs.determine-context.outputs.should-deploy == 'true'
+    if: inputs.deploy || needs.determine-context.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
     environment: ${{ needs.determine-context.outputs.environment }}
     permissions:
