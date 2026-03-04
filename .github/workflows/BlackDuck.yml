@@ -1,1 +1,13 @@
+name: BlackDuck scan
 
+on:
+  workflow_call:
+
+jobs:
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install requirements.txt
+        run: echo "Installing requirements.txt"
+      - name: Print working directory
+        run: pwd
