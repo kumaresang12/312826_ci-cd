@@ -36,7 +36,7 @@ runs:
       with:
         python-version: ${{ inputs.python-version }}
         cache: 'pip'
-        cache-dependency-path: ${{ inputs.working-directory }}/pyproject.toml
+        cache-dependency-path: ${{ inputs.install-method == 'requirements' && format('{0}/{1}', inputs.working-directory, inputs.requirements-file) || format('{0}/pyproject.toml', inputs.working-directory) }}
 
     - name: Install Dependencies
       shell: bash
