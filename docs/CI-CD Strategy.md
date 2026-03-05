@@ -273,6 +273,7 @@ sequenceDiagram
     CI->>ECR: Push sha-ghi789
     CI->>ECR: Push v1.2.0
     CI->>ECR: Push latest
+    ECR->>K8s: Manual deploy to uat (with approval)
     ECR->>K8s: Manual deploy to prod (with approval)
 ```
 
