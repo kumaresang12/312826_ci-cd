@@ -1,0 +1,187 @@
+# =============================================================================
+# Determine Image Tags - Composite Action
+# =============================================================================
+# Generates Docker image tags based on git context following the CI/CD strategy.
+#
+# Tag Types Generated:
+#   sha-<7char>    - Immutable commit reference (always generated)
+#   branch-<name>  - Latest from branch (mutable, sanitized)
+#   pr-<number>    - Pull request preview
+#   v<semver>      - Release version (on tags)
+#   latest         - Latest from main branch
+#   <env>-latest   - Latest deployed to environment
+#
+# All tags ensure full traceability from deployed image back to source commit.
+# =============================================================================
+
+name: 'Determine Image Tags'
+description: 'Generates Docker image tags based on git context'
+
+inputs:
+  # Git context
+  sha:
+    description: 'Full git commit SHA (github.sha)'
+    required: true
+  
+  ref:
+    description: 'Git ref (github.ref). Used to detect branches, tags, and PRs (refs/pull/*)'
+    required: true
+  
+  ref-name:
+    description: 'Git ref name (github.ref_name)'
+    required: true
+  
+  # Optional context
+  pr-number:
+    description: 'Pull request number. If not provided, will be parsed from ref (refs/pull/<number>/merge)'
+    required: false
+    default: ''
+  
+  environment:
+    description: 'Target environment for env-latest tag'
+    required: false
+    default: ''
+  
+  # Tag options
+  include-branch-tag:
+    description: 'Include branch tag'
+    required: false
+    default: 'true'
+  
+  include-pr-tag:
+    description: 'Include PR tag'
+    required: false
+    default: 'true'
+  
+  include-latest-tag:
+    description: 'Include latest tag on main'
+    required: false
+    default: 'true'
+  
+  include-env-latest-tag:
+    description: 'Include environment-latest tag'
+    required: false
+    default: 'true'
+  
+  main-branch:
+    description: 'Name of main branch for latest tag'
+    required: false
+    default: 'main'
+  
+  sha-length:
+    description: 'Length of SHA prefix for tags'
+    required: false
+    default: '7'
+
+outputs:
+  primary_tag:
+    description: 'Primary immutable tag (sha-<hash>)'
+    value: ${{ steps.tags.outputs.primary_tag }}
+  
+  tags:
+    description: 'Comma-separated list of all tags'
+    value: ${{ steps.tags.outputs.tags }}
+  
+  short_sha:
+    description: 'Short SHA used in tags'
+    value: ${{ steps.tags.outputs.short_sha }}
+  
+  version:
+    description: 'Semantic version (only set for v* tags)'
+    value: ${{ steps.tags.outputs.version }}
+  
+  branch_tag:
+    description: 'Sanitized branch tag'
+    value: ${{ steps.tags.outputs.branch_tag }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Generate Image Tags
+      id: tags
+      shell: bash
+      run: |
+        echo "🏷️ Generating image tags..."
+        echo "   SHA: ${{ inputs.sha }}"
+        echo "   Ref: ${{ inputs.ref }}"
+        
+        # Primary tag: short SHA (immutable)
+        SHA_LENGTH=${{ inputs.sha-length }}
+        SHORT_SHA="${{ inputs.sha }}"
+        SHORT_SHA="${SHORT_SHA:0:$SHA_LENGTH}"
+        PRIMARY_TAG="sha-${SHORT_SHA}"
+        
+        # Start building tags list (comma-separated)
+        TAGS="${PRIMARY_TAG}"
+        
+        # Track individual tags for outputs
+        BRANCH_TAG=""
+        VERSION=""
+        
+        # Add branch tag (sanitized for Docker: lowercase, valid chars, length limit)
+        if [ "${{ inputs.include-branch-tag }}" == "true" ] && [[ "${{ inputs.ref }}" == refs/heads/* ]]; then
+          BRANCH="${{ inputs.ref-name }}"
+          # Normalize to lowercase
+          BRANCH_TAG=$(echo "${BRANCH}" | tr '[:upper:]' '[:lower:]')
+          # Replace any character not allowed in Docker tags with '-'
+          # Allowed chars for the fragment: [a-z0-9_.-]
+          BRANCH_TAG=$(echo "${BRANCH_TAG}" | sed 's/[^a-z0-9_.-]/-/g')
+          # Ensure the fragment starts with an alphanumeric character
+          BRANCH_TAG=$(echo "${BRANCH_TAG}" | sed 's/^[^a-z0-9]*//')
+          # Enforce Docker tag length limit (128 chars total, including prefix)
+          PREFIX="branch-"
+          MAX_TAG_LEN=128
+          MAX_BRANCH_LEN=$((MAX_TAG_LEN - ${#PREFIX}))
+          BRANCH_TAG="${BRANCH_TAG:0:${MAX_BRANCH_LEN}}"
+          # Fallback if sanitization results in an empty fragment
+          if [ -z "${BRANCH_TAG}" ]; then
+            BRANCH_TAG="unknown"
+          fi
+          TAGS="${TAGS},branch-${BRANCH_TAG}"
+          echo "   + branch-${BRANCH_TAG}"
+        fi
+        
+        # Add PR tag (detect from refs/pull/* pattern OR explicit pr-number)
+        # This handles reusable workflows where ref may be refs/heads/* but pr-number is provided
+        if [ "${{ inputs.include-pr-tag }}" == "true" ]; then
+          PR_NUM="${{ inputs.pr-number }}"
+          # If no explicit pr-number, try to parse from ref
+          if [ -z "${PR_NUM}" ] && [[ "${{ inputs.ref }}" == refs/pull/* ]]; then
+            PR_NUM=$(echo "${{ inputs.ref }}" | sed -n 's|refs/pull/\([0-9]*\)/.*|\1|p')
+          fi
+          if [ -n "${PR_NUM}" ]; then
+            TAGS="${TAGS},pr-${PR_NUM}"
+            echo "   + pr-${PR_NUM}"
+          fi
+        fi
+        
+        # Add semver tag for release tags
+        if [[ "${{ inputs.ref }}" == refs/tags/v* ]]; then
+          VERSION="${{ inputs.ref-name }}"
+          TAGS="${TAGS},${VERSION}"
+          echo "   + ${VERSION}"
+        fi
+        
+        # Add latest tag on main
+        if [ "${{ inputs.include-latest-tag }}" == "true" ] && [ "${{ inputs.ref }}" == "refs/heads/${{ inputs.main-branch }}" ]; then
+          TAGS="${TAGS},latest"
+          echo "   + latest"
+        fi
+        
+        # Add environment-latest tag
+        if [ "${{ inputs.include-env-latest-tag }}" == "true" ] && [ -n "${{ inputs.environment }}" ]; then
+          TAGS="${TAGS},${{ inputs.environment }}-latest"
+          echo "   + ${{ inputs.environment }}-latest"
+        fi
+        
+        # Set outputs
+        echo "primary_tag=${PRIMARY_TAG}" >> $GITHUB_OUTPUT
+        echo "tags=${TAGS}" >> $GITHUB_OUTPUT
+        echo "short_sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
+        echo "version=${VERSION}" >> $GITHUB_OUTPUT
+        echo "branch_tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
+        
+        echo ""
+        echo "📋 Result:"
+        echo "   Primary: ${PRIMARY_TAG}"
+        echo "   All tags: ${TAGS}"

@@ -29,9 +29,10 @@ on:
     inputs:
       # Environment configuration
       environment:
-        description: 'Target environment (e.g., devops03, prod01)'
-        required: true
+        description: 'Target environment (e.g., devops03, prod01). If not provided, will be determined from git context.'
+        required: false
         type: string
+        default: ''
 
       working-directory:
         description: 'Working directory containing the application source code, relative to the repository root (e.g., python-fastapi). Affects test execution, Docker build context, and manifest paths.'
@@ -109,9 +110,28 @@ on:
         type: string
         default: ''
 
+      # Caller context (for reusable workflow scenarios)
+      caller-ref:
+        description: 'Caller git ref (github.ref from the calling workflow). Pass this when the reusable workflow needs the original trigger context.'
+        required: false
+        type: string
+        default: ''
+      
+      caller-ref-name:
+        description: 'Caller git ref name (github.ref_name from the calling workflow). Should match caller-ref for correct branch/tag detection.'
+        required: false
+        type: string
+        default: ''
+      
+      pr-number:
+        description: 'Pull request number (github.event.pull_request.number from the calling workflow). Required for PR detection when called from a reusable workflow.'
+        required: false
+        type: string
+        default: ''
+
       # Deployment configuration
       deploy:
-        description: 'Whether to deploy to Kubernetes'
+        description: 'Force deploy to Kubernetes'
         required: false
         type: boolean
         default: false
@@ -213,51 +233,57 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
 
   # ============================================
-  # JOB 2: DETERMINE ENVIRONMENT
+  # JOB 2: DETERMINE ENVIRONMENT & IMAGE TAGS
   # ============================================
-  determine-environment:
-    name: Determine Environment
+  determine-context:
+    name: Determine Build Context
     runs-on: ubuntu-latest
     outputs:
       environment: ${{ steps.env.outputs.environment }}
-      should-deploy: ${{ steps.env.outputs.should_deploy }}
+      should_deploy: ${{ steps.env.outputs.should_deploy }}
+      is_production: ${{ steps.env.outputs.is_production }}
+      primary_tag: ${{ steps.tags.outputs.primary_tag }}
+      additional_tags: ${{ steps.tags.outputs.tags }}
     
     steps:
       - name: Determine Target Environment
         id: env
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/determine-environment@dev
+        with:
+          git-ref: ${{ inputs.caller-ref || github.ref }}
+          pr-number: ${{ inputs.pr-number || github.event.pull_request.number }}
+          manual-environment: ${{ inputs.environment }}
+          manual-deploy: ${{ inputs.deploy }}
+      
+      - name: Determine Image Tags
+        id: tags
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/determine-image-tags@dev
+        with:
+          sha: ${{ github.sha }}
+          ref: ${{ inputs.caller-ref || github.ref }}
+          ref-name: ${{ inputs.caller-ref-name || github.ref_name }}
+          pr-number: ${{ inputs.pr-number || github.event.pull_request.number }}
+          environment: ${{ steps.env.outputs.environment }}
+      
+      - name: Context Summary
         run: |
-          # Manual trigger with explicit environment
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-            ENV="${{ inputs.environment }}"
-            DEPLOY="${{ inputs.deploy }}"
-          # Push to main -> dev01 (development), with deployment
-          elif [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            ENV="dev01"
-            DEPLOY="true"
-          # Push to sandbox -> devops11 (sandbox), no auto-deploy
-          elif [ "${{ github.ref }}" == "refs/heads/develop" ]; then
-            ENV="devops11"
-            DEPLOY="true"
-          # PR -> devops03, no deploy
-          else
-            ENV="devops03"
-            DEPLOY="false"
-          fi
-          
-          echo "environment=${ENV}" >> $GITHUB_OUTPUT
-          echo "should_deploy=${DEPLOY}" >> $GITHUB_OUTPUT
-          
-          echo "📋 Target Environment: ${ENV}"
-          echo "🚀 Will Deploy: ${DEPLOY}"
+          echo "📋 Build Context:" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ steps.env.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Should Deploy | ${{ steps.env.outputs.should_deploy }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Is Production | ${{ steps.env.outputs.is_production }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Primary Tag | ${{ steps.tags.outputs.primary_tag }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Additional Tags | ${{ steps.tags.outputs.tags }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
   # JOB 3: BUILD AND PUSH
   # ============================================
   build:
-    name: Build & Push - ${{ inputs.environment }}
-    needs: test-lint
+    name: Build & Push - ${{ needs.determine-context.outputs.environment }}
+    needs: [test-lint, determine-context]
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    environment: ${{ needs.determine-context.outputs.environment }}
     permissions:
       id-token: write
       contents: read
@@ -274,7 +300,7 @@ jobs:
         with:
           aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_REGION }}
-          environment: ${{ inputs.environment }}
+          environment: ${{ needs.determine-context.outputs.environment }}
 
       - name: Compute effective build paths
         id: build-paths
@@ -306,8 +332,8 @@ jobs:
           context: ${{ steps.build-paths.outputs.context }}
           target: ${{ inputs.docker-target }}
           build-args: ${{ inputs.docker-build-args }}
-          image-tag: ${{ inputs.image-tag || github.sha }}
-          additional-tags: ${{ inputs.additional-tags }}
+          image-tag: ${{ inputs.image-tag || needs.determine-context.outputs.primary_tag }}
+          additional-tags: ${{ inputs.additional-tags || needs.determine-context.outputs.additional_tags }}
 
       - name: Build Summary
         run: |
@@ -317,17 +343,17 @@ jobs:
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Image URI | \`${{ steps.build-push.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Digest | \`${{ steps.build-push.outputs.image-digest }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Environment | ${{ inputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ needs.determine-context.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
   # JOB 4: DEPLOY TO KUBERNETES
   # ============================================
   deploy:
-    name: Deploy - ${{ inputs.environment }}
-    needs: build
-    if: inputs.deploy
+    name: Deploy - ${{ needs.determine-context.outputs.environment }}
+    needs: [build, determine-context]
+    if: inputs.deploy || needs.determine-context.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    environment: ${{ needs.determine-context.outputs.environment }}
     permissions:
       id-token: write
       contents: read
@@ -355,13 +381,13 @@ jobs:
         with:
           aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_REGION }}
-          environment: ${{ inputs.environment }}
+          environment: ${{ needs.determine-context.outputs.environment }}
 
       - name: Setup EKS Access
         id: eks-access
         uses: Accenture-NEU/312826_ci-cd/.github/actions/setup-eks-access@dev
         with:
-          environment: ${{ inputs.environment }}
+          environment: ${{ needs.determine-context.outputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
           whitelist-runner-ip: 'true'
 
@@ -373,7 +399,7 @@ jobs:
         if: inputs.ssm-parameters != ''
         uses: Accenture-NEU/312826_ci-cd/.github/actions/ssm-envsubst@dev
         with:
-          environment: ${{ inputs.environment }}
+          environment: ${{ needs.determine-context.outputs.environment }}
           parameters: ${{ inputs.ssm-parameters }}
           fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
           mask-values: 'true'
@@ -431,7 +457,7 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Environment | ${{ inputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ needs.determine-context.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Namespace | ${{ inputs.k8s-namespace || inputs.ecr-repository }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Image | \`${{ needs.build.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Cluster | ${{ steps.eks-access.outputs.eks-cluster-name }} |" >> $GITHUB_STEP_SUMMARY
@@ -451,7 +477,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@0.29.0
         with:
           scan-type: 'fs'
           scan-ref: '.'

@@ -1,0 +1,211 @@
+# =============================================================================
+# Determine Environment - Composite Action
+# =============================================================================
+# Determines the target deployment environment based on git context.
+#
+# This action maps branches, tags, and events to environments following
+# the CI/CD strategy:
+#
+#   Trigger              | Environment | Auto-Deploy
+#   ---------------------|-------------|------------
+#   main push / v* tag   | prod01      | false (requires approval)
+#   release/* push       | uat         | false
+#   hotfix/* push        | uat         | false
+#   dev push             | dev01       | true
+#   feat/*, bugfix/*     | devops11    | false
+#   Pull request         | test        | true
+#   workflow_dispatch    | <input>     | <input>
+#
+# Branch restrictions are enforced via GitHub Environment protection rules.
+# =============================================================================
+
+name: 'Determine Environment'
+description: 'Determines target environment and deployment settings based on git context'
+
+inputs:
+  # Manual override inputs (from workflow_dispatch or reusable workflow)
+  manual-environment:
+    description: 'Environment override. When provided, this takes precedence over automatic detection.'
+    required: false
+    default: ''
+  
+  manual-deploy:
+    description: 'Deploy override. Only used when manual-environment is set.'
+    required: false
+    default: 'false'
+  
+  # Git context (required for automatic detection)
+  git-ref:
+    description: 'Git ref (github.ref). Used to detect branch/tag/PR context.'
+    required: true
+  
+  pr-number:
+    description: 'Pull request number. If provided, indicates this is a PR context regardless of git-ref pattern.'
+    required: false
+    default: ''
+  
+  # Environment mappings (customizable defaults)
+  main-environment:
+    description: 'Environment for main branch'
+    required: false
+    default: 'prod01'
+  
+  release-environment:
+    description: 'Environment for release/* branches'
+    required: false
+    default: 'uat'
+  
+  hotfix-environment:
+    description: 'Environment for hotfix/* branches'
+    required: false
+    default: 'uat'
+  
+  dev-environment:
+    description: 'Environment for dev branch'
+    required: false
+    default: 'dev01'
+  
+  feature-environment:
+    description: 'Environment for feat/* and bugfix/* branches'
+    required: false
+    default: 'devops11'
+  
+  pr-environment:
+    description: 'Environment for pull requests'
+    required: false
+    default: 'test'
+  
+  fallback-environment:
+    description: 'Fallback environment'
+    required: false
+    default: 'devops11'
+  
+  # Auto-deploy settings
+  dev-auto-deploy:
+    description: 'Auto-deploy on dev branch'
+    required: false
+    default: 'true'
+  
+  pr-auto-deploy:
+    description: 'Auto-deploy on pull requests'
+    required: false
+    default: 'true'
+
+outputs:
+  environment:
+    description: 'Target deployment environment'
+    value: ${{ steps.determine.outputs.environment }}
+  
+  should_deploy:
+    description: 'Whether to deploy automatically (true/false)'
+    value: ${{ steps.determine.outputs.should_deploy }}
+  
+  is_production:
+    description: 'Whether this is a production environment'
+    value: ${{ steps.determine.outputs.is_production }}
+  
+  is_staging:
+    description: 'Whether this is a staging environment'
+    value: ${{ steps.determine.outputs.is_staging }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Determine Target Environment
+      id: determine
+      shell: bash
+      run: |
+        echo "🔍 Determining target environment..."
+        echo "   Ref: ${{ inputs.git-ref }}"
+        echo "   PR Number: ${{ inputs.pr-number }}"
+        
+        # Check if this is a PR context (either from ref pattern or explicit pr-number)
+        IS_PR="false"
+        if [[ "${{ inputs.git-ref }}" == refs/pull/* ]] || [ -n "${{ inputs.pr-number }}" ]; then
+          IS_PR="true"
+        fi
+        
+        # Manual override with explicit environment (takes precedence)
+        if [ -n "${{ inputs.manual-environment }}" ]; then
+          ENV="${{ inputs.manual-environment }}"
+          DEPLOY="${{ inputs.manual-deploy }}"
+          echo "   Mode: Manual override"
+        
+        # Release tags (v*) -> production, manual deploy with approval
+        elif [[ "${{ inputs.git-ref }}" == refs/tags/v* ]]; then
+          ENV="${{ inputs.main-environment }}"
+          DEPLOY="false"
+          echo "   Mode: Release tag"
+        
+        # Push to main -> production, manual deploy with approval
+        elif [ "${{ inputs.git-ref }}" == "refs/heads/main" ]; then
+          ENV="${{ inputs.main-environment }}"
+          DEPLOY="false"
+          echo "   Mode: Main branch"
+        
+        # Push to release/* -> staging, manual deploy
+        elif [[ "${{ inputs.git-ref }}" == refs/heads/release/* ]]; then
+          ENV="${{ inputs.release-environment }}"
+          DEPLOY="false"
+          echo "   Mode: Release branch"
+        
+        # Push to hotfix/* -> staging
+        elif [[ "${{ inputs.git-ref }}" == refs/heads/hotfix/* ]]; then
+          ENV="${{ inputs.hotfix-environment }}"
+          DEPLOY="false"
+          echo "   Mode: Hotfix branch"
+        
+        # Push to dev -> development, auto-deploy
+        elif [ "${{ inputs.git-ref }}" == "refs/heads/dev" ]; then
+          ENV="${{ inputs.dev-environment }}"
+          DEPLOY="${{ inputs.dev-auto-deploy }}"
+          echo "   Mode: Dev branch"
+        
+        # Push to feat/* or bugfix/* -> sandbox, no auto-deploy
+        # (only if NOT a PR - PRs on feature branches should go to test env)
+        elif [[ "${{ inputs.git-ref }}" == refs/heads/feat/* ]] || [[ "${{ inputs.git-ref }}" == refs/heads/bugfix/* ]]; then
+          if [ "${IS_PR}" == "true" ]; then
+            ENV="${{ inputs.pr-environment }}"
+            DEPLOY="${{ inputs.pr-auto-deploy }}"
+            echo "   Mode: Pull request (feature/bugfix branch)"
+          else
+            ENV="${{ inputs.feature-environment }}"
+            DEPLOY="false"
+            echo "   Mode: Feature/Bugfix branch"
+          fi
+        
+        # Pull request (detected from refs/pull/* pattern or explicit pr-number) -> test environment, auto-deploy
+        elif [ "${IS_PR}" == "true" ]; then
+          ENV="${{ inputs.pr-environment }}"
+          DEPLOY="${{ inputs.pr-auto-deploy }}"
+          echo "   Mode: Pull request"
+        
+        # Fallback -> sandbox
+        else
+          ENV="${{ inputs.fallback-environment }}"
+          DEPLOY="false"
+          echo "   Mode: Fallback"
+        fi
+        
+        # Determine environment tier
+        IS_PRODUCTION="false"
+        IS_STAGING="false"
+        
+        if [ "${ENV}" == "prod01" ]; then
+          IS_PRODUCTION="true"
+        elif [ "${ENV}" == "uat" ] || [ "${ENV}" == "demo" ] || [ "${ENV}" == "performance" ]; then
+          IS_STAGING="true"
+        fi
+        
+        # Set outputs
+        echo "environment=${ENV}" >> $GITHUB_OUTPUT
+        echo "should_deploy=${DEPLOY}" >> $GITHUB_OUTPUT
+        echo "is_production=${IS_PRODUCTION}" >> $GITHUB_OUTPUT
+        echo "is_staging=${IS_STAGING}" >> $GITHUB_OUTPUT
+        
+        echo ""
+        echo "📋 Result:"
+        echo "   Environment: ${ENV}"
+        echo "   Should Deploy: ${DEPLOY}"
+        echo "   Is Production: ${IS_PRODUCTION}"
+        echo "   Is Staging: ${IS_STAGING}"
