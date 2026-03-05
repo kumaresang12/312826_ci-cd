@@ -250,10 +250,14 @@ sequenceDiagram
     
     Note over Dev,K8s: Feature Branch Flow
     Dev->>GH: Push feat/PROJ-123
-    GH->>CI: Trigger build
+    GH->>CI: Manual Trigger build
+    CI->>ECR: Push sha-abc123
+    ECR->>K8s: Manual deploy to sandbox env
+    Dev->>GH: Create PR feat/PROJ-123
+    GH->>CI: Auto-build
     CI->>ECR: Push sha-abc123
     CI->>ECR: Push pr-42
-    ECR->>K8s: Manual deploy to sandbox env
+    ECR->>K8s: Auto-deploy to test env
     
     Note over Dev,K8s: Merge to Dev Flow
     Dev->>GH: Merge PR to dev
@@ -269,6 +273,7 @@ sequenceDiagram
     CI->>ECR: Push sha-ghi789
     CI->>ECR: Push v1.2.0
     CI->>ECR: Push latest
+    ECR->>K8s: Manual deploy to uat (with approval)
     ECR->>K8s: Manual deploy to prod (with approval)
 ```
 
