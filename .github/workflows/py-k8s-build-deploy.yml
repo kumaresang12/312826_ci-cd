@@ -41,6 +41,11 @@ on:
         default: '.'
 
       # Test & Lint configuration
+      skip-tests:
+        description: 'Skip the test-lint step entirely'
+        required: false
+        type: boolean
+        default: false
       python-version:
         description: 'Python version to use for test & lint'
         required: false
@@ -218,6 +223,7 @@ jobs:
   test-lint:
     name: Test & Lint
     runs-on: ubuntu-latest
+    if: ${{ !inputs.skip-tests }}
     steps:
       - name: Checkout Calling Repository
         uses: actions/checkout@v4
@@ -282,6 +288,7 @@ jobs:
   build:
     name: Build & Push - ${{ needs.determine-context.outputs.environment }}
     needs: [test-lint, determine-context]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     environment: ${{ needs.determine-context.outputs.environment }}
     permissions:
