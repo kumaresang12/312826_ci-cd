@@ -358,7 +358,11 @@ jobs:
   deploy:
     name: Deploy - ${{ needs.determine-context.outputs.environment }}
     needs: [build, determine-context]
-    if: inputs.deploy || needs.determine-context.outputs.should_deploy == 'true' || needs.determine-context.outputs.should_deploy == true
+    if: |
+      !cancelled() &&
+      needs.build.result == 'success' &&
+      needs.determine-context.result == 'success' &&
+      (inputs.deploy == true || needs.determine-context.outputs.should_deploy == 'true')
     runs-on: ubuntu-latest
     environment: ${{ needs.determine-context.outputs.environment }}
     permissions:
