@@ -1,0 +1,198 @@
+# =============================================================================
+# Reusable Workflow: Sync Documentation to S3
+# =============================================================================
+# This reusable workflow syncs documentation to an S3 bucket.
+# Supports two modes:
+#   - folder (default): syncs a specific docs directory
+#   - all_markdown: collects all *.md files from the repo (preserving paths)
+#
+# The repository name is derived automatically from the calling repository
+# and used as the S3 prefix under docs-md/.
+#
+# Designed to be called from application repositories using workflow_call.
+#
+# Usage in application repository (folder mode — sync a specific directory):
+#   jobs:
+#     sync-docs:
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/sync-docs-to-s3.yml@dev
+#       with:
+#         environment: devops03
+#         sync_mode: folder
+#         docs_path: docs
+#         s3_bucket: my-docs-bucket
+#       secrets: inherit
+#
+# Usage in application repository (all_markdown mode — sync all *.md files):
+#   jobs:
+#     sync-docs:
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/sync-docs-to-s3.yml@dev
+#       with:
+#         environment: devops03
+#         sync_mode: all_markdown
+#         s3_bucket: my-docs-bucket
+#       secrets: inherit
+#
+# Prerequisites:
+# 1. GitHub Environment must be configured with AWS_ACCOUNT_ID, AWS_REGION
+# 2. IAM role must allow s3:PutObject, s3:DeleteObject on the target bucket
+# 3. OIDC trust must be set up via the iam-bootstrap module
+# =============================================================================
+
+name: Sync Docs to S3
+
+on:
+  workflow_call:
+    inputs:
+      # Sync mode
+      sync_mode:
+        description: "Sync mode: 'folder' syncs docs_path directory, 'all_markdown' collects all *.md files from the repo"
+        required: false
+        type: string
+        default: 'folder'
+
+      # Environment configuration
+      environment:
+        description: 'Target environment (e.g., devops03, prod01). If not provided, will be determined from git context.'
+        required: false
+        type: string
+        default: ''
+
+      docs_path:
+        description: 'Path to docs directory relative to repository root'
+        required: false
+        type: string
+        default: 'docs'
+
+      s3_bucket:
+        description: 'Target S3 bucket name'
+        required: false
+        type: string
+        default: '[your-bucket]'
+
+      aws_region:
+        description: 'AWS region override (defaults to environment variable AWS_REGION)'
+        required: false
+        type: string
+        default: ''
+
+      # Caller context (for reusable workflow scenarios)
+      caller-ref:
+        description: 'Caller git ref (github.ref from the calling workflow). Pass this when the reusable workflow needs the original trigger context.'
+        required: false
+        type: string
+        default: ''
+
+      caller-ref-name:
+        description: 'Caller git ref name (github.ref_name from the calling workflow). Should match caller-ref for correct branch/tag detection.'
+        required: false
+        type: string
+        default: ''
+
+    outputs:
+      sync-result:
+        description: 'Sync result (success/failure/skipped)'
+        value: ${{ jobs.sync.outputs.result }}
+
+jobs:
+  # ============================================
+  # JOB 1: DETERMINE ENVIRONMENT
+  # ============================================
+  determine-context:
+    name: Determine Context
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+    steps:
+      - name: Determine Target Environment
+        id: env
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/determine-environment@dev
+        with:
+          git-ref: ${{ inputs.caller-ref || github.ref }}
+          manual-environment: ${{ inputs.environment }}
+
+  # ============================================
+  # JOB 2: VALIDATE ENVIRONMENT
+  # ============================================
+  validate-environment:
+    name: Validate Environment
+    needs: [determine-context]
+    runs-on: ubuntu-latest
+    environment: ${{ needs.determine-context.outputs.environment }}
+    steps:
+      - name: Validate Environment
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/validate-environment@dev
+        with:
+          environment: ${{ needs.determine-context.outputs.environment }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          module-name: 'sync-docs-to-s3'
+
+  # ============================================
+  # JOB 3: SYNC DOCS TO S3
+  # ============================================
+  sync:
+    name: Sync docs to S3 - ${{ needs.determine-context.outputs.environment }}
+    needs: [determine-context, validate-environment]
+    runs-on: ubuntu-latest
+    environment: ${{ needs.determine-context.outputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      result: ${{ steps.sync.outcome }}
+    steps:
+      - name: Checkout Calling Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ inputs.aws_region || vars.AWS_REGION }}
+          environment: ${{ needs.determine-context.outputs.environment }}
+
+      - name: Prepare sync source
+        id: prepare
+        run: |
+          SYNC_MODE="${{ inputs.sync_mode }}"
+
+          if [ "${SYNC_MODE}" = "all_markdown" ]; then
+            echo "Mode: all_markdown — collecting all *.md files from repo"
+            STAGING="/tmp/docs-staging"
+            mkdir -p "${STAGING}"
+            find . -name "*.md" -not -path "./.git/*" -exec cp --parents {} "${STAGING}/" \;
+            FILE_COUNT=$(find "${STAGING}" -name "*.md" | wc -l)
+            echo "   Found ${FILE_COUNT} markdown file(s)"
+            echo "sync_source=${STAGING}" >> $GITHUB_OUTPUT
+            echo "source_label=all *.md files in repo" >> $GITHUB_OUTPUT
+          else
+            echo "Mode: folder — syncing ./${{ inputs.docs_path }}/"
+            echo "sync_source=./${{ inputs.docs_path }}" >> $GITHUB_OUTPUT
+            echo "source_label=${{ inputs.docs_path }}/" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Sync docs to S3
+        id: sync
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          SYNC_SOURCE="${{ steps.prepare.outputs.sync_source }}"
+          S3_DEST="s3://${{ inputs.s3_bucket }}/docs-md/${REPO_NAME}/"
+
+          echo "Target: ${S3_DEST}"
+
+          aws s3 sync "${SYNC_SOURCE}/" "${S3_DEST}" \
+            --delete \
+            --exclude ".git/*" \
+            --exclude "*.pyc"
+
+      - name: Sync Summary
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          echo "## Docs Sync Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Repository | ${REPO_NAME} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ needs.determine-context.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Sync Mode | \`${{ inputs.sync_mode }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Source | \`${{ steps.prepare.outputs.source_label }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| S3 Destination | \`s3://${{ inputs.s3_bucket }}/docs-md/${REPO_NAME}/\` |" >> $GITHUB_STEP_SUMMARY
