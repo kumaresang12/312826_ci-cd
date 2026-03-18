@@ -19,7 +19,7 @@
 #         environment: devops03
 #         sync_mode: folder
 #         docs_path: docs
-#         s3_bucket: my-docs-bucket
+#         s3_bucket: riai-documentation-site
 #       secrets: inherit
 #
 # Usage in application repository (all_markdown mode — sync all *.md files):
@@ -29,7 +29,7 @@
 #       with:
 #         environment: devops03
 #         sync_mode: all_markdown
-#         s3_bucket: my-docs-bucket
+#         s3_bucket: riai-documentation-site
 #       secrets: inherit
 #
 # Prerequisites:
@@ -67,7 +67,7 @@ on:
         description: 'Target S3 bucket name'
         required: false
         type: string
-        default: '[your-bucket]'
+        default: 'riai-documentation-site'
 
       aws_region:
         description: 'AWS region override (defaults to environment variable AWS_REGION)'
