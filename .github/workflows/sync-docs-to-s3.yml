@@ -111,27 +111,11 @@ jobs:
           manual-environment: ${{ inputs.environment }}
 
   # ============================================
-  # JOB 2: VALIDATE ENVIRONMENT
-  # ============================================
-  validate-environment:
-    name: Validate Environment
-    needs: [determine-context]
-    runs-on: ubuntu-latest
-    environment: ${{ needs.determine-context.outputs.environment }}
-    steps:
-      - name: Validate Environment
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/validate-environment@dev
-        with:
-          environment: ${{ needs.determine-context.outputs.environment }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          module-name: 'sync-docs-to-s3'
-
-  # ============================================
-  # JOB 3: SYNC DOCS TO S3
+  # JOB 2: SYNC DOCS TO S3
   # ============================================
   sync:
     name: Sync docs to S3 - ${{ needs.determine-context.outputs.environment }}
-    needs: [determine-context, validate-environment]
+    needs: [determine-context]
     runs-on: ubuntu-latest
     environment: ${{ needs.determine-context.outputs.environment }}
     permissions:
