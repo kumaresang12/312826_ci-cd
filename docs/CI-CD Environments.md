@@ -61,20 +61,11 @@ The environments are distributed across four dedicated AWS accounts to provide s
 | `952787156724` | `312826-engineering` | Development | `dev01`, `test01` | `us-east-1` |
 | `787673060237` | `312826-sandbox` | Sandbox | `devops11`, `devops15`, `devops16` | `us-east-1` |
 
-### Account Hierarchy
-
-```
-312826-prod          (405226342779)   ← Production only
-  └── 312826-staging   (219024422597)   ← demo01 / uat01 / perf01
-      └── 312826-engineering (952787156724)   ← dev01 / test01
-                    └── 312826-sandbox  (787673060237)   ← devops* sandboxes
-```
-
-IAM roles for GitHub Actions deployments are provisioned via `312826_Infrastructure/aws/iam-bootstrap`. Each role trusts only repositories matching `312826_*` and is scoped to the environments permitted within that account.
 
 ---
 
-## Environment Details
+## Environment Details (not yet reviewed!)
+todo: Inform about the Platform modules that are installed there (or simply add all - which is currently our default)
 
 ### Production Tier
 
