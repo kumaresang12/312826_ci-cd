@@ -46,7 +46,7 @@ This document provides a detailed view of all deployment environments, their cur
 | `devops15`  | Sandbox     | Personal sandbox 2             | 🟡 In Setup                    | `sandbox`     | `787673060237` | `312826-sandbox`     | ❌           | ❌                 |
 | `devops16`  | Sandbox     | Personal sandbox 3             | 🔵 Planned                     | `sandbox`     | `787673060237` | `312826-sandbox`     | ❌           | ❌                 |
 
-> The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types).
+> The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
 
 ---
 
