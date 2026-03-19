@@ -7,6 +7,7 @@ This document defines the comprehensive branching, environment mapping, and Dock
 - [Overview](#overview)
 - [Branching Strategy](#branching-strategy)
 - [Environment Mapping](#environment-mapping)
+  - [Infrastructure Configuration Types](#infrastructure-configuration-types)
 - [Versioning and Tagging Strategy](#versioning-and-tagging-strategy)
 - [Workflow Diagrams](#workflow-diagrams)
 - [Artifacts Management](#artifacts-management)
@@ -116,15 +117,17 @@ flowchart TB
 
 ### Environment Configuration
 
-| Environment | Purpose | Branch Source | Auto Deploy | Manual Deploy | Approval Required |
-|-------------|---------|---------------|-------------|---------------|-------------------|
-| `prod01` | Production | `main` | ❌ | ✅ | ✅ (2 reviewers) |
-| `demo` | Demo | `dev`, `release/*` | ❌ | ✅ | ✅ (1 reviewer) |
-| `uat` | UAT | `dev`, `release/*` | ❌ | ✅ | ✅ (1 reviewer) |
-| `perf` | Performance Testing | `dev`, `release/*` | ❌ | ✅ | ✅ (1 reviewer) |
-| `dev01` | Development | `dev` | ✅ | ✅ | ❌ |
-| `test` | Integration Testing | `feat/*`, `bugfix/*` | ✅ (on PR) | ✅ | ❌ |
-| `devops*` | Sandbox/Experimentation | Any | ❌ | ✅ | ❌ |
+| Environment | Purpose | Branch Source | Infra Type | Auto Deploy | Manual Deploy | Approval Required |
+|-------------|---------|---------------|------------|-------------|---------------|-------------------|
+| `prod01` | Production | `main` | `production` | ❌ | ✅ | ✅ (2 reviewers) |
+| `demo` | Demo | `dev`, `release/*` | `development` | ❌ | ✅ | ✅ (1 reviewer) |
+| `uat` | UAT | `dev`, `release/*` | `test` | ❌ | ✅ | ✅ (1 reviewer) |
+| `perf` | Performance Testing | `dev`, `release/*` | `performance` | ❌ | ✅ | ✅ (1 reviewer) |
+| `dev01` | Development | `dev` | `development` | ✅ | ✅ | ❌ |
+| `test` | Integration Testing | `feat/*`, `bugfix/*` | `test` | ✅ (on PR) | ✅ | ❌ |
+| `devops*` | Sandbox/Experimentation | Any | `sandbox` | ❌ | ✅ | ❌ |
+
+> Environment names in this strategy are illustrative examples used to describe the deployment model. Exact environment names and their current status are maintained in [CI-CD Environments.md](./CI-CD%20Environments.md).
 
 ### Branch → Environment Deployment Matrix
 
@@ -162,6 +165,39 @@ flowchart LR
     HOT -->|"manual + approval"| PROD_ENV
     HOT -->|"manual"| UAT_ENV
 ```
+
+### Infrastructure Configuration Types
+
+Infrastructure components (e.g., Kafka) are provisioned using one of five **configuration type profiles**. These profiles are defined as Terraform `tfvars` files under `312826_Infrastructure/aws/<service>/tfvars/`. A shared `base.tfvars` is always applied first to set common values (operator versions, storage class, service type, metrics). The type-specific file then overrides resource sizing, replication factors, and retention settings.
+
+Each environment maps to exactly one type:
+
+| Type | `tfvars` file | Environments | Characteristics |
+|------|--------------|-------------|----------------|
+| `sandbox` | `sandbox.tfvars` | `devops*` | Minimal — single broker, no replication, 24 h log retention, lowest cost |
+| `development` | `development.tfvars` | `dev01` | Moderate — 2 brokers, replication factor 2, 72 h retention |
+| `test` | `test.tfvars` | `test`, `uat` | Production-like HA — 3 brokers, RF 3, min ISR 2, 7 d retention |
+| `performance` | `performance.tfvars` | `perf` | High-throughput — 5 brokers, 12 partitions, 14 d retention |
+| `production` | `production.tfvars` | `prod01`, `demo` | Full HA — 3 brokers, RF 3, min ISR 2, full resource allocation |
+
+#### Detailed Settings Comparison
+
+The following values are sourced directly from `312826_Infrastructure/aws/kafka/tfvars/`:
+
+| Setting | `sandbox` | `development` | `test` | `performance` | `production` |
+|---------|-----------|--------------|--------|--------------|-------------|
+| **Brokers** | 1 | 2 | 3 | 5 | 3 |
+| **CPU request / limit** | 500m / 1000m | 1000m / 2000m | 2000m / 4000m | 4000m / 8000m | 4000m / 8000m |
+| **Memory request / limit** | 2Gi / 4Gi | 4Gi / 8Gi | 8Gi / 16Gi | 16Gi / 32Gi | 16Gi / 32Gi |
+| **Broker JVM heap** | 2048m | 3072m | 4096m | 8192m | 8192m |
+| **Storage per broker** | 20Gi | 50Gi | 100Gi | 200Gi | 200Gi |
+| **Log retention** | 24 h | 72 h | 168 h (7 d) | 336 h (14 d) | 168 h (7 d) |
+| **Partitions** | 1 | 3 | 6 | 12 | 6 |
+| **Replication factor** | 1 | 2 | 3 | 3 | 3 |
+| **Min ISR** | 1 | 1 | 2 | 2 | 2 |
+| **Wait for deployment** | `false` | `true` | `true` | `true` | `true` |
+
+> `sandbox` environments use replication factor 1 (single broker). They are **not suitable for testing data durability or failover behaviour**. Do not promote workloads that depend on message persistence directly from a sandbox environment.
 
 ---
 
