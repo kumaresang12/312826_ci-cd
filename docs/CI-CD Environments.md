@@ -1,0 +1,313 @@
+# Environment Status & Overview
+
+This document provides a detailed view of all deployment environments, their current status, AWS account information, configuration, and near-future targets.
+
+> **Last Updated:** March 2026
+
+---
+
+## Table of Contents
+
+- [Status Legend](#status-legend)
+- [Environment Summary](#environment-summary)
+- [AWS Account Overview](#aws-account-overview)
+- [Environment Details](#environment-details)
+  - [Production Tier](#production-tier)
+  - [Staging Tier](#staging-tier)
+  - [Development Tier](#development-tier)
+  - [Sandbox Tier](#sandbox-tier)
+- [Near-Future Targets](#near-future-targets)
+
+---
+
+## Status Legend
+
+| Status | Badge | Description |
+| ------ | ----- | ----------- |
+| **In Use** | 🟢 | Environment is fully operational and actively used |
+| **In Setup** | 🟡 | Environment is being provisioned or configured |
+| **Planned** | 🔵 | Environment is defined and planned, provisioning not yet started |
+| **Decommissioned** | 🔴 | Environment has been removed or is no longer in service |
+
+---
+
+## Environment Summary
+
+| Environment | Tier | Purpose | Status | Infra Type | AWS Account ID | AWS Account Name | Auto Deploy | Approval Required |
+| ----------- | ---- | ------- | ------ | ---------- | -------------- | ---------------- | ----------- | ----------------- |
+| `prod01`    | Production  | Production workloads           | 🔵 Planned                     | `production`  | `405226342779` | `312826-prod`        | ❌           | ✅ 2 reviewers     |
+| `demo01`    | Staging     | Customer demos                 | 🟡 In Setup<br>ETC: March 20th | `development` | `219024422597` | `312826-staging`     | ❌           | ✅ 1 reviewer      |
+| `uat01`     | Staging     | User acceptance testing        | 🟡 In Setup<br>ETC: March 24th | `test`        | `219024422597` | `312826-staging`     | ❌           | ✅ 1 reviewer      |
+| `perf01`    | Staging     | Performance testing            | 🟡 In Setup<br>ETC: March 30th | `performance` | `219024422597` | `312826-staging`     | ❌           | ✅ 1 reviewer      |
+| `sec01`     | Staging     | Scheduled security scans       | 🟡 In Setup<br>ETC: March 24th | `development` | `219024422597` | `312826-staging`     | ❌           | ✅ 1 reviewer      |
+| `dev01`     | Development | Active development integration | 🟢 In Use                      | `development` | `952787156724` | `312826-engineering` | ✅           | ❌                 |
+| `test01`    | Development | Automated integration testing  | 🟢 In Use                      | `test`        | `952787156724` | `312826-engineering` | ✅ (on PR)   | ❌                 |
+| `devops11`  | Sandbox     | Personal sandbox 1             | 🟢 In Use                      | `sandbox`     | `787673060237` | `312826-sandbox`     | ❌           | ❌                 |
+| `devops15`  | Sandbox     | Personal sandbox 2             | 🟡 In Setup                    | `sandbox`     | `787673060237` | `312826-sandbox`     | ❌           | ❌                 |
+| `devops16`  | Sandbox     | Personal sandbox 3             | 🔵 Planned                     | `sandbox`     | `787673060237` | `312826-sandbox`     | ❌           | ❌                 |
+
+> The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
+
+---
+
+## AWS Account Overview
+
+The environments are distributed across four dedicated AWS accounts to provide strong isolation between tiers:
+
+| AWS Account ID | Account Name         | Tier        | Environments                       | Region      |
+| -------------- | -------------------- | ----------- | ---------------------------------- | ----------- |
+| `405226342779` | `312826-prod`        | Production  | `prod01`                           | `us-east-1` |
+| `219024422597` | `312826-staging`     | Staging     | `demo01`, `uat01`, `perf01`        | `us-east-1` |
+| `952787156724` | `312826-engineering` | Development | `dev01`, `test01`                  | `us-east-1` |
+| `787673060237` | `312826-sandbox`     | Sandbox     | `devops11`, `devops15`, `devops16` | `us-east-1` |
+
+---
+
+## Environment Details (not yet reviewed!)
+todo: Inform about the Platform modules that are installed there (or simply add all - which is currently our default)
+
+### Production Tier
+
+---
+
+#### `prod01` — Production
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🔵 Planned |
+| **Purpose** | Hosts production workloads serving end users |
+| **AWS Account ID** | `405226342779` |
+| **AWS Account Name** | `312826-prod` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `production` |
+| **Branch Sources** | `main`, `hotfix/*` |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ✅ — 2 reviewers (`@platform-team`, `@tech-leads`) |
+| **Wait Timer** | 5 minutes (recommended) |
+| **Prevent Self-Review** | ✅ |
+
+**Allowed image tags for deployment:** `sha-<commit>`, `v<semver>`, `latest`
+
+**Notes:**
+- Only images built from `main` or `hotfix/*` branches may be deployed here.
+- All deployments require explicit approval from two designated reviewers before execution.
+- Rollback is performed by redeploying a previous `sha-<commit>` or `v<semver>` tag via the deploy pipeline in `312826_Infrastructure`.
+
+---
+
+### Staging Tier
+
+All staging environments share the `312826-staging` AWS account (`219024422597`). They are used for pre-production validation, demos, and performance benchmarking before changes are promoted to production.
+
+---
+
+#### `uat01` — User Acceptance Testing
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟡 In Setup |
+| **Purpose** | Stakeholder and end-user validation of upcoming releases |
+| **AWS Account ID** | `219024422597` |
+| **AWS Account Name** | `312826-staging` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `test` |
+| **Branch Sources** | `main`, `release/*`, `hotfix/*` |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ✅ — 1 reviewer |
+
+**Notes:**
+- Kubernetes namespace and OIDC role provisioning are in progress.
+- GitHub Environment has been created; branch protection rules and reviewer assignment are pending.
+- Hotfix branches (`hotfix/*`) may be deployed here for urgent pre-production validation.
+
+---
+
+#### `demo01` — Demo
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🔵 Planned |
+| **Purpose** | Stable, curated environment for customer and stakeholder demos |
+| **AWS Account ID** | `219024422597` |
+| **AWS Account Name** | `312826-staging` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `production` |
+| **Branch Sources** | `dev`, `release/*` |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ✅ — 1 reviewer |
+
+**Notes:**
+- Infrastructure provisioning has not yet started.
+- Data seeding and fixture management strategy for demo data is to be defined.
+
+---
+
+#### `perf01` — Performance Testing
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🔵 Planned |
+| **Purpose** | Load testing, stress testing, and performance benchmarking |
+| **AWS Account ID** | `219024422597` |
+| **AWS Account Name** | `312826-staging` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `performance` |
+| **Branch Sources** | `dev`, `release/*` |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ✅ — 1 reviewer |
+
+**Notes:**
+- Requires dedicated node groups with controlled resource limits to produce reproducible benchmark results.
+- Load testing tooling (e.g., k6, Locust) and baseline metrics are yet to be defined.
+- Environment should be isolated from `uat01` and `demo01` to avoid resource contention within the shared staging account.
+
+---
+
+### Development Tier
+
+Both development environments share the `312826-engineering` AWS account (`952787156724`) and support automated deployments triggered by branch activity.
+
+---
+
+#### `dev01` — Development
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | Continuous integration target for the `dev` branch; used by engineers for day-to-day testing |
+| **AWS Account ID** | `952787156724` |
+| **AWS Account Name** | `312826-engineering` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `development` |
+| **Branch Sources** | `dev` |
+| **Auto Deploy** | ✅ — triggered on every merge to `dev` |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+**Deployed image tags:** `sha-<commit>`, `branch-dev`, `dev-latest`
+
+**Notes:**
+- GitHub Environment is configured with branch restriction to `dev`.
+- Automatic deployment is orchestrated by the `deploy.yml` workflow in `312826_Infrastructure`.
+- A daily scheduled redeploy of `dev-latest` is planned to ensure environment freshness.
+
+---
+
+#### `test01` — Integration Testing
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | Automated integration tests executed against every open pull request targeting `dev` or `main` |
+| **AWS Account ID** | `952787156724` |
+| **AWS Account Name** | `312826-engineering` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `test` |
+| **Branch Sources** | `feat/*`, `bugfix/*` |
+| **Auto Deploy** | ✅ — triggered automatically when a PR is opened or updated |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+**Deployed image tags:** `sha-<commit>`, `pr-<number>`
+
+**Notes:**
+- Each PR gets its own ephemeral deployment slot identified by the `pr-<number>` image tag.
+- Environments are cleaned up automatically when the pull request is closed or merged.
+- Integration test results are reported back to the PR as GitHub status checks.
+
+---
+
+### Sandbox Tier
+
+Sandbox environments all reside in the `312826-sandbox` AWS account (`787673060237`). They are available to individual engineers for experimentation, spike work, and infrastructure validation. There are no branch restrictions or approvals — any branch can be deployed manually.
+
+---
+
+#### `devops11` — Sandbox 1
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | Personal sandbox environment for experimentation and infrastructure spikes |
+| **AWS Account ID** | `787673060237` |
+| **AWS Account Name** | `312826-sandbox` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `sandbox` |
+| **Branch Sources** | Any |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+---
+
+#### `devops15` — Sandbox 2
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟡 In Setup |
+| **Purpose** | Personal sandbox environment for experimentation and infrastructure spikes |
+| **AWS Account ID** | `787673060237` |
+| **AWS Account Name** | `312826-sandbox` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `sandbox` |
+| **Branch Sources** | Any |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+**Notes:**
+- EKS cluster provisioning is in progress.
+- GitHub Environment entry and OIDC role will be created upon cluster readiness.
+
+---
+
+#### `devops16` — Sandbox 3
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🔵 Planned |
+| **Purpose** | Personal sandbox environment for experimentation and infrastructure spikes |
+| **AWS Account ID** | `787673060237` |
+| **AWS Account Name** | `312826-sandbox` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `sandbox` |
+| **Branch Sources** | Any |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+---
+
+## Near-Future Targets
+
+The table below outlines the planned steps to bring all environments to **In Use** status, ordered by priority.
+
+| Priority | Environment | Target Status | Action Required | Owner | Target Date |
+| -------- | ----------- | ------------- | --------------- | ----- | ----------- |
+| 1 | `uat01` | 🟢 In Use | Complete Kubernetes namespace setup; configure GitHub Environment reviewers | Platform Team | Q2 2026 |
+| 2 | `devops15` | 🟢 In Use | Complete EKS cluster provisioning; create GitHub Environment + OIDC role | Platform Team | Q2 2026 |
+| 3 | `demo01` | 🟢 In Use | Provision EKS namespace; define demo data seeding strategy; configure GitHub Environment | Platform Team | Q2 2026 |
+| 4 | `perf01` | 🟢 In Use | Provision dedicated EKS node group; select and configure load testing tooling; define baseline metrics | Platform Team | Q3 2026 |
+| 5 | `devops16` | 🟢 In Use | Provision EKS cluster; create GitHub Environment + OIDC role | Platform Team | Q3 2026 |
+| 6 | `prod01` | 🟢 In Use | Complete production EKS cluster hardening; finalize reviewer assignments; run full DR test | Platform + Security Team | Q3 2026 |
+
+### Milestone: Full Environment Chain Operational
+
+The goal is to have the complete environment promotion chain — `test01` → `dev01` → `uat01` → `demo01` / `perf01` → `prod01` — fully operational by **end of Q3 2026**, enabling end-to-end automated and gated deployments as described in the [CI-CD Strategy](./CI-CD%20Strategy.md).
+
+---
+
+> For GitHub Environment configuration steps (variables, branch protections, OIDC roles), refer to the **GitHub Environment Setup** section in [CI-CD Strategy.md](./CI-CD%20Strategy.md#github-environment-setup).
