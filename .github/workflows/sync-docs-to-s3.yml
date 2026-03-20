@@ -82,12 +82,6 @@ on:
         type: string
         default: ''
 
-      caller-ref-name:
-        description: 'Caller git ref name (github.ref_name from the calling workflow). Should match caller-ref for correct branch/tag detection.'
-        required: false
-        type: string
-        default: ''
-
     outputs:
       sync-result:
         description: 'Sync result (success/failure/skipped)'
