@@ -22,8 +22,9 @@
 #         helm-chart-path: ./helm/app
 #         helm-namespace: my-app
 #         helm-custom-values-path: ./helm/app/custom-values.yaml
-#         values-replacements: '{"##DB_HOST##": "${{ secrets.DB_HOST }}"}'
-#       secrets: inherit
+#         values-replacements: '{"##DB_HOST##": "my-db.example.com"}'
+#       secrets:
+#         values_secrets: '{"##API_KEY##": "${{ secrets.API_KEY }}"}'
 #
 # Prerequisites:
 # 1. GitHub Environment must be configured with AWS_ACCOUNT_ID, AWS_REGION
@@ -209,6 +210,12 @@ on:
         type: string
         default: ''
 
+      image-values-placeholder:
+        description: 'Placeholder string in custom-values.yaml to replace with the full built image URI (e.g., ###image###). Use this when the Helm chart does not follow the standard image.repository/image.tag convention.'
+        required: false
+        type: string
+        default: ''
+
       # =======================================================================
       # SSM Parameter configuration
       # =======================================================================
@@ -239,6 +246,11 @@ on:
         required: false
         type: boolean
         default: false
+
+    secrets:
+      values_secrets:
+        description: 'JSON string of secret placeholder -> value pairs for Helm values substitution (e.g., {"###SECRET###": "my-value"}). Use this instead of embedding secrets in the values-replacements input.'
+        required: false
 
     outputs:
       image-uri:
@@ -455,24 +467,35 @@ jobs:
           fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
           mask-values: 'true'
 
-      - name: Merge SSM values with Helm replacements
+      - name: Merge replacements (SSM + secrets + image + explicit)
         id: merge-replacements
-        if: inputs.ssm-parameters != ''
+        if: inputs.ssm-parameters != '' || inputs.image-values-placeholder != '' || secrets.values_secrets != ''
         shell: python3 {0}
         env:
-          SSM_JSON: ${{ steps.ssm-vars.outputs.json-output }}
+          SSM_JSON: ${{ steps.ssm-vars.outputs.json-output || '{}' }}
           USER_REPLACEMENTS: ${{ inputs.values-replacements }}
+          SECRET_REPLACEMENTS: ${{ secrets.values_secrets }}
+          IMAGE_PLACEHOLDER: ${{ inputs.image-values-placeholder }}
+          IMAGE_URI: ${{ needs.build.outputs.ecr-registry }}/${{ inputs.ecr-repository }}:${{ inputs.image-tag || needs.determine-context.outputs.primary_tag }}
         run: |
           import os, json, sys
 
           ssm_json = json.loads(os.environ.get("SSM_JSON", "{}"))
           user_replacements = json.loads(os.environ.get("USER_REPLACEMENTS", "{}"))
+          secret_replacements = json.loads(os.environ.get("SECRET_REPLACEMENTS", "") or "{}")
+          image_placeholder = os.environ.get("IMAGE_PLACEHOLDER", "")
+          image_uri = os.environ.get("IMAGE_URI", "")
 
           # Wrap SSM keys with ## delimiters to match Helm placeholder convention
           ssm_replacements = {f"##{key}##": value for key, value in ssm_json.items()}
 
-          # Merge: explicit user replacements take precedence over SSM-derived ones
-          merged = {**ssm_replacements, **user_replacements}
+          # Start with SSM, then layer secrets, then explicit values (which take precedence)
+          merged = {**ssm_replacements, **secret_replacements, **user_replacements}
+
+          # Inject built image URI for the configured placeholder
+          if image_placeholder and image_uri:
+              merged[image_placeholder] = image_uri
+              print(f"Injected image URI for placeholder '{image_placeholder}'")
 
           merged_json = json.dumps(merged)
 
@@ -482,7 +505,7 @@ jobs:
               f.write(f"{merged_json}\n")
               f.write("EOF_MERGE\n")
 
-          print(f"Merged {len(ssm_replacements)} SSM values + {len(user_replacements)} explicit values = {len(merged)} total replacements")
+          print(f"Merged {len(ssm_replacements)} SSM + {len(secret_replacements)} secrets + {len(user_replacements)} explicit + {'1 image' if image_placeholder else '0 image'} = {len(merged)} total replacements")
 
       - name: Deploy via Helm
         id: helm-deploy
