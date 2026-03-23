@@ -251,7 +251,7 @@ on:
 
       deployment-result:
         description: 'Deployment result (success/failure/skipped)'
-        value: ${{ jobs.deploy.outputs.result }}
+        value: ${{ jobs.deploy.outputs.result || 'skipped' }}
 
 jobs:
   # ============================================
