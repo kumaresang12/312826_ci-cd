@@ -469,7 +469,7 @@ jobs:
 
       - name: Merge replacements (SSM + secrets + image + explicit)
         id: merge-replacements
-        if: inputs.ssm-parameters != '' || inputs.image-values-placeholder != '' || secrets.values_secrets != ''
+        if: inputs.ssm-parameters != '' || inputs.image-values-placeholder != '' || inputs.values-replacements != '{}'
         shell: python3 {0}
         env:
           SSM_JSON: ${{ steps.ssm-vars.outputs.json-output || '{}' }}
