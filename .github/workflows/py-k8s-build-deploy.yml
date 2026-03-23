@@ -414,7 +414,25 @@ jobs:
           parameters: ${{ inputs.ssm-parameters }}
           fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
           mask-values: 'true'
-
+      - name: Github actions secret values in manifests 
+        shell: bash
+        env:
+          API_KEYS: ${{ secrets.API_KEYS }}
+        run: |
+          echo "📝 Substituting GitHub secrets in Kubernetes manifests..."
+      
+          MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
+      
+          find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
+          while IFS= read -r -d '' file; do
+            if grep -q '\${' "$file"; then
+              echo "   Substituting in: $file"
+              envsubst < "$file" > "${file}.tmp"
+              mv "${file}.tmp" "$file"
+            fi
+          done   
+          echo "✅ Secret substitution complete"
+        
       - name: Substitute SSM values in manifests
         if: inputs.ssm-parameters != ''
         shell: bash
