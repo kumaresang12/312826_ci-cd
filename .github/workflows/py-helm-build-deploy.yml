@@ -325,7 +325,7 @@ jobs:
   build:
     name: Build & Push - ${{ needs.determine-context.outputs.environment }}
     needs: [test-lint, determine-context]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.test-lint.result == 'success' || (inputs.skip-tests && needs.test-lint.result == 'skipped')) }}
     runs-on: ubuntu-latest
     environment: ${{ needs.determine-context.outputs.environment }}
     permissions:
