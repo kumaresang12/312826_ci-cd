@@ -1,0 +1,127 @@
+name: Deploy to EKS via Helm
+description: Deploys to EKS using Helm. The image is already present in ECR.
+
+inputs:
+  aws-region:
+    description: AWS region
+    required: true
+
+  aws-role-arn:
+    description: IAM Role ARN to assume via OIDC
+    required: true
+
+  ecr-registry:
+    description: Full ECR registry URL
+    required: true
+
+  ecr-repository:
+    description: ECR repository name (without registry URL)
+    required: true
+
+  image-tag:
+    description: Docker image tag that was already pushed to ECR
+    required: true
+
+  eks-cluster-name:
+    description: Name of the EKS cluster
+    required: true
+
+  helm-release-name:
+    description: Helm release name
+    required: true
+
+  helm-chart-path:
+    description: Path to the Helm chart directory in the repo
+    required: true
+    default: ./helm/app
+
+  helm-namespace:
+    description: Kubernetes namespace to deploy into
+    required: true
+    default: default
+
+  helm-custom-values-path:
+    description: Path to the custom values.yaml with hash placeholders
+    required: true
+    default: ./helm/app/custom-values.yaml
+
+  # ------------------------------------------------------------------
+  # Format: JSON string of placeholder -> real value pairs
+  # ------------------------------------------------------------------
+  values-replacements:
+    description: JSON map of hash placeholder -> actual value for custom-values.yaml substitution
+    required: true
+
+runs:
+  using: composite
+  steps:
+
+    # ------------------------------------------------------------------ #
+    # 1. Configure AWS credentials via OIDC                               #
+    # ------------------------------------------------------------------ #
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ inputs.aws-role-arn }}
+        aws-region: ${{ inputs.aws-region }}
+
+    # ------------------------------------------------------------------ #
+    # 2. Update kubeconfig to point at the EKS cluster                   #
+    # ------------------------------------------------------------------ #
+    - name: Update kubeconfig for EKS
+      shell: bash
+      run: |
+        aws eks update-kubeconfig \
+          --region "${{ inputs.aws-region }}" \
+          --name   "${{ inputs.eks-cluster-name }}"
+
+    # ------------------------------------------------------------------ #
+    # 3. Inject real values in place of hash placeholders                 #
+    # Uses Python so the JSON parsing is safe and shell-escape-proof.     #
+    # ------------------------------------------------------------------ #
+    - name: Inject secrets into custom-values.yaml
+      shell: python3 {0}
+      env:
+        VALUES_FILE: ${{ inputs.helm-custom-values-path }}
+        REPLACEMENTS_JSON: ${{ inputs.values-replacements }}
+      run: |
+        import os, json, pathlib, sys
+
+        values_file = pathlib.Path(os.environ["VALUES_FILE"])
+        replacements = json.loads(os.environ["REPLACEMENTS_JSON"])
+
+        if not values_file.exists():
+            print(f"ERROR: custom values file not found at {values_file}", file=sys.stderr)
+            sys.exit(1)
+
+        content = values_file.read_text()
+        for placeholder, real_value in replacements.items():
+            if placeholder not in content:
+                print(f"WARNING: placeholder '{placeholder}' not found in {values_file}")
+            content = content.replace(placeholder, real_value)
+
+        # Write resolved values to a temp file — original stays untouched
+        resolved_path = values_file.parent / "resolved-custom-values.yaml"
+        resolved_path.write_text(content)
+        print(f"Resolved values written to: {resolved_path}")
+
+        with open(os.environ["GITHUB_ENV"], "a") as env_file:
+            env_file.write(f"RESOLVED_VALUES_PATH={resolved_path}\n")
+
+    # ------------------------------------------------------------------ #
+    # 4. Helm upgrade / install                                           #
+    # ------------------------------------------------------------------ #
+    - name: Helm upgrade --install
+      shell: bash
+      run: |
+        helm upgrade "${{ inputs.helm-release-name }}" "${{ inputs.helm-chart-path }}" \
+          --install \
+          --atomic \
+          --cleanup-on-fail \
+          --namespace "${{ inputs.helm-namespace }}" \
+          --create-namespace \
+          --values "${RESOLVED_VALUES_PATH}" \
+          --set image.repository="${{ inputs.ecr-registry }}/${{ inputs.ecr-repository }}" \
+          --set image.tag="${{ inputs.image-tag }}" \
+          --timeout 10m \
+          --wait
