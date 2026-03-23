@@ -170,9 +170,9 @@ on:
 
       helm-release-name:
         description: 'Helm release name'
-        required: true
+        required: false
         type: string
-
+        default: ''
       helm-chart-path:
         description: 'Path to the Helm chart directory in the repo'
         required: false
