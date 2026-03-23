@@ -1,0 +1,551 @@
+# =============================================================================
+# Reusable Workflow: Build, Push and Deploy Application via Helm
+# =============================================================================
+# This reusable workflow builds a Docker image, pushes it to ECR, and
+# optionally deploys it to a Kubernetes cluster using Helm charts.
+#
+# Use this workflow for products that manage deployments via Helm charts
+# instead of raw Kubernetes manifests (for raw manifests, use
+# py-k8s-build-deploy.yml instead).
+#
+# Designed to be called from application repositories using workflow_call.
+#
+# Usage in application repository:
+#   jobs:
+#     deploy:
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-helm-build-deploy.yml@dev
+#       with:
+#         environment: devops03
+#         ecr-repository: my-app
+#         deploy: true
+#         helm-release-name: my-app
+#         helm-chart-path: ./helm/app
+#         helm-namespace: my-app
+#         helm-custom-values-path: ./helm/app/custom-values.yaml
+#         values-replacements: '{"##DB_HOST##": "${{ secrets.DB_HOST }}"}'
+#       secrets: inherit
+#
+# Prerequisites:
+# 1. GitHub Environment must be configured with AWS_ACCOUNT_ID, AWS_REGION
+# 2. IAM role must allow access from calling repository
+# 3. ECR and EKS access must be enabled in iam-bootstrap
+# 4. Helm chart must exist in the calling repository
+# =============================================================================
+
+name: Python Application Build and Deploy (Helm)
+
+on:
+  workflow_call:
+    inputs:
+      # =======================================================================
+      # Environment configuration
+      # =======================================================================
+      environment:
+        description: 'Target environment (e.g., devops03, prod01). If not provided, will be determined from git context.'
+        required: false
+        type: string
+        default: ''
+
+      working-directory:
+        description: 'Working directory containing the application source code, relative to the repository root (e.g., python-fastapi). Affects test execution, Docker build context, and Helm chart paths.'
+        required: false
+        type: string
+        default: '.'
+
+      # =======================================================================
+      # Test & Lint configuration
+      # =======================================================================
+      skip-tests:
+        description: 'Skip the test-lint step entirely'
+        required: false
+        type: boolean
+        default: false
+
+      python-version:
+        description: 'Python version to use for test & lint'
+        required: false
+        type: string
+        default: '3.11'
+
+      install-method:
+        description: 'Dependency install method: requirements, editable, or pep517'
+        required: false
+        type: string
+        default: 'requirements'
+
+      requirements-file:
+        description: 'Path to requirements.txt (ignored if install-method is editable or pep517)'
+        required: false
+        type: string
+        default: 'requirements.txt'
+
+      lint-paths:
+        description: 'Paths to lint (space-separated)'
+        required: false
+        type: string
+        default: 'app service middleware data tests'
+
+      coverage-threshold:
+        description: 'Coverage fail-under threshold (%)'
+        required: false
+        type: string
+        default: '80'
+
+      # =======================================================================
+      # ECR configuration
+      # =======================================================================
+      ecr-repository:
+        description: 'ECR repository name for the application'
+        required: true
+        type: string
+
+      # =======================================================================
+      # Build configuration
+      # =======================================================================
+      dockerfile:
+        description: 'Path to Dockerfile'
+        required: false
+        type: string
+        default: 'Dockerfile'
+
+      docker-context:
+        description: 'Docker build context path'
+        required: false
+        type: string
+        default: '.'
+
+      docker-target:
+        description: 'Docker build target stage'
+        required: false
+        type: string
+        default: ''
+
+      docker-build-args:
+        description: 'Docker build arguments (one per line: KEY=VALUE)'
+        required: false
+        type: string
+        default: ''
+
+      image-tag:
+        description: 'Image tag (default: git SHA)'
+        required: false
+        type: string
+        default: ''
+
+      additional-tags:
+        description: 'Additional Docker image tags'
+        required: false
+        type: string
+        default: ''
+
+      # =======================================================================
+      # Caller context (for reusable workflow scenarios)
+      # =======================================================================
+      caller-ref:
+        description: 'Caller git ref (github.ref from the calling workflow). Pass this when the reusable workflow needs the original trigger context.'
+        required: false
+        type: string
+        default: ''
+
+      caller-ref-name:
+        description: 'Caller git ref name (github.ref_name from the calling workflow). Should match caller-ref for correct branch/tag detection.'
+        required: false
+        type: string
+        default: ''
+
+      pr-number:
+        description: 'Pull request number (github.event.pull_request.number from the calling workflow). Required for PR detection when called from a reusable workflow.'
+        required: false
+        type: string
+        default: ''
+
+      # =======================================================================
+      # Deployment configuration
+      # =======================================================================
+      deploy:
+        description: 'Force deploy to Kubernetes'
+        required: false
+        type: boolean
+        default: false
+
+      helm-release-name:
+        description: 'Helm release name'
+        required: false
+        type: string
+        default: ''
+      helm-chart-path:
+        description: 'Path to the Helm chart directory in the repo'
+        required: false
+        type: string
+        default: './helm/app'
+
+      helm-namespace:
+        description: 'Kubernetes namespace to deploy into'
+        required: false
+        type: string
+        default: ''
+
+      helm-custom-values-path:
+        description: 'Path to the custom values.yaml with hash placeholders'
+        required: false
+        type: string
+        default: './helm/app/custom-values.yaml'
+
+      values-replacements:
+        description: 'JSON map of hash placeholder -> actual value for custom-values.yaml substitution (e.g., {"##DB_HOST##": "my-db.example.com"})'
+        required: false
+        type: string
+        default: '{}'
+
+      helm-timeout:
+        description: 'Timeout for Helm upgrade/install (e.g., 10m)'
+        required: false
+        type: string
+        default: '10m'
+
+      additional-helm-args:
+        description: 'Additional Helm upgrade arguments'
+        required: false
+        type: string
+        default: ''
+
+      # =======================================================================
+      # SSM Parameter configuration
+      # =======================================================================
+      ssm-parameters:
+        description: |
+          SSM parameters to read and merge into Helm values replacements.
+          Format: PLACEHOLDER_NAME=/ssm/path (path relative to /{environment} prefix)
+          The placeholder name will be wrapped as ##PLACEHOLDER_NAME## and merged
+          with values-replacements. Explicit values-replacements take precedence.
+          Example:
+            KEYCLOAK_URL=/riai/keycloak/url
+            DATABASE_HOST=/riai/aurora/endpoint
+        required: false
+        type: string
+        default: ''
+
+      ssm-fail-on-missing:
+        description: 'Whether to fail if an SSM parameter is not found'
+        required: false
+        type: boolean
+        default: false
+
+      # =======================================================================
+      # Behavior configuration
+      # =======================================================================
+      dry-run:
+        description: 'Perform dry-run deployment (no actual changes)'
+        required: false
+        type: boolean
+        default: false
+
+    outputs:
+      image-uri:
+        description: 'The full ECR image URI that was built'
+        value: ${{ jobs.build.outputs.image-uri }}
+
+      image-digest:
+        description: 'The Docker image digest'
+        value: ${{ jobs.build.outputs.image-digest }}
+
+      deployment-result:
+        description: 'Deployment result (success/failure/skipped)'
+        value: ${{ jobs.deploy.outputs.result || 'skipped' }}
+
+jobs:
+  # ============================================
+  # JOB 1: TEST & LINT
+  # ============================================
+  test-lint:
+    name: Test & Lint
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.skip-tests }}
+    steps:
+      - name: Checkout Calling Repository
+        uses: actions/checkout@v4
+
+      - name: Test & Lint (Reusable Action)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@dev
+        with:
+          python-version: ${{ inputs.python-version }}
+          install-method: ${{ inputs.install-method }}
+          requirements-file: ${{ inputs.requirements-file }}
+          lint-paths: ${{ inputs.lint-paths }}
+          coverage-threshold: ${{ inputs.coverage-threshold }}
+          working-directory: ${{ inputs.working-directory }}
+
+  # ============================================
+  # JOB 2: DETERMINE ENVIRONMENT & IMAGE TAGS
+  # ============================================
+  determine-context:
+    name: Determine Build Context
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      should_deploy: ${{ steps.env.outputs.should_deploy }}
+      is_production: ${{ steps.env.outputs.is_production }}
+      primary_tag: ${{ steps.tags.outputs.primary_tag }}
+      additional_tags: ${{ steps.tags.outputs.tags }}
+
+    steps:
+      - name: Determine Target Environment
+        id: env
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/determine-environment@dev
+        with:
+          git-ref: ${{ inputs.caller-ref || github.ref }}
+          pr-number: ${{ inputs.pr-number || github.event.pull_request.number }}
+          manual-environment: ${{ inputs.environment }}
+          manual-deploy: ${{ inputs.deploy }}
+
+      - name: Determine Image Tags
+        id: tags
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/determine-image-tags@dev
+        with:
+          sha: ${{ github.sha }}
+          ref: ${{ inputs.caller-ref || github.ref }}
+          ref-name: ${{ inputs.caller-ref-name || github.ref_name }}
+          pr-number: ${{ inputs.pr-number || github.event.pull_request.number }}
+          environment: ${{ steps.env.outputs.environment }}
+
+      - name: Context Summary
+        run: |
+          echo "📋 Build Context:" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ steps.env.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Should Deploy | ${{ steps.env.outputs.should_deploy }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Is Production | ${{ steps.env.outputs.is_production }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Primary Tag | ${{ steps.tags.outputs.primary_tag }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Additional Tags | ${{ steps.tags.outputs.tags }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # JOB 3: BUILD AND PUSH
+  # ============================================
+  build:
+    name: Build & Push - ${{ needs.determine-context.outputs.environment }}
+    needs: [test-lint, determine-context]
+    if: ${{ !cancelled() && (needs.test-lint.result == 'success' || (inputs.skip-tests && needs.test-lint.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    environment: ${{ needs.determine-context.outputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      image-uri: ${{ steps.build-push.outputs.image-uri }}
+      image-digest: ${{ steps.build-push.outputs.image-digest }}
+      ecr-registry: ${{ steps.build-push.outputs.ecr-registry }}
+    steps:
+      - name: Checkout Calling Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          environment: ${{ needs.determine-context.outputs.environment }}
+
+      - name: Compute effective build paths
+        id: build-paths
+        shell: bash
+        run: |
+          WD="${{ inputs.working-directory }}"
+          WD="${WD%/}"  # Strip trailing slash
+          DF="${{ inputs.dockerfile }}"
+          CTX="${{ inputs.docker-context }}"
+          if [ "${WD}" = "." ] || [ -z "${WD}" ]; then
+            echo "dockerfile=${DF}" >> $GITHUB_OUTPUT
+            echo "context=${CTX}" >> $GITHUB_OUTPUT
+          else
+            echo "dockerfile=${WD}/${DF}" >> $GITHUB_OUTPUT
+            if [ "${CTX}" = "." ]; then
+              echo "context=${WD}" >> $GITHUB_OUTPUT
+            else
+              echo "context=${WD}/${CTX}" >> $GITHUB_OUTPUT
+            fi
+          fi
+
+      - name: Build and Push to ECR
+        id: build-push
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/docker-build-push-ecr@dev
+        with:
+          ecr-repository: ${{ inputs.ecr-repository }}
+          aws-region: ${{ vars.AWS_REGION }}
+          dockerfile: ${{ steps.build-paths.outputs.dockerfile }}
+          context: ${{ steps.build-paths.outputs.context }}
+          target: ${{ inputs.docker-target }}
+          build-args: ${{ inputs.docker-build-args }}
+          image-tag: ${{ inputs.image-tag || needs.determine-context.outputs.primary_tag }}
+          additional-tags: ${{ inputs.additional-tags || needs.determine-context.outputs.additional_tags }}
+
+      - name: Build Summary
+        run: |
+          echo "## 📦 Build Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Image URI | \`${{ steps.build-push.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Digest | \`${{ steps.build-push.outputs.image-digest }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ needs.determine-context.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # JOB 4: DEPLOY TO KUBERNETES VIA HELM
+  # ============================================
+  deploy:
+    name: Deploy (Helm) - ${{ needs.determine-context.outputs.environment }}
+    needs: [build, determine-context]
+    if: |
+      !cancelled() &&
+      needs.build.result == 'success' &&
+      needs.determine-context.result == 'success' &&
+      (inputs.deploy == true || needs.determine-context.outputs.should_deploy == 'true')
+    runs-on: ubuntu-latest
+    environment: ${{ needs.determine-context.outputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      result: ${{ steps.helm-deploy.outputs.result }}
+    steps:
+      - name: Checkout Calling Repository
+        uses: actions/checkout@v4
+
+      - name: Compute effective Helm paths
+        id: helm-paths
+        shell: bash
+        run: |
+          WD="${{ inputs.working-directory }}"
+          WD="${WD%/}"  # Strip trailing slash
+          CHART="${{ inputs.helm-chart-path }}"
+          VALUES="${{ inputs.helm-custom-values-path }}"
+          if [ "${WD}" = "." ] || [ -z "${WD}" ]; then
+            echo "chart-path=${CHART}" >> $GITHUB_OUTPUT
+            echo "values-path=${VALUES}" >> $GITHUB_OUTPUT
+          else
+            echo "chart-path=${WD}/${CHART}" >> $GITHUB_OUTPUT
+            echo "values-path=${WD}/${VALUES}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          environment: ${{ needs.determine-context.outputs.environment }}
+
+      - name: Setup EKS Access
+        id: eks-access
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/setup-eks-access@dev
+        with:
+          environment: ${{ needs.determine-context.outputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
+
+      # ----------------------------------------
+      # SSM Parameter Retrieval & Merge (Optional)
+      # ----------------------------------------
+      - name: Read SSM Parameters
+        id: ssm-vars
+        if: inputs.ssm-parameters != ''
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/ssm-envsubst@dev
+        with:
+          environment: ${{ needs.determine-context.outputs.environment }}
+          parameters: ${{ inputs.ssm-parameters }}
+          fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
+          mask-values: 'true'
+
+      - name: Merge SSM values with Helm replacements
+        id: merge-replacements
+        if: inputs.ssm-parameters != ''
+        shell: python3 {0}
+        env:
+          SSM_JSON: ${{ steps.ssm-vars.outputs.json-output }}
+          USER_REPLACEMENTS: ${{ inputs.values-replacements }}
+        run: |
+          import os, json, sys
+
+          ssm_json = json.loads(os.environ.get("SSM_JSON", "{}"))
+          user_replacements = json.loads(os.environ.get("USER_REPLACEMENTS", "{}"))
+
+          # Wrap SSM keys with ## delimiters to match Helm placeholder convention
+          ssm_replacements = {f"##{key}##": value for key, value in ssm_json.items()}
+
+          # Merge: explicit user replacements take precedence over SSM-derived ones
+          merged = {**ssm_replacements, **user_replacements}
+
+          merged_json = json.dumps(merged)
+
+          # Write to GITHUB_OUTPUT using delimiter syntax for safe multi-line handling
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("merged-replacements<<EOF_MERGE\n")
+              f.write(f"{merged_json}\n")
+              f.write("EOF_MERGE\n")
+
+          print(f"Merged {len(ssm_replacements)} SSM values + {len(user_replacements)} explicit values = {len(merged)} total replacements")
+
+      - name: Deploy via Helm
+        id: helm-deploy
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/k8s-helm-deploy@dev
+        with:
+          ecr-registry: ${{ needs.build.outputs.ecr-registry }}
+          ecr-repository: ${{ inputs.ecr-repository }}
+          image-tag: ${{ inputs.image-tag || needs.determine-context.outputs.primary_tag }}
+          helm-release-name: ${{ inputs.helm-release-name }}
+          helm-chart-path: ${{ steps.helm-paths.outputs.chart-path }}
+          helm-namespace: ${{ inputs.helm-namespace || inputs.ecr-repository }}
+          helm-custom-values-path: ${{ steps.helm-paths.outputs.values-path }}
+          values-replacements: ${{ steps.merge-replacements.outputs.merged-replacements || inputs.values-replacements }}
+          helm-timeout: ${{ inputs.helm-timeout }}
+          additional-args: ${{ inputs.additional-helm-args }}
+          dry-run: ${{ inputs.dry-run }}
+
+      - name: Remove Runner IP from EKS whitelist
+        if: always()
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/eks-ip-whitelist@dev
+        with:
+          action: remove
+          eks_cluster_name: ${{ steps.eks-access.outputs.eks-cluster-name }}
+          aws_region: ${{ vars.AWS_REGION }}
+
+      - name: Deployment Summary
+        run: |
+          echo "## 🚀 Helm Deployment Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ needs.determine-context.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Namespace | ${{ inputs.helm-namespace || inputs.ecr-repository }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Release | ${{ inputs.helm-release-name }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Image | \`${{ needs.build.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Cluster | ${{ steps.eks-access.outputs.eks-cluster-name }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Result | ${{ steps.helm-deploy.outputs.result }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # JOB 5: SECURITY SCAN (Optional)
+  # ============================================
+  security-scan:
+    name: Security Scan
+    needs: build
+    runs-on: ubuntu-latest
+    # Only run on PRs or main branch
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy scan results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-results.sarif'
