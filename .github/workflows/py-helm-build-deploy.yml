@@ -22,9 +22,9 @@
 #         helm-chart-path: ./helm/app
 #         helm-namespace: my-app
 #         helm-custom-values-path: ./helm/app/custom-values.yaml
-#         values-replacements: '{"##DB_HOST##": "my-db.example.com"}'
+#         image-values-path: global.app.image
 #       secrets:
-#         values_secrets: '{"##API_KEY##": "${{ secrets.API_KEY }}"}'
+#         values_secrets: '{"global.secrets.API_KEY": "${{ secrets.API_KEY }}"}'
 #
 # Prerequisites:
 # 1. GitHub Environment must be configured with AWS_ACCOUNT_ID, AWS_REGION
@@ -187,16 +187,10 @@ on:
         default: ''
 
       helm-custom-values-path:
-        description: 'Path to the custom values.yaml with hash placeholders'
+        description: 'Path to the static custom values.yaml (no placeholders needed)'
         required: false
         type: string
         default: './helm/app/custom-values.yaml'
-
-      values-replacements:
-        description: 'JSON map of hash placeholder -> actual value for custom-values.yaml substitution (e.g., {"##DB_HOST##": "my-db.example.com"})'
-        required: false
-        type: string
-        default: '{}'
 
       helm-timeout:
         description: 'Timeout for Helm upgrade/install (e.g., 10m)'
@@ -210,8 +204,8 @@ on:
         type: string
         default: ''
 
-      image-values-placeholder:
-        description: 'Placeholder string in custom-values.yaml to replace with the full built image URI (e.g., ###image###). Use this when the Helm chart does not follow the standard image.repository/image.tag convention.'
+      image-values-path:
+        description: 'Helm value path where the built image URI should be injected (e.g., global.securityagent.image, image.repository). The full ECR image URI will be set at this path in the generated override values.'
         required: false
         type: string
         default: ''
@@ -221,10 +215,10 @@ on:
       # =======================================================================
       ssm-parameters:
         description: |
-          SSM parameters to read and merge into Helm values replacements.
-          Format: PLACEHOLDER_NAME=/ssm/path (path relative to /{environment} prefix)
-          The placeholder name will be wrapped as ##PLACEHOLDER_NAME## and merged
-          with values-replacements. Explicit values-replacements take precedence.
+          SSM parameters to read and inject as Helm value overrides.
+          Format: KEY_NAME=/ssm/path (path relative to /{environment} prefix)
+          Each key is mapped to the Helm path global.config.KEY_NAME and
+          injected via a generated override values YAML file.
           Example:
             KEYCLOAK_URL=/riai/keycloak/url
             DATABASE_HOST=/riai/aurora/endpoint
@@ -249,7 +243,7 @@ on:
 
     secrets:
       values_secrets:
-        description: 'JSON string of secret placeholder -> value pairs for Helm values substitution (e.g., {"###SECRET###": "my-value"}). Use this instead of embedding secrets in the values-replacements input.'
+        description: 'JSON string of Helm value path -> secret value pairs (e.g., {"global.secrets.API_KEY": "my-value"}). Keys must be dotted Helm paths. Values are injected into the generated override YAML alongside SSM parameters.'
         required: false
 
     outputs:
@@ -455,7 +449,7 @@ jobs:
           whitelist-runner-ip: 'true'
 
       # ----------------------------------------
-      # SSM Parameter Retrieval & Merge (Optional)
+      # Build Helm Value Overrides (SSM + Secrets + Image)
       # ----------------------------------------
       - name: Read SSM Parameters
         id: ssm-vars
@@ -467,45 +461,48 @@ jobs:
           fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
           mask-values: 'true'
 
-      - name: Merge replacements (SSM + secrets + image + explicit)
-        id: merge-replacements
-        if: inputs.ssm-parameters != '' || inputs.image-values-placeholder != '' || inputs.values-replacements != '{}'
+      - name: Build Helm value overrides from SSM + secrets + image
+        id: build-overrides
+        if: inputs.ssm-parameters != '' || inputs.image-values-path != ''
         shell: python3 {0}
         env:
           SSM_JSON: ${{ steps.ssm-vars.outputs.json-output || '{}' }}
-          USER_REPLACEMENTS: ${{ inputs.values-replacements }}
-          SECRET_REPLACEMENTS: ${{ secrets.values_secrets }}
-          IMAGE_PLACEHOLDER: ${{ inputs.image-values-placeholder }}
+          SECRET_JSON: ${{ secrets.values_secrets }}
+          IMAGE_PATH: ${{ inputs.image-values-path }}
           IMAGE_URI: ${{ needs.build.outputs.ecr-registry }}/${{ inputs.ecr-repository }}:${{ inputs.image-tag || needs.determine-context.outputs.primary_tag }}
         run: |
-          import os, json, sys
+          import os, json
 
-          ssm_json = json.loads(os.environ.get("SSM_JSON", "{}"))
-          user_replacements = json.loads(os.environ.get("USER_REPLACEMENTS", "{}"))
-          secret_replacements = json.loads(os.environ.get("SECRET_REPLACEMENTS", "") or "{}")
-          image_placeholder = os.environ.get("IMAGE_PLACEHOLDER", "")
+          ssm = json.loads(os.environ.get("SSM_JSON", "{}"))
+          secrets = json.loads(os.environ.get("SECRET_JSON", "") or "{}")
+          image_path = os.environ.get("IMAGE_PATH", "")
           image_uri = os.environ.get("IMAGE_URI", "")
 
-          # Wrap SSM keys with ## delimiters to match Helm placeholder convention
-          ssm_replacements = {f"##{key}##": value for key, value in ssm_json.items()}
+          overrides = {}
 
-          # Start with SSM, then layer secrets, then explicit values (which take precedence)
-          merged = {**ssm_replacements, **secret_replacements, **user_replacements}
+          # SSM values -> global.config.{KEY}
+          for key, value in ssm.items():
+              overrides[f"global.config.{key}"] = value
 
-          # Inject built image URI for the configured placeholder
-          if image_placeholder and image_uri:
-              merged[image_placeholder] = image_uri
-              print(f"Injected image URI for placeholder '{image_placeholder}'")
+          # Secrets -> keys are already Helm paths (e.g., global.secrets.MYWD_IV)
+          for helm_path, value in secrets.items():
+              overrides[helm_path] = value
 
-          merged_json = json.dumps(merged)
+          # Image URI -> caller-specified Helm path
+          if image_path and image_uri:
+              overrides[image_path] = image_uri
 
-          # Write to GITHUB_OUTPUT using delimiter syntax for safe multi-line handling
+          overrides_json = json.dumps(overrides)
+
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write("merged-replacements<<EOF_MERGE\n")
-              f.write(f"{merged_json}\n")
-              f.write("EOF_MERGE\n")
+              f.write("overrides<<EOF_OVERRIDES\n")
+              f.write(f"{overrides_json}\n")
+              f.write("EOF_OVERRIDES\n")
 
-          print(f"Merged {len(ssm_replacements)} SSM + {len(secret_replacements)} secrets + {len(user_replacements)} explicit + {'1 image' if image_placeholder else '0 image'} = {len(merged)} total replacements")
+          ssm_c = len(ssm)
+          sec_c = len(secrets)
+          img_c = 1 if image_path else 0
+          print(f"Built {ssm_c} SSM + {sec_c} secrets + {img_c} image = {len(overrides)} Helm overrides")
 
       - name: Deploy via Helm
         id: helm-deploy
@@ -518,7 +515,7 @@ jobs:
           helm-chart-path: ${{ steps.helm-paths.outputs.chart-path }}
           helm-namespace: ${{ inputs.helm-namespace || inputs.ecr-repository }}
           helm-custom-values-path: ${{ steps.helm-paths.outputs.values-path }}
-          values-replacements: ${{ steps.merge-replacements.outputs.merged-replacements || inputs.values-replacements }}
+          helm-values-overrides: ${{ steps.build-overrides.outputs.overrides || '{}' }}
           helm-timeout: ${{ inputs.helm-timeout }}
           additional-args: ${{ inputs.additional-helm-args }}
           dry-run: ${{ inputs.dry-run }}

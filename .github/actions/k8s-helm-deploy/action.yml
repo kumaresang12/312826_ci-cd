@@ -2,7 +2,7 @@
 # Kubernetes Helm Deployment - Composite Action
 # =============================================================================
 # Deploys applications to Kubernetes clusters using Helm charts.
-# Supports secret injection via placeholder replacement in custom values files,
+# Supports Helm-native value overrides via structured YAML generation,
 # dry-run mode, and rollout monitoring.
 #
 # This action is designed to be called from application repositories
@@ -26,7 +26,7 @@
 #       helm-chart-path: ./helm/app
 #       helm-namespace: my-app
 #       helm-custom-values-path: ./helm/app/custom-values.yaml
-#       values-replacements: '{"##DB_HOST##": "${{ secrets.DB_HOST }}"}'
+#       helm-values-overrides: '{"global.config.DB_HOST": "my-db.example.com", "global.secrets.API_KEY": "${{ secrets.API_KEY }}"}'
 #
 # Documentation:
 #   - Reusable Actions Guide: .github/docs/reusable-actions.md
@@ -63,13 +63,14 @@ inputs:
     default: 'default'
 
   helm-custom-values-path:
-    description: 'Path to the custom values.yaml with hash placeholders'
-    required: true
-    default: './helm/app/custom-values.yaml'
+    description: 'Path to the static custom values.yaml (no placeholders needed)'
+    required: false
+    default: ''
 
-  values-replacements:
-    description: 'JSON map of hash placeholder -> actual value for custom-values.yaml substitution'
-    required: true
+  helm-values-overrides:
+    description: 'JSON map of Helm value paths to override values (e.g., {"global.config.KEY": "value"}). A structured YAML is generated and layered on top of the static values via Helm native merging.'
+    required: false
+    default: '{}'
 
   dry-run:
     description: 'Perform dry-run only (no actual deployment)'
@@ -132,37 +133,59 @@ runs:
         echo "✅ Helm access verified"
 
     # =========================================================================
-    # Step 2: Inject real values in place of hash placeholders
+    # Step 2: Generate override values YAML from Helm path overrides
     # =========================================================================
-    - name: Inject Secrets into Custom Values
-      id: inject
+    - name: Generate Override Values
+      id: generate-overrides
       shell: python3 {0}
       env:
-        VALUES_FILE: ${{ inputs.helm-custom-values-path }}
-        REPLACEMENTS_JSON: ${{ inputs.values-replacements }}
+        OVERRIDES_JSON: ${{ inputs.helm-values-overrides }}
+        CHART_PATH: ${{ inputs.helm-chart-path }}
       run: |
         import os, json, pathlib, sys
 
-        values_file = pathlib.Path(os.environ["VALUES_FILE"])
-        replacements = json.loads(os.environ["REPLACEMENTS_JSON"])
+        overrides = json.loads(os.environ.get("OVERRIDES_JSON", "{}"))
 
-        if not values_file.exists():
-            print(f"ERROR: custom values file not found at {values_file}", file=sys.stderr)
-            sys.exit(1)
+        if not overrides:
+            print("No value overrides provided — skipping override file generation")
+            with open(os.environ["GITHUB_ENV"], "a") as f:
+                f.write("OVERRIDE_VALUES_PATH=\n")
+            sys.exit(0)
 
-        content = values_file.read_text()
-        for placeholder, real_value in replacements.items():
-            if placeholder not in content:
-                print(f"WARNING: placeholder '{placeholder}' not found in {values_file}")
-            content = content.replace(placeholder, real_value)
+        def set_nested(d, dotted_path, value):
+            """Build a nested dict from a dotted Helm value path."""
+            keys = dotted_path.split(".")
+            for key in keys[:-1]:
+                d = d.setdefault(key, {})
+            d[keys[-1]] = value
 
-        # Write resolved values to a temp file — original stays untouched
-        resolved_path = values_file.parent / "resolved-custom-values.yaml"
-        resolved_path.write_text(content)
-        print(f"Resolved values written to: {resolved_path}")
+        def to_yaml_lines(d, indent=0):
+            """Convert nested dict to YAML lines (string leaves only)."""
+            lines = []
+            pad = "  " * indent
+            for key, val in d.items():
+                if isinstance(val, dict):
+                    lines.append(f"{pad}{key}:")
+                    lines.extend(to_yaml_lines(val, indent + 1))
+                else:
+                    escaped = str(val).replace("\\", "\\\\").replace('"', '\\"')
+                    lines.append(f'{pad}{key}: "{escaped}"')
+            return lines
 
-        with open(os.environ["GITHUB_ENV"], "a") as env_file:
-            env_file.write(f"RESOLVED_VALUES_PATH={resolved_path}\n")
+        values_tree = {}
+        for helm_path, value in overrides.items():
+            set_nested(values_tree, helm_path, value)
+
+        yaml_content = "\n".join(to_yaml_lines(values_tree)) + "\n"
+
+        chart_dir = pathlib.Path(os.environ["CHART_PATH"])
+        override_path = chart_dir / "override-values.yaml"
+        override_path.write_text(yaml_content)
+
+        print(f"Generated {len(overrides)} Helm value overrides at: {override_path}")
+
+        with open(os.environ["GITHUB_ENV"], "a") as f:
+            f.write(f"OVERRIDE_VALUES_PATH={override_path}\n")
 
     # =========================================================================
     # Step 3: Helm upgrade / install
@@ -187,6 +210,15 @@ runs:
           CREATE_NS_FLAG="--create-namespace"
         fi
 
+        # Build --values flags: static custom values + generated overrides
+        VALUES_FLAGS=""
+        if [ -n "${{ inputs.helm-custom-values-path }}" ] && [ -f "${{ inputs.helm-custom-values-path }}" ]; then
+          VALUES_FLAGS="--values ${{ inputs.helm-custom-values-path }}"
+        fi
+        if [ -n "${OVERRIDE_VALUES_PATH}" ] && [ -f "${OVERRIDE_VALUES_PATH}" ]; then
+          VALUES_FLAGS="${VALUES_FLAGS} --values ${OVERRIDE_VALUES_PATH}"
+        fi
+
         echo "🚀 Deploying to namespace: ${{ inputs.helm-namespace }}"
         echo "   Release:  ${{ inputs.helm-release-name }}"
         echo "   Chart:    ${{ inputs.helm-chart-path }}"
@@ -198,9 +230,7 @@ runs:
           --cleanup-on-fail \
           --namespace "${{ inputs.helm-namespace }}" \
           ${CREATE_NS_FLAG} \
-          --values "${RESOLVED_VALUES_PATH}" \
-          --set image.repository="${{ inputs.ecr-registry }}/${{ inputs.ecr-repository }}" \
-          --set image.tag="${{ inputs.image-tag }}" \
+          ${VALUES_FLAGS} \
           --timeout "${{ inputs.helm-timeout }}" \
           --wait \
           ${DRY_RUN_FLAG} \
@@ -271,7 +301,7 @@ runs:
       if: always()
       shell: bash
       run: |
-        if [ -n "${RESOLVED_VALUES_PATH}" ] && [ -f "${RESOLVED_VALUES_PATH}" ]; then
-          rm -f "${RESOLVED_VALUES_PATH}"
-          echo "🧹 Cleaned up resolved values file"
+        if [ -n "${OVERRIDE_VALUES_PATH}" ] && [ -f "${OVERRIDE_VALUES_PATH}" ]; then
+          rm -f "${OVERRIDE_VALUES_PATH}"
+          echo "🧹 Cleaned up override values file"
         fi
