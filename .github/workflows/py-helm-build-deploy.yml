@@ -474,35 +474,32 @@ jobs:
           import os, json
 
           ssm = json.loads(os.environ.get("SSM_JSON", "{}"))
-          secrets = json.loads(os.environ.get("SECRET_JSON", "") or "{}")
+          secrets = json.loads(os.environ.get("SECRET_JSON", "{}") or "{}")
           image_path = os.environ.get("IMAGE_PATH", "")
           image_uri = os.environ.get("IMAGE_URI", "")
-
+          
           overrides = {}
-
-          # SSM values -> global.config.{KEY}
+          
+          # SSM values -> global.config.KEY
           for key, value in ssm.items():
               overrides[f"global.config.{key}"] = value
-
-          # Secrets -> keys are already Helm paths (e.g., global.secrets.MYWD_IV)
+          
+          # Secrets -> already Helm paths
           for helm_path, value in secrets.items():
               overrides[helm_path] = value
-
-          # Image URI -> caller-specified Helm path
+          
+          # Image URI
           if image_path and image_uri:
               overrides[image_path] = image_uri
-
+          
           overrides_json = json.dumps(overrides)
-
+          
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write("overrides<<EOF_OVERRIDES\n")
               f.write(f"{overrides_json}\n")
               f.write("EOF_OVERRIDES\n")
-
-          ssm_c = len(ssm)
-          sec_c = len(secrets)
-          img_c = 1 if image_path else 0
-          print(f"Built {ssm_c} SSM + {sec_c} secrets + {img_c} image = {len(overrides)} Helm overrides")
+          
+          print(f"Built {len(ssm)} SSM + {len(secrets)} secrets + {1 if image_path else 0} image = {len(overrides)} Helm overrides")
 
       - name: Deploy via Helm
         id: helm-deploy
