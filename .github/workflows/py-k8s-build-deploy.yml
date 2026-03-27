@@ -472,7 +472,7 @@ jobs:
           # Parse each ENV_VAR_NAME=value line, export them, and mask in logs
           while IFS= read -r line; do
             # Skip empty lines and comments
-            if [ -z "$line" ] || [[ "$line" == \#* ]]; then
+            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
               continue
             fi
             
