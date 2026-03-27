@@ -486,8 +486,8 @@ jobs:
             fi
             
             if [ -z "$VAR_VALUE" ]; then
-              echo "   ⚠️ Empty value for ${VAR_NAME} (skipping)"
-              continue
+              echo "❌ ERROR: Empty value for ${VAR_NAME}; this would leave \${${VAR_NAME}} unresolved in manifests"
+              exit 1
             fi
             
             # Mask value in logs
