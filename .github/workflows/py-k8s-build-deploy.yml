@@ -476,8 +476,8 @@ jobs:
               continue
             fi
             
-            VAR_NAME=$(echo "$line" | cut -d'=' -f1 | xargs)
-            VAR_VALUE=$(echo "$line" | cut -d'=' -f2- | xargs)
+            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+            VAR_VALUE="${line#*=}"
             
             # Validate variable name
             if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
