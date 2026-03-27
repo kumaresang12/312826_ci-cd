@@ -462,9 +462,15 @@ jobs:
       # GitHub Secret/Variable Substitution (Optional)
       # ----------------------------------------
       - name: Substitute secret parameters in manifests
-        if: secrets.secret-parameters != ''
         shell: bash
+        env:
+          SECRET_PARAMS: ${{ secrets.secret-parameters }}
         run: |
+          if [ -z "${SECRET_PARAMS}" ]; then
+            echo "ℹ️ No secret parameters provided, skipping substitution"
+            exit 0
+          fi
+
           echo "🔐 Substituting secret parameters in Kubernetes manifests..."
           
           MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
@@ -495,7 +501,7 @@ jobs:
             echo "   ✅ ${VAR_NAME}: ***masked***"
             
             export "${VAR_NAME}=${VAR_VALUE}"
-          done <<< "${{ secrets.secret-parameters }}"
+          done <<< "${SECRET_PARAMS}"
           
           # Find and substitute in all yaml files in manifests path
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
