@@ -209,12 +209,13 @@ on:
           GitHub Environment secrets or variables to substitute in manifests using envsubst.
           The calling workflow must resolve the values before passing them.
           Format: ENV_VAR_NAME=<resolved_value> (one per line)
-          Example (in calling workflow):
+          Example (in calling workflow's secrets block):
             secrets:
               secret-parameters: |
-                MY_API_KEY=${{ secrets.API_KEY }}
-                DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-                SOME_VAR=${{ vars.SOME_CONFIG }}
+                MY_API_KEY=secrets.API_KEY
+                DB_PASSWORD=secrets.DB_PASSWORD
+                SOME_VAR=vars.SOME_CONFIG
+          (wrap each value in the caller with the expression syntax)
           The placeholders ${ENV_VAR_NAME} in k8s manifests will be replaced with the resolved values.
           Values are automatically masked by the platform since this is a workflow secret.
         required: false
