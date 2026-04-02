@@ -449,7 +449,7 @@ jobs:
           
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
           while IFS= read -r -d '' file; do
-            if grep -q '\${' "$file"; then
+            if grep -E '\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*' "$file" > /dev/null; then
               echo "   Substituting in: $file"
               envsubst < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
@@ -501,16 +501,14 @@ jobs:
             echo "   ✅ ${VAR_NAME} length: ${#VAR_VALUE}"
             
             export "${VAR_NAME}=${VAR_VALUE}"
-            echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
           done <<< "${SECRET_PARAMS}"
           
-          echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
           # Find and substitute in all yaml files in manifests path
           echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
           while IFS= read -r -d '' file; do
             echo "   Checking file: $file"
-            if grep -q '\${' "$file"; then
+            if grep -E '\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*' "$file" > /dev/null; then
               echo "   Substituting in: $file"
               envsubst < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
