@@ -512,18 +512,19 @@ jobs:
           # Find and substitute in all yaml files in manifests path
           echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
-          while IFS= read -r -d '' file; do
-            echo "   Checking file: $file"
-            echo "   File content before substitution:"
-            cat "$file"
-            if grep -q '\${' "$file"; then
-              echo "   Substituting in: $file"
-              envsubst < "$file" > "${file}.tmp"
-              mv "${file}.tmp" "$file"
-            fi
-            echo "   File content after substitution:"
-            cat "$file"
-          done
+          # while IFS= read -r -d '' file; do
+          file="k8s/secrets.yaml"
+          echo "   Checking file: $file"
+          echo "   File content before substitution:"
+          cat "$file"
+          if grep -q '\${' "$file"; then
+            echo "   Substituting in: $file"
+            envsubst < "$file" > "${file}.tmp"
+            mv "${file}.tmp" "$file"
+          fi
+          echo "   File content after substitution:"
+          cat "$file"
+          # done
           
           
           echo "✅ Secret parameter substitution complete"
