@@ -510,8 +510,12 @@ jobs:
             echo "   Checking file: $file"
             if grep -E '\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*' "$file" > /dev/null; then
               echo "   Substituting in: $file"
+              echo "   File content before substitution:"
+              cat "$file"
               envsubst < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
+              echo "   File content after substitution:"
+              cat "$file"
             fi
           done
           
