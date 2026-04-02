@@ -449,11 +449,15 @@ jobs:
           
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
           while IFS= read -r -d '' file; do
+            echo "   File content before substitution:"
+            cat "$file"
             if grep -q '\${' "$file"; then
               echo "   Substituting in: $file"
               envsubst < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
             fi
+            echo "   File content after substitution:"
+            cat "$file"
           done
           
           echo "✅ SSM parameter substitution complete"
@@ -510,16 +514,17 @@ jobs:
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
           while IFS= read -r -d '' file; do
             echo "   Checking file: $file"
+            echo "   File content before substitution:"
+            cat "$file"
             if grep -q '\${' "$file"; then
               echo "   Substituting in: $file"
-              echo "   File content before substitution:"
-              cat "$file"
               envsubst < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
-              echo "   File content after substitution:"
-              cat "$file"
             fi
+            echo "   File content after substitution:"
+            cat "$file"
           done
+          
           
           echo "✅ Secret parameter substitution complete"
 
