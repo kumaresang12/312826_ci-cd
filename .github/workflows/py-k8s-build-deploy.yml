@@ -498,7 +498,7 @@ jobs:
             
             # Mask value in logs
             echo "::add-mask::${VAR_VALUE}"
-            echo "   ✅ ${VAR_NAME}: ***masked***"
+            echo "   ✅ ${VAR_NAME} length: ${#VAR_NAME}"
             
             export "${VAR_NAME}=${VAR_VALUE}"
           done <<< "${SECRET_PARAMS}"
