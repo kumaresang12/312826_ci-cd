@@ -432,87 +432,103 @@ jobs:
           fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
           mask-values: 'true'
 
-# ----------------------------------------
-      # Combined Parameter Substitution (SSM + Secrets)
+      - name: Substitute SSM values in manifests
+        if: inputs.ssm-parameters != ''
+        shell: bash
+        run: |
+          echo "📝 Substituting SSM parameters in Kubernetes manifests..."
+          
+          # Source the environment file with all SSM values
+          if [ -f "${{ steps.ssm-vars.outputs.env-file }}" ]; then
+            source "${{ steps.ssm-vars.outputs.env-file }}"
+          fi
+          
+          # Find and substitute in all yaml files in manifests path
+          # Using null-delimited loop to safely handle filenames with spaces/special chars
+          MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
+          
+          find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
+          while IFS= read -r -d '' file; do
+            echo "   File content before substitution:"
+            cat "$file"
+            if grep -q '\${' "$file"; then
+              echo "   Substituting in: $file"
+              envsubst < "$file" > "${file}.tmp"
+              mv "${file}.tmp" "$file"
+            fi
+            echo "   File content after substitution:"
+            cat "$file"
+          done
+          
+          echo "✅ SSM parameter substitution complete"
+
       # ----------------------------------------
-      - name: Substitute SSM and Secret parameters in manifests (OPTION 1 - Single Pass)
-        if: inputs.ssm-parameters != '' || secrets.secret-parameters != ''
+      # GitHub Secret/Variable Substitution (Optional)
+      # ----------------------------------------
+      - name: Substitute secret parameters in manifests
         shell: bash
         env:
           SECRET_PARAMS: ${{ secrets.secret-parameters }}
         run: |
-          echo "🔄 Substituting all parameters (SSM + Secrets) in Kubernetes manifests..."
-          echo " "
+          if [ -z "${SECRET_PARAMS}" ]; then
+            echo "ℹ️ No secret parameters provided, skipping substitution"
+            exit 0
+          fi
+
+          echo "🔐 Substituting secret parameters in Kubernetes manifests..."
           
           MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
-          # --------
-          # Step 1: Load all SSM variables into environment
-          # --------
-          if [ -f "${{ steps.ssm-vars.outputs.env-file }}" ]; then
-            echo "📦 Loading SSM parameters from env-file..."
-            source "${{ steps.ssm-vars.outputs.env-file }}"
-            echo "   ✅ SSM parameters loaded into environment"
-          fi
-          
-          # --------
-          # Step 2: Parse and export all secret variables
-          # --------
-          if [ -n "${SECRET_PARAMS}" ]; then
-            echo "🔐 Processing secret parameters..."
-            while IFS= read -r line; do
-              # Skip empty lines and comments
-              if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
-                continue
-              fi
-              
-              VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
-              VAR_VALUE="${line#*=}"
-              
-              # Validate variable name
-              if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
-                echo "❌ ERROR: '${VAR_NAME}' is not a valid environment variable name (use UPPER_SNAKE_CASE)"
-                exit 1
-              fi
-              
-              if [ -z "$VAR_VALUE" ]; then
-                echo "❌ ERROR: Empty value for ${VAR_NAME}; this would leave \${${VAR_NAME}} unresolved in manifests"
-                exit 1
-              fi
-              
-              # Mask value in logs
-              echo "::add-mask::${VAR_VALUE}"
-              echo "   ✅ ${VAR_NAME} (length: ${#VAR_VALUE})"
-              
-              export "${VAR_NAME}=${VAR_VALUE}"
-            done <<< "${SECRET_PARAMS}"
-          fi
-          
-          echo " "
-          echo "✨ Running envsubst ONCE with all variables in environment..."
-          
-          # --------
-          # Step 3: Run envsubst single pass on all files
-          # --------
-          # Both SSM and Secret variables are now available for substitution
+          # Parse each ENV_VAR_NAME=value line, export them, and mask in logs
+          while IFS= read -r line; do
+            # Skip empty lines and comments
+            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+              continue
+            fi
+            
+            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+            VAR_VALUE="${line#*=}"
+            
+            # Validate variable name
+            if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+              echo "❌ ERROR: '${VAR_NAME}' is not a valid environment variable name (use UPPER_SNAKE_CASE)"
+              exit 1
+            fi
+            
+            if [ -z "$VAR_VALUE" ]; then
+              echo "❌ ERROR: Empty value for ${VAR_NAME}; this would leave \${${VAR_NAME}} unresolved in manifests"
+              exit 1
+            fi
+            
+            # Mask value in logs
+            echo "::add-mask::${VAR_VALUE}"
+            echo "   ✅ ${VAR_NAME} length: ${#VAR_VALUE}"
+            
+            export "${VAR_NAME}=${VAR_VALUE}"
+            echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
+          done <<< "${SECRET_PARAMS}"
+
+          echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
+          # Find and substitute in all yaml files in manifests path
+          echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
-          while IFS= read -r -d '' file; do
+          # while IFS= read -r -d '' file; do
+            file="k8s/secrets.yaml"
+            echo "   Checking file: $file"
+            echo "   File content before substitution:"
+            
+            cat "$file"
             if grep -q '\${' "$file"; then
-              echo " "
-              echo "   📄 Processing: $file"
-              echo "      Before substitution:"
-              cat "$file" | sed 's/^/         /'
-              
+              echo "   Substituting in: $file"
               envsubst < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
-              
-              echo "      After substitution:"
-              cat "$file" | sed 's/^/         /'
             fi
-          done
+            echo "   File content after substitution:"
+            cat "$file"
+          # done
           
-          echo " "
-          echo "✅ Parameter substitution complete (all SSM + Secret variables processed in single pass)"
+          
+          echo "✅ Secret parameter substitution complete"
 
       - name: Deploy to Kubernetes
         id: deploy
