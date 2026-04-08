@@ -178,7 +178,7 @@ Each environment maps to exactly one type:
 | `development` | `development.tfvars` | `dev01` | Moderate — 2 brokers, replication factor 2, 72 h retention |
 | `test` | `test.tfvars` | `test01`, `uat01` | Production-like HA — 3 brokers, RF 3, min ISR 2, 7 d retention |
 | `performance` | `performance.tfvars` | `perf01` | High-throughput — 5 brokers, 12 partitions, 14 d retention |
-| `production` | `production.tfvars` | `prod01`, `demo01` | Full HA — 3 brokers, RF 3, min ISR 2, full resource allocation |
+| `production` | `production.tfvars` | `prod01` | Full HA — 3 brokers, RF 3, min ISR 2, full resource allocation |
 
 #### Detailed Settings Comparison
 
