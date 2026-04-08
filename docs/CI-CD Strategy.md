@@ -93,12 +93,12 @@ flowchart TB
     end
     
     subgraph Release["🔶 Staging Tier"]
-        DEMO[("demo<br/>Demo/UAT/Performance")]
+        DEMO[("demo01, uat01, perf01<br/>Demo/UAT/Performance")]
     end
     
     subgraph Development["🔵 Development Tier"]
         DEV[("dev01<br/>Development")]
-        TEST[("test<br/>Integration Testing")]
+        TEST[("test01<br/>Integration Testing")]
     end
        
     subgraph Sandbox["⚪ Sandbox Tier"]
@@ -120,11 +120,11 @@ flowchart TB
 | Environment | Purpose | Branch Source | Infra Type | Auto Deploy | Manual Deploy | Approval Required |
 |-------------|---------|---------------|------------|-------------|---------------|-------------------|
 | `prod01` | Production | `main` | `production` | ❌ | ✅ | ✅ (2 reviewers) |
-| `demo` | Demo | `dev`, `release/*` | `development` | ❌ | ✅ | ✅ (1 reviewer) |
-| `uat` | UAT | `dev`, `release/*` | `test` | ❌ | ✅ | ✅ (1 reviewer) |
-| `perf` | Performance Testing | `dev`, `release/*` | `performance` | ❌ | ✅ | ✅ (1 reviewer) |
+| `demo01` | Demo | `dev`, `release/*` | `development` | ❌ | ✅ | ✅ (1 reviewer) |
+| `uat01` | UAT | `dev`, `release/*` | `test` | ❌ | ✅ | ✅ (1 reviewer) |
+| `perf01` | Performance Testing | `dev`, `release/*` | `performance` | ❌ | ✅ | ✅ (1 reviewer) |
 | `dev01` | Development | `dev` | `development` | ✅ | ✅ | ❌ |
-| `test` | Integration Testing | `feat/*`, `bugfix/*` | `test` | ✅ (on PR) | ✅ | ❌ |
+| `test01` | Integration Testing | `feat/*`, `bugfix/*` | `test` | ✅ (on PR) | ✅ | ❌ |
 | `devops*` | Sandbox/Experimentation | Any | `sandbox` | ❌ | ✅ | ❌ |
 
 > Environment names in this strategy are illustrative examples used to describe the deployment model. Exact environment names and their current status are maintained in [CI-CD Environments.md](./CI-CD%20Environments.md).
@@ -143,12 +143,12 @@ flowchart LR
     end
     
     subgraph Environments["🎯 Environments"]
-        PROD_ENV["prod"]
-        UAT_ENV["uat"]
-        DEMO_ENV["demo"]
-        PERF_ENV["performance"]
+        PROD_ENV["prod01"]
+        UAT_ENV["uat01"]
+        DEMO_ENV["demo01"]
+        PERF_ENV["perf01"]
         DEV_ENV["dev01"]
-        TEST_ENV["test"]
+        TEST_ENV["test01"]
         SANDBOX["devops* (sandbox)"]
     end
     
@@ -176,9 +176,9 @@ Each environment maps to exactly one type:
 |------|--------------|-------------|----------------|
 | `sandbox` | `sandbox.tfvars` | `devops*` | Minimal — single broker, no replication, 24 h log retention, lowest cost |
 | `development` | `development.tfvars` | `dev01` | Moderate — 2 brokers, replication factor 2, 72 h retention |
-| `test` | `test.tfvars` | `test`, `uat` | Production-like HA — 3 brokers, RF 3, min ISR 2, 7 d retention |
-| `performance` | `performance.tfvars` | `perf` | High-throughput — 5 brokers, 12 partitions, 14 d retention |
-| `production` | `production.tfvars` | `prod01`, `demo` | Full HA — 3 brokers, RF 3, min ISR 2, full resource allocation |
+| `test` | `test.tfvars` | `test01`, `uat01` | Production-like HA — 3 brokers, RF 3, min ISR 2, 7 d retention |
+| `performance` | `performance.tfvars` | `perf01` | High-throughput — 5 brokers, 12 partitions, 14 d retention |
+| `production` | `production.tfvars` | `prod01`, `demo01` | Full HA — 3 brokers, RF 3, min ISR 2, full resource allocation |
 
 #### Detailed Settings Comparison
 
@@ -450,7 +450,7 @@ The CI/CD strategy follows a clear separation of responsibilities:
 │  │                            TARGET ENVIRONMENTS                   │      │            │
 │  │                                                                  │      │            │
 │  │ ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌────────────┐   │      │            │
-│  │ │   dev01    │  │    test    │  │    demo    │  │   prod01   │   │      │            │
+│  │ │   dev01    │  │    test01  │  │    demo01  │  │   prod01   │   │      │            │
 │  │ │  (AWS EKS) │  │  (AWS EKS) │  │  (AWS EKS) │  │  (AWS EKS) │   │◄─────│            │
 │  │ └────────────┘  └────────────┘  └────────────┘  └────────────┘   │                   │
 │  │                                                                  │                   │
@@ -509,7 +509,7 @@ on:
         description: 'Target environment'
         required: true
         type: choice
-        options: [dev01, test, demo, prod01]
+        options: [dev01, test01, demo01, uat01, perf01, prod01]
       image_tag:
         description: 'Image tag to deploy'
         required: true
@@ -559,11 +559,11 @@ Each application repository must configure GitHub Environments to enable secure 
 | Environment | AWS Account | Branch Restrictions | Approval Required |
 |-------------|-------------|---------------------|-------------------|
 | `prod01` | Production | `main`, `hotfix/*` | ✅ 2 reviewers |
-| `uat` | Staging | `main`, `release/*`, `hotfix/*` | ✅ 1 reviewer |
-| `demo` | Staging | `main`, `release/*`, `hotfix/*` | ✅ 1 reviewer |
-| `performance` | Staging | `main`, `release/*`, `hotfix/*` | ❌ |
+| `uat01` | Staging | `main`, `release/*`, `hotfix/*` | ✅ 1 reviewer |
+| `demo01` | Staging | `main`, `release/*`, `hotfix/*` | ✅ 1 reviewer |
+| `perf01` | Staging | `main`, `release/*`, `hotfix/*` | ❌ |
 | `dev01` | Engineering | `main`, `release/*`, `dev`, `feat/*`, `bugfix/*` | ❌ |
-| `test` | Engineering | `main`, `release/*`, `dev`, `feat/*`, `bugfix/*` | ❌ |
+| `test01` | Engineering | `main`, `release/*`, `dev`, `feat/*`, `bugfix/*` | ❌ |
 | `devops*` | Sandbox | All branches | ❌ |
 
 ### Step 1: Create Environments
@@ -586,11 +586,11 @@ For each environment, add the following variables:
 | Environment | AWS Account ID |
 |-------------|---------------|
 | `prod01` | `405226342779` |
-| `uat` | `219024422597` |
-| `demo` | `219024422597` |
-| `performance` | `219024422597` |
+| `uat01` | `219024422597` |
+| `demo01` | `219024422597` |
+| `perf01` | `219024422597` |
 | `dev01` | `952787156724` |
-| `test` | `952787156724` |
+| `test01` | `952787156724` |
 | `devops11` | `787673060237` |
 | `devops*` | `787673060237` |
 
@@ -638,8 +638,8 @@ For environments requiring approval:
 | Environment | Required Reviewers |
 |-------------|-------------------|
 | `prod01` | 2 reviewers (e.g., `@platform-team`, `@tech-leads`) |
-| `uat` | 1 reviewer |
-| `demo` | 1 reviewer |
+| `uat01` | 1 reviewer |
+| `demo01` | 1 reviewer |
 
 ### Step 5: Additional Protection Rules (Optional)
 
