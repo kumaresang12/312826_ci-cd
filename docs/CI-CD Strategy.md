@@ -608,14 +608,21 @@ main
 hotfix/*
 ```
 
-#### Staging (`uat`, `demo`, `performance`)
+#### Staging (`uat01`, `demo01`, `perf01`)
 ```
 main
 release/*
 hotfix/*
 ```
 
-#### Engineering (`dev01`, `test`)
+#### Engineering (`dev01`)
+```
+main
+release/*
+dev
+```
+
+#### Engineering (`test01`)
 ```
 main
 release/*
