@@ -17,9 +17,9 @@ Configure in GitHub Environment settings:
 | Environment | Required Reviewers | Wait Timer | Deployment Branches |
 |-------------|-------------------|------------|---------------------|
 | `prod01` | 2 (tech leads) | 5 min | `main`, `hotfix/*`, `release/*` |
-| `demo` | 1 | - | `dev`, `release/*` |
+| `demo01` | 1 | - | `dev`, `release/*` |
 | `dev01` | - | - | `dev` |
-| `test` | - | - | All |
+| `test01` | - | - | All |
 | `devops*` | - | - | All |
 
 ### 3. Commit Message Convention

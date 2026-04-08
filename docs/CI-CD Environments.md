@@ -33,18 +33,21 @@ This document provides a detailed view of all deployment environments, their cur
 
 ## Environment Summary
 
-| Environment | Tier | Purpose | Status | Infra Type | AWS Account ID | AWS Account Name | Auto Deploy | Approval Required |
-| ----------- | ---- | ------- | ------ | ---------- | -------------- | ---------------- | ----------- | ----------------- |
-| `prod01`    | Production  | Production workloads           | 🔵 Planned                     | `production`  | `405226342779` | `312826-prod`        | ❌           | ✅ 2 reviewers     |
-| `demo01`    | Staging     | Customer demos                 | 🟡 In Setup<br>ETC: March 20th | `development` | `219024422597` | `312826-staging`     | ❌           | ✅ 1 reviewer      |
-| `uat01`     | Staging     | User acceptance testing        | 🟡 In Setup<br>ETC: March 24th | `test`        | `219024422597` | `312826-staging`     | ❌           | ✅ 1 reviewer      |
-| `perf01`    | Staging     | Performance testing            | 🟡 In Setup<br>ETC: March 30th | `performance` | `219024422597` | `312826-staging`     | ❌           | ✅ 1 reviewer      |
-| `sec01`     | Staging     | Scheduled security scans       | 🟡 In Setup<br>ETC: March 24th | `development` | `219024422597` | `312826-staging`     | ❌           | ✅ 1 reviewer      |
-| `dev01`     | Development | Active development integration | 🟢 In Use                      | `development` | `952787156724` | `312826-engineering` | ✅           | ❌                 |
-| `test01`    | Development | Automated integration testing  | 🟢 In Use                      | `test`        | `952787156724` | `312826-engineering` | ✅ (on PR)   | ❌                 |
-| `devops11`  | Sandbox     | Personal sandbox 1             | 🟢 In Use                      | `sandbox`     | `787673060237` | `312826-sandbox`     | ❌           | ❌                 |
-| `devops15`  | Sandbox     | Personal sandbox 2             | 🟡 In Setup                    | `sandbox`     | `787673060237` | `312826-sandbox`     | ❌           | ❌                 |
-| `devops16`  | Sandbox     | Personal sandbox 3             | 🔵 Planned                     | `sandbox`     | `787673060237` | `312826-sandbox`     | ❌           | ❌                 |
+| Environment | Tier | Purpose | URL | Status | Infra Type | AWS Account ID | AWS Account Name | Auto Deploy | Approval Required |
+| ----------- | ---- | ------- | --- | ------ | ---------- | -------------- | ---------------- | ----------- | ----------------- |
+| `prod01`    | Production  | Production workloads           | https://riai.accenture.com (may change) | 🔵 Planned                     | `production`  | `405226342779` | `PRODUCTION`        | ❌           | ✅ 2 reviewers     |
+| `stage01`    | Staging     | Staging (Preproduction)                | https://riai-staging.accenture.com (may change) | 🔵 Planned | `production` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `demo01`    | Staging     | Customer demos                 | https://demo01.riai-le.accenture.com | 🟢 In Use | `development` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `sec01`     | Staging     | Scheduled security scans       | https://sec01.riai-le.accenture.com | 🟢 Available | `development` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `uat01`     | Staging     | User acceptance testing        | https://uat01.riai-le.accenture.com | 🟢 In Use | `test`        | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `perf01`    | Staging     | Performance testing            | https://perf01.riai-le.accenture.com | 🟢 Available | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `dev01`     | Development | Active development integration | https://dev01.riai-le.accenture.com | 🟢 In Use                      | `development` | `952787156724` | `DEV&TEST` | ✅           | ❌                 |
+| `test01`    | Development | Automated integration testing  | https://test01.riai-le.accenture.com | 🟢 Available                      | `test`        | `952787156724` | `DEV&TEST` | ✅ (on PR)   | ❌                 |
+| `devops11`  | Sandbox     | Personal sandbox 1             | https://devops11.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `devops15`  | Sandbox     | Personal sandbox 2             | https://devops15.riai-le.accenture.com | 🟡 In Setup                    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `devops16`  | Sandbox     | Personal sandbox 3             | https://devops16.riai-le.accenture.com | 🔵 Planned                     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `devops17`  | Sandbox     | Marketplace Sandbox             | https://devops17.riai-le.accenture.com | 🟢 Available                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `devops18`  | Sandbox     | Automation Sandbox             | https://devops18.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 
 > The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
 
