@@ -67,6 +67,7 @@ on:
           - dev01
           - demo01
           - perf01
+          - uat01
           - prod01
         default: 'devops11'
       
