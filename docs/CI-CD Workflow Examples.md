@@ -63,9 +63,11 @@ on:
           - devops11
           - devops15
           - devops16
-          - test
+          - test01
           - dev01
-          - demo
+          - demo01
+          - perf01
+          - uat01
           - prod01
         default: 'devops11'
       
@@ -157,22 +159,22 @@ jobs:
           
           # feat/bugfix branch push
           elif [[ "$REF_NAME" == feat/* ]] || [[ "$REF_NAME" == bugfix/* ]]; then
-            ENVIRONMENT="test"
+            ENVIRONMENT="test01"
             SHOULD_DEPLOY="false"  # Deploy on PR, not push
           
           # Hotfix branch push
           elif [[ "$REF_NAME" == hotfix/* ]]; then
-            ENVIRONMENT="test"
+            ENVIRONMENT="test01"
             SHOULD_DEPLOY="true"
           
           # Release branch push
           elif [[ "$REF_NAME" == release/* ]]; then
-            ENVIRONMENT="demo"
+            ENVIRONMENT="demo01"
             SHOULD_DEPLOY="true"
           
           # Pull request
           elif [ "$EVENT" == "pull_request" ]; then
-            ENVIRONMENT="test"
+            ENVIRONMENT="test01"
             SHOULD_DEPLOY="true"
           fi
           
