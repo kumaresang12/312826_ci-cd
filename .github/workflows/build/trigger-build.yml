@@ -1,0 +1,197 @@
+# =============================================================================
+# Workflow: Trigger Build in Application Repository
+# =============================================================================
+# This workflow allows triggering builds in application repositories from
+# the centralized ci-cd repository. Useful for:
+#
+# - Rebuilding an app without pushing to the app repo
+# - Triggering builds as part of a larger orchestration
+# - Testing build configurations
+#
+# The target repository must have a workflow with workflow_dispatch trigger.
+# =============================================================================
+
+name: Trigger Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Target repository (e.g., 312826_architecture_blueprints)'
+        required: true
+        type: string
+      
+      workflow-file:
+        description: 'Workflow file to trigger'
+        required: false
+        type: string
+        default: 'build.yml'
+      
+      ref:
+        description: 'Git ref to build (branch, tag, or SHA)'
+        required: false
+        type: string
+        default: 'main'
+      
+      version-override:
+        description: 'Version override (leave empty for auto)'
+        required: false
+        type: string
+        default: ''
+      
+      wait-for-completion:
+        description: 'Wait for the build to complete'
+        required: false
+        type: boolean
+        default: true
+      
+      timeout-minutes:
+        description: 'Timeout in minutes when waiting'
+        required: false
+        type: number
+        default: 30
+
+permissions:
+  actions: write  # Required to trigger workflows in other repos
+
+env:
+  GITHUB_ORG: Accenture-NEU
+
+jobs:
+  trigger:
+    name: Trigger Build
+    runs-on: ubuntu-latest
+    outputs:
+      run-id: ${{ steps.trigger.outputs.run-id }}
+      run-url: ${{ steps.trigger.outputs.run-url }}
+      
+    steps:
+      - name: Trigger workflow dispatch
+        id: trigger
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}';
+            const repo = '${{ inputs.repository }}';
+            const workflow_id = '${{ inputs.workflow-file }}';
+            const ref = '${{ inputs.ref }}';
+            
+            console.log(`Triggering workflow '${workflow_id}' in ${owner}/${repo} on ref '${ref}'`);
+            
+            // Build inputs object
+            const inputs = {};
+            if ('${{ inputs.version-override }}') {
+              inputs['version-override'] = '${{ inputs.version-override }}';
+            }
+            
+            // Trigger the workflow
+            await github.rest.actions.createWorkflowDispatch({
+              owner,
+              repo,
+              workflow_id,
+              ref,
+              inputs
+            });
+            
+            console.log('✅ Workflow dispatch triggered successfully');
+            
+            // Wait a moment for the run to be created
+            await new Promise(resolve => setTimeout(resolve, 5000));
+            
+            // Find the triggered workflow run
+            const runs = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              workflow_id,
+              branch: ref,
+              per_page: 5
+            });
+            
+            if (runs.data.workflow_runs.length > 0) {
+              const run = runs.data.workflow_runs[0];
+              console.log(`Found workflow run: ${run.html_url}`);
+              core.setOutput('run-id', run.id);
+              core.setOutput('run-url', run.html_url);
+            }
+
+      - name: Output trigger info
+        run: |
+          echo "## 🚀 Build Triggered" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Repository | \`${{ env.GITHUB_ORG }}/${{ inputs.repository }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Workflow | \`${{ inputs.workflow-file }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Ref | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
+          if [ -n "${{ steps.trigger.outputs.run-url }}" ]; then
+            echo "| Run URL | [${{ steps.trigger.outputs.run-id }}](${{ steps.trigger.outputs.run-url }}) |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+  wait:
+    name: Wait for Completion
+    runs-on: ubuntu-latest
+    needs: trigger
+    if: inputs.wait-for-completion == true && needs.trigger.outputs.run-id != ''
+    
+    steps:
+      - name: Wait for workflow to complete
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}';
+            const repo = '${{ inputs.repository }}';
+            const runId = ${{ needs.trigger.outputs.run-id }};
+            const timeoutMinutes = ${{ inputs.timeout-minutes }};
+            
+            const startTime = Date.now();
+            const timeoutMs = timeoutMinutes * 60 * 1000;
+            const pollInterval = 30000; // 30 seconds
+            
+            console.log(`Waiting for workflow run ${runId} to complete (timeout: ${timeoutMinutes} minutes)...`);
+            
+            while (true) {
+              const elapsed = Date.now() - startTime;
+              
+              if (elapsed > timeoutMs) {
+                core.setFailed(`Timeout waiting for workflow to complete after ${timeoutMinutes} minutes`);
+                return;
+              }
+              
+              const run = await github.rest.actions.getWorkflowRun({
+                owner,
+                repo,
+                run_id: runId
+              });
+              
+              const status = run.data.status;
+              const conclusion = run.data.conclusion;
+              
+              console.log(`Status: ${status}, Conclusion: ${conclusion || 'N/A'}`);
+              
+              if (status === 'completed') {
+                if (conclusion === 'success') {
+                  console.log('✅ Workflow completed successfully');
+                  return;
+                } else {
+                  core.setFailed(`Workflow completed with conclusion: ${conclusion}`);
+                  return;
+                }
+              }
+              
+              console.log(`Waiting ${pollInterval/1000}s before next check...`);
+              await new Promise(resolve => setTimeout(resolve, pollInterval));
+            }
+
+      - name: Update summary
+        if: always()
+        run: |
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Build Status" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ job.status }}" == "success" ]; then
+            echo "✅ Build completed successfully" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ Build failed or timed out" >> $GITHUB_STEP_SUMMARY
+          fi

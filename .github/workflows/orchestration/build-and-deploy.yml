@@ -1,0 +1,479 @@
+# =============================================================================
+# Workflow: Build and Deploy Application (Orchestration)
+# =============================================================================
+# This workflow orchestrates the full build-and-deploy cycle from
+# the centralized ci-cd repository:
+#
+# 1. Triggers the build workflow in the application repository
+# 2. Waits for the build to complete
+# 3. Optionally promotes the artifact to the target account
+# 4. Deploys to the specified environment
+#
+# This provides a single entry point for deploying applications without
+# needing to go to multiple repositories.
+# =============================================================================
+
+name: Build and Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      application:
+        description: 'Application name (must match deployments/applications/)'
+        required: true
+        type: string
+      
+      repository:
+        description: 'Source repository (e.g., 312826_architecture_blueprints)'
+        required: true
+        type: string
+      
+      ref:
+        description: 'Git ref to build (branch, tag, or SHA)'
+        required: false
+        type: string
+        default: 'main'
+      
+      environment:
+        description: 'Target environment for deployment'
+        required: true
+        type: choice
+        options:
+          - devops11
+          - devops15
+          - devops16
+          - dev01
+          - staging01
+          - prod01
+      
+      version-override:
+        description: 'Version override (leave empty for auto from git)'
+        required: false
+        type: string
+        default: ''
+      
+      skip-build:
+        description: 'Skip build (use existing artifact)'
+        required: false
+        type: boolean
+        default: false
+      
+      skip-promotion:
+        description: 'Skip promotion (image already in target account)'
+        required: false
+        type: boolean
+        default: false
+      
+      dry-run:
+        description: 'Dry run (preview only)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: write
+  actions: write
+
+env:
+  GITHUB_ORG: Accenture-NEU
+  AWS_REGION: eu-west-1
+  S3_ARTIFACT_BUCKET: riai-deployment-artifacts
+
+jobs:
+  # ============================================
+  # JOB: VALIDATE INPUTS
+  # ============================================
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    outputs:
+      account-tier: ${{ steps.env-mapping.outputs.tier }}
+      needs-promotion: ${{ steps.promotion.outputs.needed }}
+      version: ${{ steps.version.outputs.version }}
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate application config exists
+        run: |
+          CONFIG="deployments/applications/${{ inputs.application }}/config.yaml"
+          if [ ! -f "$CONFIG" ]; then
+            echo "::error::Application config not found: $CONFIG"
+            echo "::error::Please register your application first"
+            exit 1
+          fi
+          echo "✅ Application config found"
+
+      - name: Map environment to account tier
+        id: env-mapping
+        run: |
+          case "${{ inputs.environment }}" in
+            devops*)   TIER="sandbox" ;;
+            dev01|test01) TIER="dev" ;;
+            staging01|uat01|perf01) TIER="staging" ;;
+            prod01)    TIER="production" ;;
+          esac
+          echo "tier=$TIER" >> $GITHUB_OUTPUT
+          echo "Environment '${{ inputs.environment }}' → account tier '$TIER'"
+
+      - name: Determine if promotion is needed
+        id: promotion
+        run: |
+          TIER="${{ steps.env-mapping.outputs.tier }}"
+          SKIP="${{ inputs.skip-promotion }}"
+          
+          # Promotion is needed for staging and production
+          if [ "$SKIP" == "true" ]; then
+            NEEDED="false"
+          elif [ "$TIER" == "staging" ] || [ "$TIER" == "production" ]; then
+            NEEDED="true"
+          else
+            NEEDED="false"
+          fi
+          
+          echo "needed=$NEEDED" >> $GITHUB_OUTPUT
+          echo "Promotion needed: $NEEDED"
+
+      - name: Determine version
+        id: version
+        run: |
+          if [ -n "${{ inputs.version-override }}" ]; then
+            VERSION="${{ inputs.version-override }}"
+          elif [[ "${{ inputs.ref }}" == v* ]]; then
+            VERSION="${{ inputs.ref }}"
+          else
+            # Will be determined by build
+            VERSION=""
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+  # ============================================
+  # JOB: TRIGGER BUILD
+  # ============================================
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    needs: validate
+    if: inputs.skip-build == false
+    outputs:
+      version: ${{ steps.get-version.outputs.version }}
+      run-id: ${{ steps.trigger.outputs.run-id }}
+    
+    steps:
+      - name: Trigger build workflow
+        id: trigger
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}';
+            const repo = '${{ inputs.repository }}';
+            const ref = '${{ inputs.ref }}';
+            
+            console.log(`Triggering build in ${owner}/${repo} on ref '${ref}'`);
+            
+            const inputs = {};
+            if ('${{ inputs.version-override }}') {
+              inputs['version-override'] = '${{ inputs.version-override }}';
+            }
+            
+            // Try different workflow file names
+            const workflowFiles = ['build.yml', 'build-only.yml', 'ci.yml'];
+            let triggered = false;
+            
+            for (const workflow_id of workflowFiles) {
+              try {
+                await github.rest.actions.createWorkflowDispatch({
+                  owner,
+                  repo,
+                  workflow_id,
+                  ref,
+                  inputs
+                });
+                console.log(`✅ Triggered workflow: ${workflow_id}`);
+                triggered = true;
+                break;
+              } catch (e) {
+                console.log(`Could not trigger ${workflow_id}: ${e.message}`);
+              }
+            }
+            
+            if (!triggered) {
+              core.setFailed('Could not find a build workflow to trigger');
+              return;
+            }
+            
+            // Wait for run to be created
+            await new Promise(resolve => setTimeout(resolve, 5000));
+            
+            // Find the triggered run
+            const runs = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              branch: ref.startsWith('refs/') ? ref.split('/').pop() : ref,
+              per_page: 5
+            });
+            
+            if (runs.data.workflow_runs.length > 0) {
+              const run = runs.data.workflow_runs[0];
+              core.setOutput('run-id', run.id);
+              core.setOutput('run-url', run.html_url);
+              console.log(`Run URL: ${run.html_url}`);
+            }
+
+      - name: Wait for build to complete
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}';
+            const repo = '${{ inputs.repository }}';
+            const runId = ${{ steps.trigger.outputs.run-id || 0 }};
+            
+            if (!runId) {
+              console.log('No run ID, skipping wait');
+              return;
+            }
+            
+            const timeoutMs = 30 * 60 * 1000; // 30 minutes
+            const startTime = Date.now();
+            
+            while (true) {
+              if (Date.now() - startTime > timeoutMs) {
+                core.setFailed('Build timeout');
+                return;
+              }
+              
+              const run = await github.rest.actions.getWorkflowRun({
+                owner,
+                repo,
+                run_id: runId
+              });
+              
+              console.log(`Build status: ${run.data.status}`);
+              
+              if (run.data.status === 'completed') {
+                if (run.data.conclusion === 'success') {
+                  console.log('✅ Build completed successfully');
+                  return;
+                } else {
+                  core.setFailed(`Build failed: ${run.data.conclusion}`);
+                  return;
+                }
+              }
+              
+              await new Promise(resolve => setTimeout(resolve, 30000));
+            }
+
+      - name: Get built version
+        id: get-version
+        run: |
+          # If version was overridden, use that
+          if [ -n "${{ inputs.version-override }}" ]; then
+            VERSION="${{ inputs.version-override }}"
+          elif [[ "${{ inputs.ref }}" == v* ]]; then
+            VERSION="${{ inputs.ref }}"
+          else
+            # Get SHA-based version
+            VERSION="sha-$(echo '${{ inputs.ref }}' | cut -c1-7)"
+          fi
+          
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Version: $VERSION"
+
+  # ============================================
+  # JOB: GET VERSION (when skipping build)
+  # ============================================
+  get-existing-version:
+    name: Get Existing Version
+    runs-on: ubuntu-latest
+    needs: validate
+    if: inputs.skip-build == true
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.DEV_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Get version
+        id: version
+        run: |
+          APP="${{ inputs.application }}"
+          
+          if [ -n "${{ inputs.version-override }}" ]; then
+            VERSION="${{ inputs.version-override }}"
+          else
+            # Get latest version from S3
+            VERSION=$(aws s3 cp "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/LATEST" - 2>/dev/null || echo "")
+            
+            if [ -z "$VERSION" ]; then
+              echo "::error::No version specified and no LATEST marker found"
+              exit 1
+            fi
+          fi
+          
+          # Verify artifact exists
+          if ! aws s3 ls "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/${VERSION}/artifact-manifest.json" > /dev/null 2>&1; then
+            echo "::error::Artifact not found for version ${VERSION}"
+            exit 1
+          fi
+          
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Version: $VERSION"
+
+  # ============================================
+  # JOB: PROMOTE
+  # ============================================
+  promote:
+    name: Promote
+    runs-on: ubuntu-latest
+    needs: [validate, build, get-existing-version]
+    if: |
+      always() &&
+      needs.validate.outputs.needs-promotion == 'true' &&
+      (needs.build.result == 'success' || needs.get-existing-version.result == 'success')
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine source account
+        id: source
+        run: |
+          TIER="${{ needs.validate.outputs.account-tier }}"
+          
+          # Determine source based on target
+          case "$TIER" in
+            staging)    SOURCE="dev" ;;
+            production) SOURCE="staging" ;;
+            *)          SOURCE="dev" ;;
+          esac
+          
+          echo "source=$SOURCE" >> $GITHUB_OUTPUT
+
+      - name: Trigger promotion workflow
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const version = '${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}';
+            
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy/promote-artifact.yml',
+              ref: 'main',
+              inputs: {
+                application: '${{ inputs.application }}',
+                version: version,
+                'source-account': '${{ steps.source.outputs.source }}',
+                'target-account': '${{ needs.validate.outputs.account-tier }}',
+                'dry-run': '${{ inputs.dry-run }}'
+              }
+            });
+            
+            console.log('✅ Promotion triggered');
+
+      - name: Wait for promotion
+        if: inputs.dry-run == false
+        run: |
+          echo "Waiting for promotion to complete..."
+          sleep 60  # Simple wait - in production, poll the workflow status
+
+  # ============================================
+  # JOB: DEPLOY
+  # ============================================
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    needs: [validate, build, get-existing-version, promote]
+    if: |
+      always() &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      (needs.get-existing-version.result == 'success' || needs.get-existing-version.result == 'skipped') &&
+      (needs.promote.result == 'success' || needs.promote.result == 'skipped')
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get version
+        id: version
+        run: |
+          VERSION="${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}"
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Trigger deployment workflow
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy/deploy-application.yml',
+              ref: 'main',
+              inputs: {
+                application: '${{ inputs.application }}',
+                version: '${{ steps.version.outputs.version }}',
+                environment: '${{ inputs.environment }}',
+                'dry-run': '${{ inputs.dry-run }}'
+              }
+            });
+            
+            console.log('✅ Deployment triggered');
+
+  # ============================================
+  # JOB: SUMMARY
+  # ============================================
+  summary:
+    name: Summary
+    runs-on: ubuntu-latest
+    needs: [validate, build, get-existing-version, promote, deploy]
+    if: always()
+    
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## 🚀 Build and Deploy Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Repository | \`${{ inputs.repository }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Ref | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | \`${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          echo "### Pipeline Status" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Stage | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+          
+          BUILD_STATUS="${{ needs.build.result }}"
+          PROMOTE_STATUS="${{ needs.promote.result }}"
+          DEPLOY_STATUS="${{ needs.deploy.result }}"
+          
+          case "$BUILD_STATUS" in
+            success) echo "| Build | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+            skipped) echo "| Build | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY ;;
+            failure) echo "| Build | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+            *) echo "| Build | ⚪ $BUILD_STATUS |" >> $GITHUB_STEP_SUMMARY ;;
+          esac
+          
+          case "$PROMOTE_STATUS" in
+            success) echo "| Promote | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+            skipped) echo "| Promote | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY ;;
+            failure) echo "| Promote | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+            *) echo "| Promote | ⚪ $PROMOTE_STATUS |" >> $GITHUB_STEP_SUMMARY ;;
+          esac
+          
+          case "$DEPLOY_STATUS" in
+            success) echo "| Deploy | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+            skipped) echo "| Deploy | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY ;;
+            failure) echo "| Deploy | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+            *) echo "| Deploy | ⚪ $DEPLOY_STATUS |" >> $GITHUB_STEP_SUMMARY ;;
+          esac

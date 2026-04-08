@@ -1,0 +1,604 @@
+# =============================================================================
+# Reusable Workflow: Deploy Application to Environment
+# =============================================================================
+# This workflow deploys an application to a specific Kubernetes environment
+# using pre-built artifacts from S3 and images from the account's ECR.
+#
+# This is the "deploy-many" part of "build-once-deploy-many":
+# - Artifacts are fetched from the central S3 bucket
+# - Images are pulled from the local account's ECR (already replicated)
+# - Environment-specific configuration is applied
+# - Deployment state is tracked in git
+#
+# Prerequisites:
+# 1. Artifact has been built and uploaded to S3
+# 2. Image has been promoted to the target account's ECR
+# 3. Application config exists in deployments/applications/<app>/
+# 4. GitHub Environment is configured with AWS credentials
+# =============================================================================
+
+name: Deploy Application
+
+on:
+  workflow_dispatch:
+    inputs:
+      application:
+        description: 'Application to deploy'
+        required: true
+        type: string
+      
+      version:
+        description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
+        required: true
+        type: string
+      
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - devops11
+          - devops15
+          - devops16
+          - devops17
+          - devops18
+          - dev01
+          - test01
+          - staging01
+          - uat01
+          - perf01
+          - prod01
+      
+      namespace:
+        description: 'Kubernetes namespace (leave empty to use default from config)'
+        required: false
+        type: string
+        default: ''
+      
+      dry-run:
+        description: 'Dry run - preview changes only'
+        required: false
+        type: boolean
+        default: false
+
+  # Allow calling from other workflows
+  workflow_call:
+    inputs:
+      application:
+        description: 'Application to deploy'
+        required: true
+        type: string
+      version:
+        description: 'Version to deploy'
+        required: true
+        type: string
+      environment:
+        description: 'Target environment'
+        required: true
+        type: string
+      namespace:
+        description: 'Kubernetes namespace'
+        required: false
+        type: string
+        default: ''
+      dry-run:
+        description: 'Dry run mode'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: write
+  actions: read
+
+env:
+  AWS_REGION: eu-west-1
+  S3_ARTIFACT_BUCKET: riai-deployment-artifacts
+
+jobs:
+  # ============================================
+  # JOB: PREPARE DEPLOYMENT
+  # ============================================
+  prepare:
+    name: Prepare Deployment
+    runs-on: ubuntu-latest
+    outputs:
+      account-tier: ${{ steps.env-mapping.outputs.account-tier }}
+      account-id: ${{ steps.env-mapping.outputs.account-id }}
+      ecr-uri: ${{ steps.env-mapping.outputs.ecr-uri }}
+      eks-cluster: ${{ steps.env-mapping.outputs.eks-cluster }}
+      k8s-namespace: ${{ steps.config.outputs.namespace }}
+      deployment-type: ${{ steps.config.outputs.deployment-type }}
+      image-repository: ${{ steps.artifact.outputs.image-repository }}
+      
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Map environment to account tier
+        id: env-mapping
+        run: |
+          ENV="${{ inputs.environment }}"
+          
+          # Map environment to account tier
+          case "$ENV" in
+            devops*)
+              TIER="sandbox"
+              ;;
+            dev01|test01)
+              TIER="dev"
+              ;;
+            staging01|uat01|perf01)
+              TIER="staging"
+              ;;
+            prod01)
+              TIER="production"
+              ;;
+            *)
+              echo "::error::Unknown environment: $ENV"
+              exit 1
+              ;;
+          esac
+          
+          echo "account-tier=$TIER" >> $GITHUB_OUTPUT
+          echo "Environment '$ENV' maps to account tier '$TIER'"
+
+      - name: Verify application config exists
+        run: |
+          CONFIG_PATH="deployments/applications/${{ inputs.application }}/config.yaml"
+          
+          if [ ! -f "$CONFIG_PATH" ]; then
+            echo "::error::Application config not found: $CONFIG_PATH"
+            echo "::error::Please create the application configuration first"
+            exit 1
+          fi
+          
+          echo "✅ Found application config: $CONFIG_PATH"
+
+      - name: Load application configuration
+        id: config
+        run: |
+          APP="${{ inputs.application }}"
+          TIER="${{ steps.env-mapping.outputs.account-tier }}"
+          
+          # Load base config
+          CONFIG_FILE="deployments/applications/${APP}/config.yaml"
+          ENV_CONFIG="deployments/applications/${APP}/environments/${TIER}.yaml"
+          
+          # Get namespace (input override or from config)
+          if [ -n "${{ inputs.namespace }}" ]; then
+            NAMESPACE="${{ inputs.namespace }}"
+          else
+            NAMESPACE=$(yq eval '.namespace // .metadata.namespace // ""' "$CONFIG_FILE")
+            if [ -z "$NAMESPACE" ] || [ "$NAMESPACE" == "null" ]; then
+              NAMESPACE="${APP}"
+            fi
+          fi
+          
+          # Get deployment type (kustomize, helm, or raw)
+          DEPLOY_TYPE=$(yq eval '.deployment.type // "kustomize"' "$CONFIG_FILE")
+          
+          echo "namespace=$NAMESPACE" >> $GITHUB_OUTPUT
+          echo "deployment-type=$DEPLOY_TYPE" >> $GITHUB_OUTPUT
+          
+          echo "Configuration:"
+          echo "  Namespace: $NAMESPACE"
+          echo "  Deployment type: $DEPLOY_TYPE"
+
+      - name: Configure AWS credentials (DEV account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.DEV_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Download and validate artifact
+        id: artifact
+        run: |
+          APP="${{ inputs.application }}"
+          VERSION="${{ inputs.version }}"
+          ARTIFACT_PATH="s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/${VERSION}"
+          
+          echo "Downloading artifacts from: $ARTIFACT_PATH"
+          
+          mkdir -p artifact
+          
+          # Download artifact manifest
+          if ! aws s3 cp "${ARTIFACT_PATH}/artifact-manifest.json" artifact/; then
+            echo "::error::Artifact not found: ${ARTIFACT_PATH}/artifact-manifest.json"
+            echo "::error::Please ensure the application has been built with version ${VERSION}"
+            exit 1
+          fi
+          
+          # Download manifests
+          if aws s3 ls "${ARTIFACT_PATH}/k8s-manifests.tar.gz" > /dev/null 2>&1; then
+            aws s3 cp "${ARTIFACT_PATH}/k8s-manifests.tar.gz" artifact/
+            tar -xzf artifact/k8s-manifests.tar.gz -C artifact/
+            echo "manifests-type=kustomize" >> $GITHUB_OUTPUT
+          fi
+          
+          # Download Helm chart if exists
+          if aws s3 ls "${ARTIFACT_PATH}/helm-chart.tgz" > /dev/null 2>&1; then
+            aws s3 cp "${ARTIFACT_PATH}/helm-chart.tgz" artifact/
+            echo "manifests-type=helm" >> $GITHUB_OUTPUT
+          fi
+          
+          # Extract image repository from manifest
+          IMAGE_REPO=$(jq -r '.images[0].repository' artifact/artifact-manifest.json)
+          echo "image-repository=$IMAGE_REPO" >> $GITHUB_OUTPUT
+          
+          echo "✅ Artifacts downloaded"
+          ls -la artifact/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: artifact/
+          retention-days: 1
+
+  # ============================================
+  # JOB: DEPLOY (Kustomize)
+  # ============================================
+  deploy-kustomize:
+    name: Deploy (Kustomize)
+    runs-on: ubuntu-latest
+    needs: prepare
+    if: needs.prepare.outputs.deployment-type == 'kustomize'
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: artifact/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || env.AWS_REGION }}
+
+      - name: Configure kubectl
+        run: |
+          aws eks update-kubeconfig \
+            --name ${{ vars.EKS_CLUSTER_NAME }} \
+            --region ${{ vars.AWS_REGION || env.AWS_REGION }}
+          
+          kubectl cluster-info
+          echo "✅ Connected to EKS cluster"
+
+      - name: Load environment values
+        id: env-values
+        run: |
+          APP="${{ inputs.application }}"
+          TIER="${{ needs.prepare.outputs.account-tier }}"
+          
+          # Check for environment-specific overlay
+          ENV_CONFIG="deployments/applications/${APP}/environments/${TIER}.yaml"
+          
+          if [ -f "$ENV_CONFIG" ]; then
+            echo "Loading environment config: $ENV_CONFIG"
+            # Export values as environment variables for envsubst
+            eval $(yq eval -o=shell "$ENV_CONFIG")
+          fi
+
+      - name: Render manifests
+        run: |
+          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION || env.AWS_REGION }}.amazonaws.com"
+          IMAGE_REF="${ECR_URI}/${{ needs.prepare.outputs.image-repository }}:${{ inputs.version }}"
+          
+          echo "Image reference: $IMAGE_REF"
+          
+          # Navigate to manifests directory
+          cd artifact/k8s 2>/dev/null || cd artifact
+          
+          # Install kustomize if not present
+          if ! command -v kustomize &> /dev/null; then
+            curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+            sudo mv kustomize /usr/local/bin/
+          fi
+          
+          # Check if kustomization.yaml exists
+          if [ -f "kustomization.yaml" ]; then
+            # Update image reference
+            kustomize edit set image placeholder=${IMAGE_REF}
+            kustomize edit set image ${{ inputs.application }}=${IMAGE_REF}
+            
+            # Check for environment overlay
+            TIER="${{ needs.prepare.outputs.account-tier }}"
+            if [ -d "overlays/${TIER}" ]; then
+              echo "Using overlay: overlays/${TIER}"
+              kustomize build "overlays/${TIER}" > ../rendered-manifests.yaml
+            else
+              kustomize build . > ../rendered-manifests.yaml
+            fi
+          else
+            # Fallback: concatenate all YAML files
+            cat *.yaml > ../rendered-manifests.yaml
+          fi
+          
+          # Replace image placeholder in rendered manifests
+          sed -i "s|placeholder:latest|${IMAGE_REF}|g" ../rendered-manifests.yaml
+          sed -i "s|${{ inputs.application }}:latest|${IMAGE_REF}|g" ../rendered-manifests.yaml
+          
+          echo "Rendered manifests:"
+          cat ../rendered-manifests.yaml
+
+      - name: Validate manifests
+        run: |
+          kubectl apply --dry-run=client -f artifact/rendered-manifests.yaml
+          echo "✅ Manifests validation passed"
+
+      - name: Apply manifests (dry-run=server)
+        if: inputs.dry-run == true
+        run: |
+          echo "============================================"
+          echo "DRY RUN - Server-side validation"
+          echo "============================================"
+          
+          kubectl apply --dry-run=server -f artifact/rendered-manifests.yaml
+          
+          echo ""
+          echo "✅ Server-side validation passed"
+          echo "No changes were made (dry-run mode)"
+
+      - name: Apply manifests
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          
+          # Ensure namespace exists
+          kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+          
+          # Apply manifests
+          kubectl apply -f artifact/rendered-manifests.yaml -n "$NAMESPACE"
+          
+          echo "✅ Manifests applied"
+
+      - name: Wait for rollout
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          APP="${{ inputs.application }}"
+          
+          # Find deployment name (try common patterns)
+          DEPLOYMENT=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E "(${APP}|$(echo $APP | tr '-' '_'))" | head -1)
+          
+          if [ -n "$DEPLOYMENT" ]; then
+            echo "Waiting for rollout: $DEPLOYMENT"
+            kubectl rollout status "$DEPLOYMENT" -n "$NAMESPACE" --timeout=300s
+            echo "✅ Rollout completed"
+          else
+            echo "::warning::Could not find deployment matching '$APP' in namespace '$NAMESPACE'"
+            echo "Available deployments:"
+            kubectl get deployments -n "$NAMESPACE"
+          fi
+
+      - name: Verify deployment
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          
+          echo "Deployment status:"
+          kubectl get pods -n "$NAMESPACE" -l "app.kubernetes.io/name=${{ inputs.application }}" -o wide
+          
+          echo ""
+          echo "Services:"
+          kubectl get services -n "$NAMESPACE"
+
+  # ============================================
+  # JOB: DEPLOY (Helm)
+  # ============================================
+  deploy-helm:
+    name: Deploy (Helm)
+    runs-on: ubuntu-latest
+    needs: prepare
+    if: needs.prepare.outputs.deployment-type == 'helm'
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: artifact/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || env.AWS_REGION }}
+
+      - name: Configure kubectl
+        run: |
+          aws eks update-kubeconfig \
+            --name ${{ vars.EKS_CLUSTER_NAME }} \
+            --region ${{ vars.AWS_REGION || env.AWS_REGION }}
+
+      - name: Install Helm
+        uses: azure/setup-helm@v3
+        with:
+          version: 'v3.14.0'
+
+      - name: Prepare Helm values
+        id: helm-values
+        run: |
+          APP="${{ inputs.application }}"
+          TIER="${{ needs.prepare.outputs.account-tier }}"
+          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION || env.AWS_REGION }}.amazonaws.com"
+          
+          # Create values override file
+          cat > helm-values.yaml << EOF
+          image:
+            repository: ${ECR_URI}/${{ needs.prepare.outputs.image-repository }}
+            tag: "${{ inputs.version }}"
+          EOF
+          
+          # Merge with environment-specific values if they exist
+          ENV_VALUES="deployments/applications/${APP}/environments/${TIER}.yaml"
+          if [ -f "$ENV_VALUES" ]; then
+            echo "Merging environment values from: $ENV_VALUES"
+            yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' helm-values.yaml "$ENV_VALUES" > merged-values.yaml
+            mv merged-values.yaml helm-values.yaml
+          fi
+          
+          echo "Helm values:"
+          cat helm-values.yaml
+
+      - name: Deploy with Helm (dry-run)
+        if: inputs.dry-run == true
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          RELEASE="${{ inputs.application }}"
+          
+          helm upgrade --install "$RELEASE" artifact/helm-chart.tgz \
+            --namespace "$NAMESPACE" \
+            --create-namespace \
+            --values helm-values.yaml \
+            --dry-run
+          
+          echo "✅ Helm dry-run completed"
+
+      - name: Deploy with Helm
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          RELEASE="${{ inputs.application }}"
+          
+          helm upgrade --install "$RELEASE" artifact/helm-chart.tgz \
+            --namespace "$NAMESPACE" \
+            --create-namespace \
+            --values helm-values.yaml \
+            --wait \
+            --timeout 5m
+          
+          echo "✅ Helm deployment completed"
+
+      - name: Verify deployment
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          
+          echo "Helm release status:"
+          helm status "${{ inputs.application }}" -n "$NAMESPACE"
+          
+          echo ""
+          echo "Pods:"
+          kubectl get pods -n "$NAMESPACE"
+
+  # ============================================
+  # JOB: UPDATE STATE
+  # ============================================
+  update-state:
+    name: Update Deployment State
+    runs-on: ubuntu-latest
+    needs: [prepare, deploy-kustomize, deploy-helm]
+    if: |
+      always() && 
+      inputs.dry-run == false && 
+      (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success')
+    
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update deployment state
+        run: |
+          TIER="${{ needs.prepare.outputs.account-tier }}"
+          ENV="${{ inputs.environment }}"
+          APP="${{ inputs.application }}"
+          VERSION="${{ inputs.version }}"
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          
+          STATE_FILE="deployments/state/${TIER}/${ENV}.yaml"
+          
+          # Create state directory if needed
+          mkdir -p "deployments/state/${TIER}"
+          
+          # Create or update state file
+          if [ -f "$STATE_FILE" ]; then
+            # Update existing entry
+            yq eval ".applications.\"${APP}\".version = \"${VERSION}\"" -i "$STATE_FILE"
+            yq eval ".applications.\"${APP}\".deployedAt = \"${TIMESTAMP}\"" -i "$STATE_FILE"
+            yq eval ".applications.\"${APP}\".deployedBy = \"${{ github.actor }}\"" -i "$STATE_FILE"
+            yq eval ".applications.\"${APP}\".workflowRunId = ${{ github.run_id }}" -i "$STATE_FILE"
+          else
+            # Create new state file
+            cat > "$STATE_FILE" << EOF
+          # Deployment state for ${ENV}
+          # Auto-generated - do not edit manually
+          environment: ${ENV}
+          accountTier: ${TIER}
+          applications:
+            ${APP}:
+              version: "${VERSION}"
+              deployedAt: "${TIMESTAMP}"
+              deployedBy: "${{ github.actor }}"
+              workflowRunId: ${{ github.run_id }}
+          EOF
+          fi
+          
+          echo "Updated state file:"
+          cat "$STATE_FILE"
+
+      - name: Commit state update
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          
+          git add deployments/state/
+          
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore(deploy): ${{ inputs.application }}:${{ inputs.version }} → ${{ inputs.environment }}"
+            git push
+            echo "✅ State committed"
+          fi
+
+  # ============================================
+  # JOB: SUMMARY
+  # ============================================
+  summary:
+    name: Deployment Summary
+    runs-on: ubuntu-latest
+    needs: [prepare, deploy-kustomize, deploy-helm, update-state]
+    if: always()
+    
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | \`${{ inputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Account Tier | ${{ needs.prepare.outputs.account-tier }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Namespace | \`${{ needs.prepare.outputs.k8s-namespace }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Deployment Type | ${{ needs.prepare.outputs.deployment-type }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          # Determine overall status
+          KUSTOMIZE_RESULT="${{ needs.deploy-kustomize.result }}"
+          HELM_RESULT="${{ needs.deploy-helm.result }}"
+          
+          if [ "$KUSTOMIZE_RESULT" == "success" ] || [ "$HELM_RESULT" == "success" ]; then
+            if [ "${{ inputs.dry-run }}" == "true" ]; then
+              echo "✅ **Dry run completed successfully**" >> $GITHUB_STEP_SUMMARY
+            else
+              echo "✅ **Deployment completed successfully**" >> $GITHUB_STEP_SUMMARY
+            fi
+          elif [ "$KUSTOMIZE_RESULT" == "skipped" ] && [ "$HELM_RESULT" == "skipped" ]; then
+            echo "⏭️ **Deployment skipped** - Check deployment type configuration" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Deployment failed**" >> $GITHUB_STEP_SUMMARY
+          fi

@@ -1,0 +1,246 @@
+# =============================================================================
+# Workflow: Emergency Rollback
+# =============================================================================
+# Quickly rollback an application to a previous version.
+#
+# This workflow:
+# 1. Determines the previous deployed version from state history
+# 2. Validates the rollback version exists
+# 3. Deploys the previous version
+#
+# Use this for emergency situations when you need to quickly revert.
+# =============================================================================
+
+name: Emergency Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      application:
+        description: 'Application to rollback'
+        required: true
+        type: string
+      
+      environment:
+        description: 'Environment to rollback'
+        required: true
+        type: choice
+        options:
+          - devops11
+          - devops15
+          - dev01
+          - staging01
+          - prod01
+      
+      target-version:
+        description: 'Version to rollback to (leave empty for previous version)'
+        required: false
+        type: string
+        default: ''
+      
+      reason:
+        description: 'Reason for rollback'
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: write
+  actions: read
+
+jobs:
+  # ============================================
+  # JOB: DETERMINE ROLLBACK VERSION
+  # ============================================
+  determine-version:
+    name: Determine Rollback Version
+    runs-on: ubuntu-latest
+    outputs:
+      current-version: ${{ steps.versions.outputs.current }}
+      rollback-version: ${{ steps.versions.outputs.rollback }}
+      account-tier: ${{ steps.env.outputs.tier }}
+    
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50  # Need history for rollback
+
+      - name: Map environment to tier
+        id: env
+        run: |
+          case "${{ inputs.environment }}" in
+            devops*)   TIER="sandbox" ;;
+            dev01|test01) TIER="dev" ;;
+            staging01|uat01|perf01) TIER="staging" ;;
+            prod01)    TIER="production" ;;
+          esac
+          echo "tier=$TIER" >> $GITHUB_OUTPUT
+
+      - name: Determine versions
+        id: versions
+        run: |
+          TIER="${{ steps.env.outputs.tier }}"
+          STATE_FILE="deployments/state/${TIER}/${{ inputs.environment }}.yaml"
+          
+          if [ ! -f "$STATE_FILE" ]; then
+            echo "::error::No deployment state found for ${{ inputs.environment }}"
+            exit 1
+          fi
+          
+          # Get current version
+          CURRENT=$(yq eval ".applications.\"${{ inputs.application }}\".version" "$STATE_FILE")
+          echo "current=$CURRENT" >> $GITHUB_OUTPUT
+          echo "Current version: $CURRENT"
+          
+          # Determine rollback version
+          if [ -n "${{ inputs.target-version }}" ]; then
+            ROLLBACK="${{ inputs.target-version }}"
+          else
+            # Get previous version from git history
+            PREV_COMMIT=$(git log --oneline -2 -- "$STATE_FILE" | tail -1 | awk '{print $1}')
+            
+            if [ -z "$PREV_COMMIT" ]; then
+              echo "::error::No previous deployment found in history"
+              exit 1
+            fi
+            
+            ROLLBACK=$(git show "${PREV_COMMIT}:${STATE_FILE}" | yq eval ".applications.\"${{ inputs.application }}\".version" -)
+          fi
+          
+          if [ "$ROLLBACK" == "null" ] || [ -z "$ROLLBACK" ]; then
+            echo "::error::Could not determine rollback version"
+            exit 1
+          fi
+          
+          echo "rollback=$ROLLBACK" >> $GITHUB_OUTPUT
+          echo "Rollback version: $ROLLBACK"
+
+      - name: Confirm rollback
+        run: |
+          echo "============================================"
+          echo "ROLLBACK CONFIRMATION"
+          echo "============================================"
+          echo ""
+          echo "Application: ${{ inputs.application }}"
+          echo "Environment: ${{ inputs.environment }}"
+          echo "Current version: ${{ steps.versions.outputs.current }}"
+          echo "Rollback to: ${{ steps.versions.outputs.rollback }}"
+          echo "Reason: ${{ inputs.reason }}"
+          echo ""
+          
+          if [ "${{ steps.versions.outputs.current }}" == "${{ steps.versions.outputs.rollback }}" ]; then
+            echo "::error::Current and rollback versions are the same. Nothing to rollback."
+            exit 1
+          fi
+
+  # ============================================
+  # JOB: VALIDATE ARTIFACT
+  # ============================================
+  validate:
+    name: Validate Rollback Artifact
+    runs-on: ubuntu-latest
+    needs: determine-version
+    
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.DEV_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: eu-west-1
+
+      - name: Validate artifact exists
+        run: |
+          VERSION="${{ needs.determine-version.outputs.rollback-version }}"
+          ARTIFACT="s3://riai-deployment-artifacts/applications/${{ inputs.application }}/${VERSION}/artifact-manifest.json"
+          
+          if ! aws s3 ls "$ARTIFACT" > /dev/null 2>&1; then
+            echo "::error::Artifact not found for version ${VERSION}"
+            echo "::error::Cannot rollback to a version that doesn't exist in the artifact store"
+            exit 1
+          fi
+          
+          echo "✅ Artifact validated for version ${VERSION}"
+
+  # ============================================
+  # JOB: EXECUTE ROLLBACK
+  # ============================================
+  rollback:
+    name: Execute Rollback
+    needs: [determine-version, validate]
+    uses: ./.github/workflows/deploy/deploy-application.yml
+    with:
+      application: ${{ inputs.application }}
+      version: ${{ needs.determine-version.outputs.rollback-version }}
+      environment: ${{ inputs.environment }}
+      dry-run: false
+    secrets: inherit
+
+  # ============================================
+  # JOB: RECORD ROLLBACK
+  # ============================================
+  record:
+    name: Record Rollback
+    runs-on: ubuntu-latest
+    needs: [determine-version, rollback]
+    if: success()
+    
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main  # Get latest after deploy workflow updated state
+
+      - name: Record rollback event
+        run: |
+          mkdir -p rollbacks
+          
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          DATE=$(date +%Y-%m-%d)
+          
+          cat >> rollbacks/history.log << EOF
+          
+          ---
+          Timestamp: ${TIMESTAMP}
+          Application: ${{ inputs.application }}
+          Environment: ${{ inputs.environment }}
+          From: ${{ needs.determine-version.outputs.current-version }}
+          To: ${{ needs.determine-version.outputs.rollback-version }}
+          Reason: ${{ inputs.reason }}
+          Initiated by: ${{ github.actor }}
+          Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add rollbacks/
+          git commit -m "chore(rollback): ${{ inputs.application }} ${{ needs.determine-version.outputs.current-version }} → ${{ needs.determine-version.outputs.rollback-version }} in ${{ inputs.environment }}"
+          git push
+
+  # ============================================
+  # JOB: NOTIFY
+  # ============================================
+  notify:
+    name: Notify
+    runs-on: ubuntu-latest
+    needs: [determine-version, rollback, record]
+    if: always()
+    
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## 🔄 Rollback Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Previous Version | \`${{ needs.determine-version.outputs.current-version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Rolled Back To | \`${{ needs.determine-version.outputs.rollback-version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Reason | ${{ inputs.reason }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Initiated By | @${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          if [ "${{ needs.rollback.result }}" == "success" ]; then
+            echo "✅ **Rollback completed successfully**" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Rollback failed** - Manual intervention may be required" >> $GITHUB_STEP_SUMMARY
+          fi

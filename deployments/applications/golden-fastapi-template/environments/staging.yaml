@@ -1,0 +1,28 @@
+# Staging Environment Configuration
+# ==================================
+# Production-like configuration for final testing
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+scaling:
+  minReplicas: 2
+  maxReplicas: 5
+
+env:
+  LOG_LEVEL: INFO
+  ENVIRONMENT: staging
+  DEBUG_MODE: "false"
+
+features:
+  metrics: true
+  tracing: true
+
+# Pod disruption budget for HA testing
+pdb:
+  minAvailable: 1

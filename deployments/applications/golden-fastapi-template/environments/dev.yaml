@@ -1,0 +1,24 @@
+# Development Environment Configuration
+# ======================================
+# Standard development configuration
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 3
+
+env:
+  LOG_LEVEL: DEBUG
+  ENVIRONMENT: development
+  DEBUG_MODE: "false"
+
+features:
+  metrics: true
+  tracing: true

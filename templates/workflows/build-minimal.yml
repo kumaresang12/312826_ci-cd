@@ -1,0 +1,31 @@
+# =============================================================================
+# ULTRA-MINIMAL Build Workflow - Just 2 Required Values!
+# =============================================================================
+# Copy this file to your repository as .github/workflows/build.yml
+# Only update: app-name and ecr-repository
+# =============================================================================
+
+name: Build
+
+on:
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+    with:
+      app-name: YOUR_APP_NAME_HERE        # <-- Change this
+      ecr-repository: sre-devops/YOUR_APP  # <-- Change this
+      caller-ref: ${{ github.ref }}
+      caller-ref-name: ${{ github.ref_name }}
+      caller-sha: ${{ github.sha }}
+    secrets: inherit

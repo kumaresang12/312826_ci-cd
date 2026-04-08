@@ -1,0 +1,39 @@
+# Production Environment Configuration
+# =====================================
+# Full production configuration with high availability
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+
+scaling:
+  minReplicas: 3
+  maxReplicas: 10
+
+env:
+  LOG_LEVEL: WARN
+  ENVIRONMENT: production
+  DEBUG_MODE: "false"
+
+features:
+  metrics: true
+  tracing: true
+
+# Pod disruption budget for zero-downtime deployments
+pdb:
+  minAvailable: 2
+
+# Node affinity for production workloads
+nodeSelector:
+  workload-type: production
+
+# Tolerations for dedicated production nodes
+tolerations:
+  - key: "dedicated"
+    operator: "Equal"
+    value: "production"
+    effect: "NoSchedule"

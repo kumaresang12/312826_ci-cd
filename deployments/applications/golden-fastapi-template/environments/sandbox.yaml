@@ -1,0 +1,32 @@
+# Sandbox Environment Configuration
+# ==================================
+# Minimal resources for quick iteration and testing
+
+# Override namespace for sandbox (optional)
+# namespace: golden-fastapi-sandbox
+
+# Sandbox uses minimal resources
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# Single replica for sandbox
+scaling:
+  minReplicas: 1
+  maxReplicas: 1
+
+# Sandbox-specific environment variables
+env:
+  LOG_LEVEL: DEBUG
+  ENVIRONMENT: sandbox
+  # Enable debug features
+  DEBUG_MODE: "true"
+
+# Disable certain features in sandbox
+features:
+  metrics: false
+  tracing: false
