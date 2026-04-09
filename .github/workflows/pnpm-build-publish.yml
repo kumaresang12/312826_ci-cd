@@ -63,12 +63,6 @@ on:
         required: false
         type: string
         default: ''
-      
-      publish-branches:
-        description: 'Branches to publish artifacts for (comma-separated)'
-        required: false
-        type: string
-        default: 'main,dev'
 
       # =======================================================================
       # NODE.JS / PNPM CONFIGURATION
@@ -251,7 +245,8 @@ on:
         value: ${{ jobs.publish.outputs.published }}
 
 env:
-  AWS_REGION: eu-west-1
+  AWS_REGION: us-east-1
+  AWS_ACCOUNT_ID: '952787156724'
   S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
 
 jobs:
@@ -264,7 +259,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       is-release: ${{ steps.version.outputs.is-release }}
-      should-publish: ${{ steps.version.outputs.should-publish }}
     
     steps:
       - uses: actions/checkout@v4
@@ -276,9 +270,7 @@ jobs:
         run: |
           # Use caller context if provided, otherwise use current context
           REF="${{ inputs.caller-ref || github.ref }}"
-          REF_NAME="${{ inputs.caller-ref-name || github.ref_name }}"
           SHA="${{ inputs.caller-sha || github.sha }}"
-          PUBLISH_BRANCHES="${{ inputs.publish-branches }}"
           
           # Determine version
           if [ -n "${{ inputs.version-override }}" ]; then
@@ -292,31 +284,11 @@ jobs:
             IS_RELEASE="false"
           fi
           
-          # Determine if we should publish
-          SHOULD_PUBLISH="false"
-          
-          # Always publish releases (tags)
-          if [ "$IS_RELEASE" == "true" ]; then
-            SHOULD_PUBLISH="true"
-          fi
-          
-          # Check if current branch is in publish list
-          IFS=',' read -ra BRANCHES <<< "$PUBLISH_BRANCHES"
-          for branch in "${BRANCHES[@]}"; do
-            branch=$(echo "$branch" | xargs)  # trim whitespace
-            if [ "$REF_NAME" == "$branch" ]; then
-              SHOULD_PUBLISH="true"
-              break
-            fi
-          done
-          
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "is-release=$IS_RELEASE" >> $GITHUB_OUTPUT
-          echo "should-publish=$SHOULD_PUBLISH" >> $GITHUB_OUTPUT
           
           echo "📦 Version: $VERSION"
           echo "🏷️ Is Release: $IS_RELEASE"
-          echo "📤 Should Publish: $SHOULD_PUBLISH"
 
   # ============================================
   # JOB: INSTALL DEPENDENCIES
@@ -590,7 +562,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Login to Amazon ECR
@@ -707,7 +679,7 @@ jobs:
       - name: Create artifact manifest
         run: |
           SHA="${{ inputs.caller-sha || github.sha }}"
-          REGISTRY="${{ vars.DEV_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
+          REGISTRY="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
           
           # Determine manifest file name
           if [ "${{ inputs.deployment-type }}" == "helm" ]; then
@@ -776,7 +748,6 @@ jobs:
     name: Publish to S3
     runs-on: ubuntu-latest
     needs: [version, build-docker, package]
-    if: needs.version.outputs.should-publish == 'true'
     outputs:
       published: ${{ steps.publish.outputs.published }}
     
@@ -790,7 +761,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-s3-write
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Upload to S3
