@@ -296,8 +296,19 @@ jobs:
           
           if [ -f "$ENV_CONFIG" ]; then
             echo "Loading environment config: $ENV_CONFIG"
-            # Export values as environment variables for envsubst
-            eval $(yq eval -o=shell "$ENV_CONFIG")
+            # Export scalar values as environment variables for later steps without shell eval
+            while IFS="$(printf '\t')" read -r raw_key raw_value; do
+              env_key="$(printf '%s' "$raw_key" | tr '.-' '__' | tr '[:lower:]' '[:upper:]')"
+              if printf '%s' "$env_key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
+                {
+                  printf '%s<<__YQ_ENV_EOF__\n' "$env_key"
+                  printf '%s\n' "$raw_value"
+                  printf '__YQ_ENV_EOF__\n'
+                } >> "$GITHUB_ENV"
+              else
+                echo "Skipping invalid environment variable name derived from key: $raw_key"
+              fi
+            done < <(yq eval -r 'paths(scalars) as $p | [($p | join(".")), (getpath($p) | tostring)] | @tsv' "$ENV_CONFIG")
           fi
 
       - name: Resolve placeholders from deploy-values.yaml
