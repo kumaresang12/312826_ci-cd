@@ -163,8 +163,8 @@ ENVIRONMENT_TYPE: "production"
         "s3:GetBucketLocation"
       ],
       "Resource": [
-        "arn:aws:s3:::riai-deployment-artifacts",
-        "arn:aws:s3:::riai-deployment-artifacts/*"
+        "arn:aws:s3:::312826-riai-deployment-artifacts",
+        "arn:aws:s3:::312826-riai-deployment-artifacts/*"
       ]
     }
   ]
@@ -190,8 +190,8 @@ ENVIRONMENT_TYPE: "production"
         "s3:DeleteObject"
       ],
       "Resource": [
-        "arn:aws:s3:::riai-deployment-artifacts",
-        "arn:aws:s3:::riai-deployment-artifacts/*"
+        "arn:aws:s3:::312826-riai-deployment-artifacts",
+        "arn:aws:s3:::312826-riai-deployment-artifacts/*"
       ]
     }
   ]

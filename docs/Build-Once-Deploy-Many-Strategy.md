@@ -213,7 +213,7 @@ Store non-image artifacts (manifests, Helm charts, config) in a **versioned S3 b
 **S3 Bucket Structure:**
 
 ```
-s3://riai-deployment-artifacts/
+s3://312826-riai-deployment-artifacts/
 ├── applications/
 │   ├── golden-fastapi-template/
 │   │   ├── v1.0.0/
@@ -479,8 +479,8 @@ jobs:
       - name: Upload artifacts to S3
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          aws s3 cp artifact-manifest.json s3://riai-deployment-artifacts/applications/${{ env.APP_NAME }}/${VERSION}/
-          aws s3 cp k8s-manifests.tar.gz s3://riai-deployment-artifacts/applications/${{ env.APP_NAME }}/${VERSION}/
+          aws s3 cp artifact-manifest.json s3://312826-riai-deployment-artifacts/applications/${{ env.APP_NAME }}/${VERSION}/
+          aws s3 cp k8s-manifests.tar.gz s3://312826-riai-deployment-artifacts/applications/${{ env.APP_NAME }}/${VERSION}/
 
   # Notify central repo of new artifact (optional)
   notify:
@@ -550,10 +550,10 @@ jobs:
         id: validate
         run: |
           # Check S3 artifact exists
-          aws s3 ls s3://riai-deployment-artifacts/applications/${{ inputs.application }}/${{ inputs.version }}/artifact-manifest.json
+          aws s3 ls s3://312826-riai-deployment-artifacts/applications/${{ inputs.application }}/${{ inputs.version }}/artifact-manifest.json
           
           # Get image digest for validation
-          MANIFEST=$(aws s3 cp s3://riai-deployment-artifacts/applications/${{ inputs.application }}/${{ inputs.version }}/artifact-manifest.json -)
+          MANIFEST=$(aws s3 cp s3://312826-riai-deployment-artifacts/applications/${{ inputs.application }}/${{ inputs.version }}/artifact-manifest.json -)
           DIGEST=$(echo $MANIFEST | jq -r '.images[0].digest')
           echo "digest=$DIGEST" >> $GITHUB_OUTPUT
 
@@ -621,7 +621,7 @@ jobs:
       
       - name: Upload promotion record to S3
         run: |
-          aws s3 cp promotions/ s3://riai-deployment-artifacts/promotions/ --recursive
+          aws s3 cp promotions/ s3://312826-riai-deployment-artifacts/promotions/ --recursive
 ```
 
 ### Phase 3: Deploy Pipeline (Central Repo)
@@ -694,7 +694,7 @@ jobs:
       
       - name: Download artifact manifest
         run: |
-          aws s3 cp s3://riai-deployment-artifacts/applications/${{ inputs.application }}/${{ inputs.version }}/ ./artifact/ --recursive
+          aws s3 cp s3://312826-riai-deployment-artifacts/applications/${{ inputs.application }}/${{ inputs.version }}/ ./artifact/ --recursive
       
       - name: Extract manifests
         run: |
@@ -719,7 +719,7 @@ jobs:
       
       - name: Download artifacts
         run: |
-          aws s3 cp s3://riai-deployment-artifacts/applications/${{ inputs.application }}/${{ inputs.version }}/ ./artifact/ --recursive
+          aws s3 cp s3://312826-riai-deployment-artifacts/applications/${{ inputs.application }}/${{ inputs.version }}/ ./artifact/ --recursive
           tar -xzvf artifact/k8s-manifests.tar.gz -C ./artifact/
       
       - name: Load environment config
@@ -797,7 +797,7 @@ jobs:
 ```bash
 # Using Terraform (add to 312826_Infrastructure)
 resource "aws_s3_bucket" "deployment_artifacts" {
-  bucket = "riai-deployment-artifacts"
+  bucket = "312826-riai-deployment-artifacts"
   
   tags = {
     Purpose = "Build-once-deploy-many artifact storage"
@@ -964,7 +964,7 @@ jobs:
 
 All deployments are tracked in:
 1. **Git history** of `deployments/state/` files
-2. **S3 promotion records** in `s3://riai-deployment-artifacts/promotions/`
+2. **S3 promotion records** in `s3://312826-riai-deployment-artifacts/promotions/`
 3. **GitHub Actions workflow runs**
 
 ---

@@ -51,7 +51,7 @@ permissions:
   actions: read
 
 env:
-  S3_ARTIFACT_BUCKET: riai-deployment-artifacts
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
 
 jobs:
   # ============================================
