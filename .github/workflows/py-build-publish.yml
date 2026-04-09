@@ -348,10 +348,11 @@ jobs:
       - name: Run tests
         run: |
           COVERAGE_THRESHOLD="${{ inputs.coverage-threshold }}"
+          CUSTOM_CMD="${{ inputs.test-command }}"
           
-          if [ -n "${{ inputs.test-command }}" ]; then
+          if [ -n "$CUSTOM_CMD" ]; then
             # Use custom test command
-            ${{ inputs.test-command }}
+            eval "$CUSTOM_CMD"
           else
             # Default pytest with coverage (supports src/ layout)
             # If pyproject.toml has [tool.pytest.ini_options] with coverage config,
