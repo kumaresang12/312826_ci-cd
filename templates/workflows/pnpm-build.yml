@@ -47,7 +47,7 @@ permissions:
 jobs:
   build:
     name: Build & Publish
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/pnpm-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/pnpm-build-publish.yml@main
     with:
       # ════════════════════════════════════════════════════════════════════════
       # REQUIRED - Update these for your application
