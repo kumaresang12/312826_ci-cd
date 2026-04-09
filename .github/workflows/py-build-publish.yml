@@ -205,8 +205,10 @@ on:
         value: ${{ jobs.publish.outputs.published }}
 
 env:
-  AWS_REGION: eu-west-1
-  S3_ARTIFACT_BUCKET: riai-deployment-artifacts
+  AWS_REGION: us-east-1
+  AWS_ACCOUNT_ID: '952787156724'
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+
 
 jobs:
   # ============================================
@@ -395,7 +397,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Login to Amazon ECR
@@ -495,7 +497,7 @@ jobs:
       - name: Create artifact manifest
         run: |
           SHA="${{ inputs.caller-sha || github.sha }}"
-          REGISTRY="${{ vars.DEV_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
+          REGISTRY="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
           
           # Determine manifest file name
           if [ "${{ inputs.deployment-type }}" == "helm" ]; then
@@ -576,7 +578,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-s3-write
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Upload to S3
