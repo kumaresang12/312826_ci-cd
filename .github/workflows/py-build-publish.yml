@@ -340,7 +340,7 @@ jobs:
           echo "Linting paths: ${{ inputs.lint-paths }}"
           
           # Critical errors that should fail the build
-          flake8 ${{ inputs.lint-paths }} --count --select=E9,F63,F7,F82 --show-source --statistics || true
+          flake8 ${{ inputs.lint-paths }} --count --select=E9,F63,F7,F82 --show-source --statistics
           
           # Warnings (non-blocking)
           flake8 ${{ inputs.lint-paths }} --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
@@ -353,8 +353,10 @@ jobs:
             # Use custom test command
             ${{ inputs.test-command }}
           else
-            # Default pytest with coverage
-            PYTEST_ARGS="tests/ --cov --cov-report=xml --cov-report=term-missing"
+            # Default pytest with coverage (supports src/ layout)
+            # If pyproject.toml has [tool.pytest.ini_options] with coverage config,
+            # this will use those settings. Otherwise, --cov=src handles src/ layout.
+            PYTEST_ARGS="--cov=src --cov-report=xml --cov-report=term-missing"
             
             if [ "$COVERAGE_THRESHOLD" != "0" ]; then
               PYTEST_ARGS="$PYTEST_ARGS --cov-fail-under=$COVERAGE_THRESHOLD"
