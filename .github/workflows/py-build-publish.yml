@@ -342,7 +342,7 @@ jobs:
               PYTEST_ARGS="$PYTEST_ARGS --cov-fail-under=$COVERAGE_THRESHOLD"
             fi
             
-            pytest $PYTEST_ARGS || true
+            pytest $PYTEST_ARGS
           fi
 
       - name: Upload coverage report
