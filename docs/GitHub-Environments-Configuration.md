@@ -59,7 +59,7 @@ All accounts must have these IAM roles with these exact names:
 | `github-actions-s3-write` | Write artifacts to S3 | Master account |
 | `github-actions-ecr-read` | Read images from ECR | Source account (build) |
 | `github-actions-ecr-push` | Push images to ECR | Target account |
-| `github-actions-deploy` | Deploy to EKS | Each account |
+| `github-actions-deploy-eks` | Deploy to EKS | Each account |
 
 ### Environment Types
 
