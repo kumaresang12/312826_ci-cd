@@ -45,7 +45,7 @@ permissions:
 jobs:
   build:
     name: Build & Publish
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
     with:
       # ════════════════════════════════════════════════════════════════════════
       # REQUIRED - Update these for your application
