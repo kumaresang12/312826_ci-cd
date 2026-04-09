@@ -465,14 +465,14 @@ jobs:
             # Check which test runner is available
             if pnpm run --silent test --help 2>/dev/null; then
               if [ "$COVERAGE_THRESHOLD" != "0" ]; then
-                pnpm run test -- --coverage --coverageThreshold='{"global":{"lines":$COVERAGE_THRESHOLD}}' || true
+                pnpm run test -- --coverage --coverageThreshold='{"global":{"lines":$COVERAGE_THRESHOLD}}'
               else
-                pnpm run test || true
+                pnpm run test
               fi
             elif [ -f "vitest.config.ts" ] || [ -f "vitest.config.js" ]; then
-              pnpm exec vitest run --coverage || true
+              pnpm exec vitest run --coverage
             elif [ -f "jest.config.js" ] || [ -f "jest.config.ts" ]; then
-              pnpm exec jest --coverage || true
+              pnpm exec jest --coverage
             else
               echo "::warning::No test configuration found, skipping tests"
             fi
