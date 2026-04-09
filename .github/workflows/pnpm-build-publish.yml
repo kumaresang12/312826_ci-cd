@@ -17,7 +17,7 @@
 # Usage in application repository:
 #   jobs:
 #     build:
-#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/pnpm-build-publish.yml@main
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/pnpm-build-publish.yml@main
 #       with:
 #         app-name: my-ui-app
 #         ecr-repository: sre-devops/my-ui-app

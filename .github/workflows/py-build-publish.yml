@@ -16,7 +16,7 @@
 # Usage in application repository:
 #   jobs:
 #     build:
-#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
 #       with:
 #         app-name: my-application
 #         ecr-repository: sre-devops/my-application

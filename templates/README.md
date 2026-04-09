@@ -19,7 +19,7 @@ Copy `workflows/build-only.yml` to your repo as `.github/workflows/build.yml`:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
     with:
       app-name: my-python-app
       ecr-repository: sre-devops/my-python-app
@@ -36,7 +36,7 @@ Copy `workflows/pnpm-build.yml` to your repo as `.github/workflows/build.yml`:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/pnpm-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/pnpm-build-publish.yml@main
     with:
       app-name: my-ui-app
       ecr-repository: sre-devops/my-ui-app
@@ -60,7 +60,7 @@ jobs:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
     with:
       app-name: my-application
       ecr-repository: sre-devops/my-application
@@ -72,7 +72,7 @@ jobs:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
     with:
       app-name: my-service
       ecr-repository: sre-devops/my-service
@@ -85,7 +85,7 @@ jobs:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
     with:
       app-name: my-helm-app
       ecr-repository: sre-devops/my-helm-app
@@ -99,7 +99,7 @@ jobs:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
     with:
       app-name: my-app
       ecr-repository: sre-devops/my-app
@@ -117,7 +117,7 @@ jobs:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/pnpm-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/pnpm-build-publish.yml@main
     with:
       app-name: my-frontend
       ecr-repository: sre-devops/my-frontend
@@ -130,7 +130,7 @@ jobs:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/pnpm-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/pnpm-build-publish.yml@main
     with:
       app-name: my-frontend
       ecr-repository: sre-devops/my-frontend
@@ -145,7 +145,7 @@ jobs:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/pnpm-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/pnpm-build-publish.yml@main
     with:
       app-name: my-js-app
       ecr-repository: sre-devops/my-js-app
@@ -158,7 +158,7 @@ jobs:
 ```yaml
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/pnpm-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/pnpm-build-publish.yml@main
     with:
       app-name: admin-dashboard
       ecr-repository: sre-devops/admin-dashboard
