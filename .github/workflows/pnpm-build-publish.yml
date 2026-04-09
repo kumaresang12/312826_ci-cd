@@ -192,6 +192,12 @@ on:
         required: false
         type: string
         default: 'k8s/'
+      
+      deploy-values-path:
+        description: 'Path to deploy values.yaml file (relative to working-directory, leave empty to skip)'
+        required: false
+        type: string
+        default: 'deploy/'
 
       # =======================================================================
       # ENVIRONMENT VARIABLES FOR BUILD
@@ -661,6 +667,18 @@ jobs:
           
           echo "✅ Packaged K8s manifests from: $MANIFESTS_PATH"
 
+      - name: Package deploy values
+        run: |
+          DEPLOY_PATH="${{ inputs.working-directory }}/${{ inputs.deploy-values-path }}"
+          VALUES_FILE="${DEPLOY_PATH}/values.yaml"
+          
+          if [ -f "$VALUES_FILE" ]; then
+            cp "$VALUES_FILE" deploy-values.yaml
+            echo "✅ Packaged deploy values from: $VALUES_FILE"
+          else
+            echo "ℹ️ No deploy values.yaml found at: $VALUES_FILE (optional)"
+          fi
+
       - name: Package Helm chart
         if: inputs.deployment-type == 'helm'
         run: |
@@ -688,6 +706,12 @@ jobs:
             MANIFEST_FILE="k8s-manifests.tar.gz"
           fi
           
+          # Check for deploy values
+          HAS_DEPLOY_VALUES="false"
+          if [ -f "deploy-values.yaml" ]; then
+            HAS_DEPLOY_VALUES="true"
+          fi
+          
           cat > artifact-manifest.json << EOF
           {
             "\$schema": "https://riai.accenture.com/schemas/artifact-manifest-v1.json",
@@ -706,7 +730,9 @@ jobs:
               "workflowRunId": ${{ github.run_id }},
               "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
               "nodeVersion": "${{ inputs.node-version }}",
-              "pnpmVersion": "${{ inputs.pnpm-version }}"
+              "pnpmVersion": "${{ inputs.pnpm-version }}",
+              "awsAccountId": "${{ env.AWS_ACCOUNT_ID }}",
+              "awsRegion": "${{ env.AWS_REGION }}"
             },
             "images": [
               {
@@ -718,7 +744,8 @@ jobs:
               }
             ],
             "artifacts": {
-              "manifests": "${MANIFEST_FILE}"
+              "manifests": "${MANIFEST_FILE}",
+              "deployValues": ${HAS_DEPLOY_VALUES}
             },
             "deployment": {
               "type": "${{ inputs.deployment-type }}",
@@ -738,6 +765,7 @@ jobs:
             artifact-manifest.json
             k8s-manifests.tar.gz
             helm-chart.tgz
+            deploy-values.yaml
           if-no-files-found: ignore
           retention-days: 30
 
@@ -784,6 +812,11 @@ jobs:
           # Upload Helm chart (if exists)
           if [ -f artifacts/helm-chart.tgz ]; then
             aws s3 cp artifacts/helm-chart.tgz "${S3_PATH}/"
+          fi
+          
+          # Upload deploy values (if exists)
+          if [ -f artifacts/deploy-values.yaml ]; then
+            aws s3 cp artifacts/deploy-values.yaml "${S3_PATH}/"
           fi
           
           echo "✅ Artifacts uploaded successfully"

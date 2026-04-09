@@ -99,6 +99,7 @@ jobs:
       k8s-namespace: ${{ steps.config.outputs.namespace }}
       deployment-type: ${{ steps.config.outputs.deployment-type }}
       image-repository: ${{ steps.artifact.outputs.image-repository }}
+      has-deploy-values: ${{ steps.artifact.outputs.has-deploy-values }}
       
     steps:
       - uses: actions/checkout@v4
@@ -226,6 +227,16 @@ jobs:
             echo "manifests-type=helm" >> $GITHUB_OUTPUT
           fi
           
+          # Download deploy values if exists
+          if aws s3 ls "${ARTIFACT_PATH}/deploy-values.yaml" > /dev/null 2>&1; then
+            aws s3 cp "${ARTIFACT_PATH}/deploy-values.yaml" artifact/
+            echo "has-deploy-values=true" >> $GITHUB_OUTPUT
+            echo "✅ Found deploy-values.yaml (placeholder registry)"
+          else
+            echo "has-deploy-values=false" >> $GITHUB_OUTPUT
+            echo "ℹ️ No deploy-values.yaml found (no placeholder substitution)"
+          fi
+          
           # Extract image repository from manifest
           IMAGE_REPO=$(jq -r '.images[0].repository' artifact/artifact-manifest.json)
           echo "image-repository=$IMAGE_REPO" >> $GITHUB_OUTPUT
@@ -289,6 +300,127 @@ jobs:
             eval $(yq eval -o=shell "$ENV_CONFIG")
           fi
 
+      - name: Resolve placeholders from deploy-values.yaml
+        if: needs.prepare.outputs.has-deploy-values == 'true'
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          ENVIRONMENT_TYPE: ${{ vars.ENVIRONMENT_TYPE }}
+        run: |
+          echo "📋 Processing deploy-values.yaml for placeholder substitution..."
+          
+          VALUES_FILE="artifact/deploy-values.yaml"
+          if [ ! -f "$VALUES_FILE" ]; then
+            echo "::warning::deploy-values.yaml not found in artifacts"
+            exit 0
+          fi
+          
+          # Create env file for all resolved values
+          RESOLVED_ENV_FILE=$(mktemp)
+          
+          # Get all placeholder keys
+          PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          
+          if [ -z "$PLACEHOLDERS" ]; then
+            echo "ℹ️ No placeholders defined in deploy-values.yaml"
+            exit 0
+          fi
+          
+          echo "Found placeholders:"
+          echo "$PLACEHOLDERS"
+          echo ""
+          
+          # Process each placeholder
+          for KEY in $PLACEHOLDERS; do
+            SOURCE=$(yq eval ".placeholders.\"${KEY}\".source" "$VALUES_FILE")
+            echo "  Processing: ${KEY} (source: ${SOURCE})"
+            
+            # Parse source type and path
+            SOURCE_TYPE=$(echo "$SOURCE" | cut -d':' -f1)
+            SOURCE_PATH=$(echo "$SOURCE" | cut -d'/' -f3-)
+            
+            VALUE=""
+            case "$SOURCE_TYPE" in
+              ssm)
+                # Fetch from AWS SSM Parameter Store
+                # Replace environment placeholders in the path
+                RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                RESOLVED_PATH=$(echo "$RESOLVED_PATH" | sed "s/\${ENVIRONMENT_TYPE}/${{ vars.ENVIRONMENT_TYPE }}/g")
+                
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                
+                if [ -z "$VALUE" ]; then
+                  echo "::warning::SSM parameter not found: ${RESOLVED_PATH}"
+                fi
+                ;;
+              
+              secret)
+                # GitHub Secret - these are passed via environment
+                # The secret name is in SOURCE_PATH, look for it in environment
+                SECRET_NAME="${SOURCE_PATH}"
+                VALUE="${!SECRET_NAME:-}"
+                
+                if [ -z "$VALUE" ]; then
+                  echo "::warning::Secret not available: ${SECRET_NAME}"
+                fi
+                ;;
+              
+              var)
+                # GitHub Variable (from environment or repository)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                
+                if [ -z "$VALUE" ]; then
+                  echo "::warning::Variable not set: ${VAR_NAME}"
+                fi
+                ;;
+              
+              env)
+                # Environment variable (already in scope)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                ;;
+              
+              static)
+                # Static value embedded in values.yaml
+                VALUE=$(yq eval ".placeholders.\"${KEY}\".staticValue" "$VALUES_FILE")
+                ;;
+              
+              *)
+                echo "::warning::Unknown source type: ${SOURCE_TYPE} for ${KEY}"
+                continue
+                ;;
+            esac
+            
+            # Export the value (mask secrets)
+            if [ -n "$VALUE" ]; then
+              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ]; then
+                echo "::add-mask::${VALUE}"
+              fi
+              echo "export ${KEY}=\"${VALUE}\"" >> "$RESOLVED_ENV_FILE"
+              echo "    ✅ Resolved ${KEY}"
+            else
+              # Check for default value
+              DEFAULT=$(yq eval ".placeholders.\"${KEY}\".default // \"\"" "$VALUES_FILE")
+              if [ -n "$DEFAULT" ] && [ "$DEFAULT" != "null" ]; then
+                echo "export ${KEY}=\"${DEFAULT}\"" >> "$RESOLVED_ENV_FILE"
+                echo "    ⚠️ Using default for ${KEY}"
+              else
+                echo "    ❌ No value resolved for ${KEY}"
+              fi
+            fi
+          done
+          
+          # Source the resolved values so they're available to subsequent steps
+          echo ""
+          echo "✅ Placeholder resolution complete"
+          echo "Resolved $(grep -c '^export' "$RESOLVED_ENV_FILE" || echo 0) values"
+          
+          # Make values available to this and subsequent steps in this job
+          cat "$RESOLVED_ENV_FILE" >> "$GITHUB_ENV"
+
       - name: Render manifests
         run: |
           ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
@@ -327,6 +459,12 @@ jobs:
           # Replace image placeholder in rendered manifests
           sed -i "s|placeholder:latest|${IMAGE_REF}|g" ../rendered-manifests.yaml
           sed -i "s|${{ inputs.application }}:latest|${IMAGE_REF}|g" ../rendered-manifests.yaml
+          
+          # Substitute environment variables (placeholders resolved from deploy-values.yaml)
+          echo ""
+          echo "Running envsubst for placeholder substitution..."
+          envsubst < ../rendered-manifests.yaml > ../rendered-manifests-final.yaml
+          mv ../rendered-manifests-final.yaml ../rendered-manifests.yaml
           
           echo "Rendered manifests:"
           cat ../rendered-manifests.yaml
@@ -453,6 +591,90 @@ jobs:
           
           echo "Helm values:"
           cat helm-values.yaml
+
+      - name: Resolve placeholders from deploy-values.yaml
+        if: needs.prepare.outputs.has-deploy-values == 'true'
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          ENVIRONMENT_TYPE: ${{ vars.ENVIRONMENT_TYPE }}
+        run: |
+          echo "📋 Processing deploy-values.yaml for Helm placeholder substitution..."
+          
+          VALUES_FILE="artifact/deploy-values.yaml"
+          if [ ! -f "$VALUES_FILE" ]; then
+            echo "::warning::deploy-values.yaml not found in artifacts"
+            exit 0
+          fi
+          
+          # Get all placeholder keys
+          PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          
+          if [ -z "$PLACEHOLDERS" ]; then
+            echo "ℹ️ No placeholders defined in deploy-values.yaml"
+            exit 0
+          fi
+          
+          # Create additional Helm values file with resolved placeholders
+          echo "# Resolved placeholder values" > resolved-values.yaml
+          echo "env:" >> resolved-values.yaml
+          
+          for KEY in $PLACEHOLDERS; do
+            SOURCE=$(yq eval ".placeholders.\"${KEY}\".source" "$VALUES_FILE")
+            echo "  Processing: ${KEY} (source: ${SOURCE})"
+            
+            SOURCE_TYPE=$(echo "$SOURCE" | cut -d':' -f1)
+            SOURCE_PATH=$(echo "$SOURCE" | cut -d'/' -f3-)
+            
+            VALUE=""
+            case "$SOURCE_TYPE" in
+              ssm)
+                RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                RESOLVED_PATH=$(echo "$RESOLVED_PATH" | sed "s/\${ENVIRONMENT_TYPE}/${{ vars.ENVIRONMENT_TYPE }}/g")
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                ;;
+              secret)
+                SECRET_NAME="${SOURCE_PATH}"
+                VALUE="${!SECRET_NAME:-}"
+                ;;
+              var)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                ;;
+              env)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                ;;
+              static)
+                VALUE=$(yq eval ".placeholders.\"${KEY}\".staticValue" "$VALUES_FILE")
+                ;;
+            esac
+            
+            if [ -n "$VALUE" ]; then
+              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ]; then
+                echo "::add-mask::${VALUE}"
+              fi
+              echo "  ${KEY}: \"${VALUE}\"" >> resolved-values.yaml
+              echo "    ✅ Resolved ${KEY}"
+            else
+              DEFAULT=$(yq eval ".placeholders.\"${KEY}\".default // \"\"" "$VALUES_FILE")
+              if [ -n "$DEFAULT" ] && [ "$DEFAULT" != "null" ]; then
+                echo "  ${KEY}: \"${DEFAULT}\"" >> resolved-values.yaml
+                echo "    ⚠️ Using default for ${KEY}"
+              fi
+            fi
+          done
+          
+          # Merge resolved values into helm-values.yaml
+          if [ -f resolved-values.yaml ]; then
+            yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' helm-values.yaml resolved-values.yaml > merged-final.yaml
+            mv merged-final.yaml helm-values.yaml
+            echo ""
+            echo "✅ Placeholder resolution complete"
+            echo "Updated helm-values.yaml:"
+            cat helm-values.yaml
+          fi
 
       - name: Deploy with Helm (dry-run)
         if: inputs.dry-run == true
