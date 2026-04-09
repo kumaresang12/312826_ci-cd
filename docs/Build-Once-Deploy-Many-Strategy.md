@@ -2,6 +2,9 @@
 
 This document defines the strategy for implementing a **build-once-deploy-many** pattern for containerized applications deployed to Kubernetes across multiple AWS accounts.
 
+> **Related Documentation:**
+> - [GitHub Environments Configuration](./GitHub-Environments-Configuration.md) - How to configure GitHub Environments and repository variables
+
 ## Table of Contents
 
 - [Overview](#overview)

@@ -8,7 +8,15 @@
 # 2. Validates the rollback version exists
 # 3. Deploys the previous version
 #
-# Use this for emergency situations when you need to quickly revert.
+# Environment Configuration (GitHub Environments):
+# Each environment must define:
+#   - AWS_ACCOUNT_ID: The AWS account ID
+#   - AWS_REGION: The AWS region
+#   - ENVIRONMENT_TYPE: One of (sandbox, development, test, performance, production)
+#
+# Repository Variables (global):
+#   - AWS_MASTER_ACCOUNT_ID: Account where S3 artifacts are stored
+#   - AWS_MASTER_REGION: Region where S3 artifacts are stored
 # =============================================================================
 
 name: Emergency Rollback
@@ -22,15 +30,9 @@ on:
         type: string
       
       environment:
-        description: 'Environment to rollback'
+        description: 'Environment to rollback (must match a GitHub Environment name)'
         required: true
-        type: choice
-        options:
-          - devops11
-          - devops15
-          - dev01
-          - staging01
-          - prod01
+        type: string
       
       target-version:
         description: 'Version to rollback to (leave empty for previous version)'
@@ -48,6 +50,9 @@ permissions:
   contents: write
   actions: read
 
+env:
+  S3_ARTIFACT_BUCKET: riai-deployment-artifacts
+
 jobs:
   # ============================================
   # JOB: DETERMINE ROLLBACK VERSION
@@ -55,35 +60,40 @@ jobs:
   determine-version:
     name: Determine Rollback Version
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     outputs:
       current-version: ${{ steps.versions.outputs.current }}
       rollback-version: ${{ steps.versions.outputs.rollback }}
-      account-tier: ${{ steps.env.outputs.tier }}
+      environment-type: ${{ steps.validate.outputs.environment-type }}
     
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 50  # Need history for rollback
 
-      - name: Map environment to tier
-        id: env
+      - name: Validate environment configuration
+        id: validate
         run: |
-          case "${{ inputs.environment }}" in
-            devops*)   TIER="sandbox" ;;
-            dev01|test01) TIER="dev" ;;
-            staging01|uat01|perf01) TIER="staging" ;;
-            prod01)    TIER="production" ;;
-          esac
-          echo "tier=$TIER" >> $GITHUB_OUTPUT
+          echo "Environment: ${{ inputs.environment }}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
+          
+          if [ -z "${{ vars.ENVIRONMENT_TYPE }}" ]; then
+            echo "::error::ENVIRONMENT_TYPE not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          
+          echo "environment-type=${{ vars.ENVIRONMENT_TYPE }}" >> $GITHUB_OUTPUT
+          echo "✅ Environment configuration valid"
 
       - name: Determine versions
         id: versions
         run: |
-          TIER="${{ steps.env.outputs.tier }}"
-          STATE_FILE="deployments/state/${TIER}/${{ inputs.environment }}.yaml"
+          ENV_TYPE="${{ vars.ENVIRONMENT_TYPE }}"
+          STATE_FILE="deployments/state/${ENV_TYPE}/${{ inputs.environment }}.yaml"
           
           if [ ! -f "$STATE_FILE" ]; then
             echo "::error::No deployment state found for ${{ inputs.environment }}"
+            echo "::error::Looking for: $STATE_FILE"
             exit 1
           fi
           
@@ -123,6 +133,7 @@ jobs:
           echo ""
           echo "Application: ${{ inputs.application }}"
           echo "Environment: ${{ inputs.environment }}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
           echo "Current version: ${{ steps.versions.outputs.current }}"
           echo "Rollback to: ${{ steps.versions.outputs.rollback }}"
           echo "Reason: ${{ inputs.reason }}"
@@ -142,16 +153,16 @@ jobs:
     needs: determine-version
     
     steps:
-      - name: Configure AWS credentials
+      - name: Configure AWS credentials (Master account for S3)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::${{ vars.DEV_ACCOUNT_ID }}:role/github-actions-s3-read
-          aws-region: eu-west-1
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
 
       - name: Validate artifact exists
         run: |
           VERSION="${{ needs.determine-version.outputs.rollback-version }}"
-          ARTIFACT="s3://riai-deployment-artifacts/applications/${{ inputs.application }}/${VERSION}/artifact-manifest.json"
+          ARTIFACT="s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${{ inputs.application }}/${VERSION}/artifact-manifest.json"
           
           if ! aws s3 ls "$ARTIFACT" > /dev/null 2>&1; then
             echo "::error::Artifact not found for version ${VERSION}"
@@ -167,7 +178,7 @@ jobs:
   rollback:
     name: Execute Rollback
     needs: [determine-version, validate]
-    uses: ./.github/workflows/deploy/deploy-application.yml
+    uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ inputs.application }}
       version: ${{ needs.determine-version.outputs.rollback-version }}
@@ -183,6 +194,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [determine-version, rollback]
     if: success()
+    environment: ${{ inputs.environment }}
     
     steps:
       - uses: actions/checkout@v4
@@ -194,7 +206,6 @@ jobs:
           mkdir -p rollbacks
           
           TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          DATE=$(date +%Y-%m-%d)
           
           cat >> rollbacks/history.log << EOF
           
@@ -202,6 +213,7 @@ jobs:
           Timestamp: ${TIMESTAMP}
           Application: ${{ inputs.application }}
           Environment: ${{ inputs.environment }}
+          Environment Type: ${{ vars.ENVIRONMENT_TYPE }}
           From: ${{ needs.determine-version.outputs.current-version }}
           To: ${{ needs.determine-version.outputs.rollback-version }}
           Reason: ${{ inputs.reason }}
@@ -223,6 +235,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [determine-version, rollback, record]
     if: always()
+    environment: ${{ inputs.environment }}
     
     steps:
       - name: Generate summary
@@ -233,6 +246,8 @@ jobs:
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment Type | ${{ vars.ENVIRONMENT_TYPE }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| AWS Account | ${{ vars.AWS_ACCOUNT_ID }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Previous Version | \`${{ needs.determine-version.outputs.current-version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Rolled Back To | \`${{ needs.determine-version.outputs.rollback-version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Reason | ${{ inputs.reason }} |" >> $GITHUB_STEP_SUMMARY

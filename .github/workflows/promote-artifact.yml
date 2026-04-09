@@ -8,15 +8,26 @@
 # immutable image (verified by digest) is available in each account.
 #
 # The workflow:
-# 1. Validates the artifact exists in S3 and source ECR
+# 1. Reads artifact manifest from S3 (includes source ECR info)
 # 2. Copies the image to the target account's ECR using crane
 # 3. Verifies the image digest matches after copy
 # 4. Records the promotion for audit purposes
 #
-# Prerequisites:
-# 1. S3 artifact bucket with artifact-manifest.json
-# 2. IAM roles for ECR access in both source and target accounts
-# 3. crane tool for efficient image copying
+# Environment Configuration (GitHub Environments):
+# Target environment must define:
+#   - AWS_ACCOUNT_ID: The AWS account ID
+#   - AWS_REGION: The AWS region
+#   - ENVIRONMENT_TYPE: One of (sandbox, development, test, performance, production)
+#
+# Derived values (from account IDs using standard role names):
+#   - ECR read: arn:aws:iam::<source-account>:role/github-actions-ecr-read
+#   - ECR push: arn:aws:iam::<target-account>:role/github-actions-ecr-push
+#   - S3 read: arn:aws:iam::<master-account>:role/github-actions-s3-read
+#   - S3 write: arn:aws:iam::<master-account>:role/github-actions-s3-write
+#
+# Repository Variables (global):
+#   - AWS_MASTER_ACCOUNT_ID: Account where S3 artifacts are stored
+#   - AWS_MASTER_REGION: Region where S3 artifacts are stored
 # =============================================================================
 
 name: Promote Artifact
@@ -34,28 +45,29 @@ on:
         required: true
         type: string
       
-      source-account:
-        description: 'Source AWS account tier'
+      target-environment:
+        description: 'Target environment (must match a GitHub Environment name)'
         required: true
-        type: choice
-        options:
-          - sandbox
-          - dev
-          - staging
-        default: 'dev'
-      
-      target-account:
-        description: 'Target AWS account tier'
-        required: true
-        type: choice
-        options:
-          - dev
-          - staging
-          - production
-        default: 'staging'
+        type: string
       
       dry-run:
         description: 'Dry run - validate only, do not copy'
+        required: false
+        type: boolean
+        default: false
+
+  workflow_call:
+    inputs:
+      application:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      target-environment:
+        required: true
+        type: string
+      dry-run:
         required: false
         type: boolean
         default: false
@@ -66,13 +78,7 @@ permissions:
   actions: read
 
 env:
-  AWS_REGION: eu-west-1
   S3_ARTIFACT_BUCKET: riai-deployment-artifacts
-  # Account IDs - should be stored in GitHub org variables or similar
-  SANDBOX_ACCOUNT_ID: ${{ vars.SANDBOX_ACCOUNT_ID }}
-  DEV_ACCOUNT_ID: ${{ vars.DEV_ACCOUNT_ID }}
-  STAGING_ACCOUNT_ID: ${{ vars.STAGING_ACCOUNT_ID }}
-  PROD_ACCOUNT_ID: ${{ vars.PROD_ACCOUNT_ID }}
 
 jobs:
   # ============================================
@@ -81,43 +87,46 @@ jobs:
   validate:
     name: Validate Artifact
     runs-on: ubuntu-latest
+    environment: ${{ inputs.target-environment }}
     outputs:
       image-digest: ${{ steps.validate.outputs.digest }}
       image-repository: ${{ steps.validate.outputs.repository }}
-      source-ecr: ${{ steps.accounts.outputs.source-ecr }}
-      target-ecr: ${{ steps.accounts.outputs.target-ecr }}
-      source-account-id: ${{ steps.accounts.outputs.source-account-id }}
-      target-account-id: ${{ steps.accounts.outputs.target-account-id }}
+      source-ecr: ${{ steps.validate.outputs.source-ecr }}
+      source-account-id: ${{ steps.validate.outputs.source-account-id }}
+      source-region: ${{ steps.validate.outputs.source-region }}
+      target-ecr: ${{ steps.target.outputs.ecr }}
     
     steps:
-      - name: Determine account IDs and ECR URIs
-        id: accounts
+      - name: Validate target environment configuration
         run: |
-          # Map account tier to account ID
-          case "${{ inputs.source-account }}" in
-            sandbox)  SOURCE_ID="${{ env.SANDBOX_ACCOUNT_ID }}" ;;
-            dev)      SOURCE_ID="${{ env.DEV_ACCOUNT_ID }}" ;;
-            staging)  SOURCE_ID="${{ env.STAGING_ACCOUNT_ID }}" ;;
-            *)        echo "Unknown source account"; exit 1 ;;
-          esac
+          echo "Target Environment: ${{ inputs.target-environment }}"
+          echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
+          echo "AWS Region: ${{ vars.AWS_REGION }}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
+          
+          # Validate required environment variables
+          if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
+            echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.target-environment }}'"
+            exit 1
+          fi
+          
+          if [ -z "${{ vars.AWS_REGION }}" ]; then
+            echo "::error::AWS_REGION not configured for environment '${{ inputs.target-environment }}'"
+            exit 1
+          fi
+          
+          echo "✅ Target environment configuration valid"
 
-          case "${{ inputs.target-account }}" in
-            dev)        TARGET_ID="${{ env.DEV_ACCOUNT_ID }}" ;;
-            staging)    TARGET_ID="${{ env.STAGING_ACCOUNT_ID }}" ;;
-            production) TARGET_ID="${{ env.PROD_ACCOUNT_ID }}" ;;
-            *)          echo "Unknown target account"; exit 1 ;;
-          esac
+      - name: Set target ECR
+        id: target
+        run: |
+          echo "ecr=${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com" >> $GITHUB_OUTPUT
 
-          echo "source-account-id=${SOURCE_ID}" >> $GITHUB_OUTPUT
-          echo "target-account-id=${TARGET_ID}" >> $GITHUB_OUTPUT
-          echo "source-ecr=${SOURCE_ID}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com" >> $GITHUB_OUTPUT
-          echo "target-ecr=${TARGET_ID}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com" >> $GITHUB_OUTPUT
-
-      - name: Configure AWS credentials (DEV account for S3)
+      - name: Configure AWS credentials (Master account for S3)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::${{ env.DEV_ACCOUNT_ID }}:role/github-actions-s3-read
-          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
 
       - name: Validate artifact exists in S3
         id: validate
@@ -140,52 +149,45 @@ jobs:
           # Extract image details
           DIGEST=$(echo "$MANIFEST" | jq -r '.images[0].digest')
           REPOSITORY=$(echo "$MANIFEST" | jq -r '.images[0].repository')
+          SOURCE_ECR=$(echo "$MANIFEST" | jq -r '.images[0].registry // .build.ecrUri')
+          SOURCE_ACCOUNT=$(echo "$MANIFEST" | jq -r '.build.awsAccountId // empty')
+          SOURCE_REGION=$(echo "$MANIFEST" | jq -r '.build.awsRegion // empty')
           
           if [ "$DIGEST" == "null" ] || [ -z "$DIGEST" ]; then
             echo "::error::Image digest not found in artifact manifest"
             exit 1
           fi
           
+          # If source ECR not in manifest, try to construct from account/region
+          if [ -z "$SOURCE_ECR" ] || [ "$SOURCE_ECR" == "null" ]; then
+            if [ -n "$SOURCE_ACCOUNT" ] && [ -n "$SOURCE_REGION" ]; then
+              SOURCE_ECR="${SOURCE_ACCOUNT}.dkr.ecr.${SOURCE_REGION}.amazonaws.com"
+            else
+              echo "::error::Cannot determine source ECR from artifact manifest"
+              exit 1
+            fi
+          fi
+          
+          # Extract account ID from ECR URI if not in manifest
+          if [ -z "$SOURCE_ACCOUNT" ] || [ "$SOURCE_ACCOUNT" == "null" ]; then
+            SOURCE_ACCOUNT=$(echo "$SOURCE_ECR" | cut -d'.' -f1)
+          fi
+          
+          # Extract region from ECR URI if not in manifest
+          if [ -z "$SOURCE_REGION" ] || [ "$SOURCE_REGION" == "null" ]; then
+            SOURCE_REGION=$(echo "$SOURCE_ECR" | cut -d'.' -f4)
+          fi
+          
           echo "digest=$DIGEST" >> $GITHUB_OUTPUT
           echo "repository=$REPOSITORY" >> $GITHUB_OUTPUT
+          echo "source-ecr=$SOURCE_ECR" >> $GITHUB_OUTPUT
+          echo "source-account-id=$SOURCE_ACCOUNT" >> $GITHUB_OUTPUT
+          echo "source-region=$SOURCE_REGION" >> $GITHUB_OUTPUT
           
           echo "✅ Artifact validated"
           echo "   Repository: $REPOSITORY"
           echo "   Digest: $DIGEST"
-
-  # ============================================
-  # JOB: VALIDATE PROMOTION PATH
-  # ============================================
-  validate-promotion-path:
-    name: Validate Promotion Path
-    runs-on: ubuntu-latest
-    needs: validate
-    steps:
-      - name: Check promotion is allowed
-        run: |
-          SOURCE="${{ inputs.source-account }}"
-          TARGET="${{ inputs.target-account }}"
-          
-          # Define allowed promotion paths
-          ALLOWED=false
-          
-          case "$SOURCE-$TARGET" in
-            "sandbox-dev")     ALLOWED=true ;;
-            "dev-staging")     ALLOWED=true ;;
-            "staging-production") ALLOWED=true ;;
-            "dev-production")  
-              echo "::warning::Direct promotion from dev to production is discouraged. Consider promoting via staging."
-              ALLOWED=true 
-              ;;
-          esac
-          
-          if [ "$ALLOWED" != "true" ]; then
-            echo "::error::Promotion from '$SOURCE' to '$TARGET' is not allowed"
-            echo "::error::Allowed paths: sandbox→dev, dev→staging, staging→production"
-            exit 1
-          fi
-          
-          echo "✅ Promotion path validated: $SOURCE → $TARGET"
+          echo "   Source ECR: $SOURCE_ECR"
 
   # ============================================
   # JOB: REPLICATE IMAGE
@@ -193,8 +195,9 @@ jobs:
   replicate-image:
     name: Replicate Image to Target ECR
     runs-on: ubuntu-latest
-    needs: [validate, validate-promotion-path]
+    needs: validate
     if: inputs.dry-run == false
+    environment: ${{ inputs.target-environment }}
     
     steps:
       - name: Install crane
@@ -204,16 +207,15 @@ jobs:
           sudo mv crane /usr/local/bin/
           crane version
 
-      - name: Configure AWS credentials (source account)
+      - name: Configure AWS credentials (source account for ECR read)
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::${{ needs.validate.outputs.source-account-id }}:role/github-actions-ecr-read
-          aws-region: ${{ env.AWS_REGION }}
+          aws-region: ${{ needs.validate.outputs.source-region }}
 
       - name: Login to source ECR
-        id: source-login
         run: |
-          aws ecr get-login-password --region ${{ env.AWS_REGION }} | \
+          aws ecr get-login-password --region ${{ needs.validate.outputs.source-region }} | \
             crane auth login ${{ needs.validate.outputs.source-ecr }} -u AWS --password-stdin
           echo "✅ Logged in to source ECR: ${{ needs.validate.outputs.source-ecr }}"
 
@@ -241,15 +243,15 @@ jobs:
           
           echo "✅ Source image verified with digest: $ACTUAL_DIGEST"
 
-      - name: Configure AWS credentials (target account)
+      - name: Configure AWS credentials (target account for ECR push)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::${{ needs.validate.outputs.target-account-id }}:role/github-actions-ecr-push
-          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ vars.AWS_REGION }}
 
       - name: Login to target ECR
         run: |
-          aws ecr get-login-password --region ${{ env.AWS_REGION }} | \
+          aws ecr get-login-password --region ${{ vars.AWS_REGION }} | \
             crane auth login ${{ needs.validate.outputs.target-ecr }} -u AWS --password-stdin
           echo "✅ Logged in to target ECR: ${{ needs.validate.outputs.target-ecr }}"
 
@@ -258,8 +260,8 @@ jobs:
           REPO="${{ needs.validate.outputs.image-repository }}"
           
           # Create repository if it doesn't exist
-          aws ecr describe-repositories --repository-names "$REPO" --region ${{ env.AWS_REGION }} 2>/dev/null || \
-            aws ecr create-repository --repository-name "$REPO" --region ${{ env.AWS_REGION }} \
+          aws ecr describe-repositories --repository-names "$REPO" --region ${{ vars.AWS_REGION }} 2>/dev/null || \
+            aws ecr create-repository --repository-name "$REPO" --region ${{ vars.AWS_REGION }} \
               --image-scanning-configuration scanOnPush=true \
               --encryption-configuration encryptionType=AES256
           
@@ -273,9 +275,6 @@ jobs:
           echo "Copying image..."
           echo "  Source: $SOURCE_IMAGE"
           echo "  Target: $TARGET_IMAGE"
-          
-          # Re-login to both registries (crane needs both for copy)
-          # This is a workaround for crane's auth handling
           
           crane copy "$SOURCE_IMAGE" "$TARGET_IMAGE"
           
@@ -303,8 +302,10 @@ jobs:
   dry-run-summary:
     name: Dry Run Summary
     runs-on: ubuntu-latest
-    needs: [validate, validate-promotion-path]
+    needs: validate
     if: inputs.dry-run == true
+    environment: ${{ inputs.target-environment }}
+    
     steps:
       - name: Display dry run summary
         run: |
@@ -315,8 +316,9 @@ jobs:
           echo "Promotion Details:"
           echo "  Application: ${{ inputs.application }}"
           echo "  Version: ${{ inputs.version }}"
-          echo "  Source: ${{ inputs.source-account }} (${{ needs.validate.outputs.source-account-id }})"
-          echo "  Target: ${{ inputs.target-account }} (${{ needs.validate.outputs.target-account-id }})"
+          echo "  Target Environment: ${{ inputs.target-environment }}"
+          echo "  Target Account: ${{ vars.AWS_ACCOUNT_ID }}"
+          echo "  Target Region: ${{ vars.AWS_REGION }}"
           echo ""
           echo "Image Details:"
           echo "  Repository: ${{ needs.validate.outputs.image-repository }}"
@@ -336,17 +338,18 @@ jobs:
     runs-on: ubuntu-latest
     needs: [validate, replicate-image]
     if: inputs.dry-run == false
+    environment: ${{ inputs.target-environment }}
     
     steps:
       - uses: actions/checkout@v4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Configure AWS credentials
+      - name: Configure AWS credentials (Master account for S3)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::${{ env.DEV_ACCOUNT_ID }}:role/github-actions-s3-write
-          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
 
       - name: Create promotion record
         run: |
@@ -359,8 +362,10 @@ jobs:
             "promotion": {
               "application": "${{ inputs.application }}",
               "version": "${{ inputs.version }}",
-              "sourceAccount": "${{ inputs.source-account }}",
-              "targetAccount": "${{ inputs.target-account }}",
+              "sourceAccountId": "${{ needs.validate.outputs.source-account-id }}",
+              "targetEnvironment": "${{ inputs.target-environment }}",
+              "targetAccountId": "${{ vars.AWS_ACCOUNT_ID }}",
+              "targetRegion": "${{ vars.AWS_REGION }}",
               "imageDigest": "${{ needs.validate.outputs.image-digest }}"
             },
             "metadata": {
@@ -377,7 +382,7 @@ jobs:
           
           # Upload to S3
           aws s3 cp promotion-record.json \
-            "s3://${{ env.S3_ARTIFACT_BUCKET }}/promotions/${DATE}/${{ inputs.application }}-${{ inputs.version }}-${{ inputs.target-account }}.json"
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/promotions/${DATE}/${{ inputs.application }}-${{ inputs.version }}-${{ inputs.target-environment }}.json"
           
           echo "✅ Promotion record saved to S3"
 
@@ -385,24 +390,27 @@ jobs:
         run: |
           mkdir -p promotions
           DATE=$(date +%Y-%m-%d)
+          TIMESTAMP=$(date -u +%H:%M:%S)
           
           # Append to promotion log
-          echo "$DATE | ${{ inputs.application }}:${{ inputs.version }} | ${{ inputs.source-account }} → ${{ inputs.target-account }} | ${{ github.actor }}" >> promotions/history.log
+          echo "${DATE}T${TIMESTAMP}Z | ${{ inputs.application }}:${{ inputs.version }} | → ${{ inputs.target-environment }} (${{ vars.AWS_ACCOUNT_ID }}) | ${{ github.actor }}" >> promotions/history.log
           
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add promotions/
-          git diff --staged --quiet || git commit -m "chore: record promotion of ${{ inputs.application }}:${{ inputs.version }} to ${{ inputs.target-account }}"
+          git diff --staged --quiet || git commit -m "chore: record promotion of ${{ inputs.application }}:${{ inputs.version }} to ${{ inputs.target-environment }}"
           git push
 
   # ============================================
   # JOB: SUMMARY
   # ============================================
   summary:
-    name: Promotion Summary
+    name: Summary
     runs-on: ubuntu-latest
-    needs: [validate, replicate-image, record-promotion]
-    if: always() && inputs.dry-run == false
+    needs: [validate, replicate-image, record-promotion, dry-run-summary]
+    if: always()
+    environment: ${{ inputs.target-environment }}
+    
     steps:
       - name: Generate summary
         run: |
@@ -412,18 +420,20 @@ jobs:
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ inputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Source Account | ${{ inputs.source-account }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Target Account | ${{ inputs.target-account }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Environment | \`${{ inputs.target-environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Account | ${{ vars.AWS_ACCOUNT_ID }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Region | ${{ vars.AWS_REGION }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Image Digest | \`${{ needs.validate.outputs.image-digest }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           
-          if [ "${{ needs.replicate-image.result }}" == "success" ]; then
-            echo "✅ **Promotion completed successfully**" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "The image is now available at:" >> $GITHUB_STEP_SUMMARY
-            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
-            echo "${{ needs.validate.outputs.target-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}" >> $GITHUB_STEP_SUMMARY
-            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ inputs.dry-run }}" == "true" ]; then
+            echo "⚠️ **This was a dry-run. No images were copied.**" >> $GITHUB_STEP_SUMMARY
           else
-            echo "❌ **Promotion failed**" >> $GITHUB_STEP_SUMMARY
+            REPLICATE_STATUS="${{ needs.replicate-image.result }}"
+            if [ "$REPLICATE_STATUS" == "success" ]; then
+              echo "✅ **Image successfully promoted to target account.**" >> $GITHUB_STEP_SUMMARY
+            else
+              echo "❌ **Promotion failed.**" >> $GITHUB_STEP_SUMMARY
+            fi
           fi

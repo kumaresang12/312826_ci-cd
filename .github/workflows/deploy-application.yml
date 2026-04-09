@@ -4,17 +4,20 @@
 # This workflow deploys an application to a specific Kubernetes environment
 # using pre-built artifacts from S3 and images from the account's ECR.
 #
-# This is the "deploy-many" part of "build-once-deploy-many":
-# - Artifacts are fetched from the central S3 bucket
-# - Images are pulled from the local account's ECR (already replicated)
-# - Environment-specific configuration is applied
-# - Deployment state is tracked in git
+# Environment Configuration (GitHub Environments):
+# Each environment (e.g., devops11, dev01, prod01) must define:
+#   - AWS_ACCOUNT_ID: The AWS account ID for this environment
+#   - AWS_REGION: The AWS region for this environment
+#   - ENVIRONMENT_TYPE: One of (sandbox, development, test, performance, production)
 #
-# Prerequisites:
-# 1. Artifact has been built and uploaded to S3
-# 2. Image has been promoted to the target account's ECR
-# 3. Application config exists in deployments/applications/<app>/
-# 4. GitHub Environment is configured with AWS credentials
+# Derived values (from environment name and account ID):
+#   - EKS cluster: <environment>-riai-eks
+#   - Deploy role: arn:aws:iam::<account>:role/github-actions-deploy-eks
+#   - S3 read role: arn:aws:iam::<master-account>:role/github-actions-s3-read
+#
+# Repository Variables (global):
+#   - AWS_MASTER_ACCOUNT_ID: Account where S3 artifacts are stored
+#   - AWS_MASTER_REGION: Region where S3 artifacts are stored
 # =============================================================================
 
 name: Deploy Application
@@ -33,21 +36,9 @@ on:
         type: string
       
       environment:
-        description: 'Target environment'
+        description: 'Target environment (must match a GitHub Environment name)'
         required: true
-        type: choice
-        options:
-          - devops11
-          - devops15
-          - devops16
-          - devops17
-          - devops18
-          - dev01
-          - test01
-          - staging01
-          - uat01
-          - perf01
-          - prod01
+        type: string
       
       namespace:
         description: 'Kubernetes namespace (leave empty to use default from config)'
@@ -93,7 +84,6 @@ permissions:
   actions: read
 
 env:
-  AWS_REGION: eu-west-1
   S3_ARTIFACT_BUCKET: riai-deployment-artifacts
 
 jobs:
@@ -103,11 +93,9 @@ jobs:
   prepare:
     name: Prepare Deployment
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     outputs:
-      account-tier: ${{ steps.env-mapping.outputs.account-tier }}
-      account-id: ${{ steps.env-mapping.outputs.account-id }}
-      ecr-uri: ${{ steps.env-mapping.outputs.ecr-uri }}
-      eks-cluster: ${{ steps.env-mapping.outputs.eks-cluster }}
+      environment-type: ${{ steps.config.outputs.environment-type }}
       k8s-namespace: ${{ steps.config.outputs.namespace }}
       deployment-type: ${{ steps.config.outputs.deployment-type }}
       image-repository: ${{ steps.artifact.outputs.image-repository }}
@@ -115,33 +103,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Map environment to account tier
-        id: env-mapping
+      - name: Validate environment configuration
         run: |
-          ENV="${{ inputs.environment }}"
+          echo "Environment: ${{ inputs.environment }}"
+          echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
+          echo "AWS Region: ${{ vars.AWS_REGION }}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
           
-          # Map environment to account tier
-          case "$ENV" in
-            devops*)
-              TIER="sandbox"
-              ;;
-            dev01|test01)
-              TIER="dev"
-              ;;
-            staging01|uat01|perf01)
-              TIER="staging"
-              ;;
-            prod01)
-              TIER="production"
+          # Validate required environment variables are set
+          if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
+            echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          
+          if [ -z "${{ vars.AWS_REGION }}" ]; then
+            echo "::error::AWS_REGION not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          
+          if [ -z "${{ vars.ENVIRONMENT_TYPE }}" ]; then
+            echo "::error::ENVIRONMENT_TYPE not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          
+          # Validate environment type
+          case "${{ vars.ENVIRONMENT_TYPE }}" in
+            sandbox|development|test|performance|production)
+              echo "✅ Valid environment type: ${{ vars.ENVIRONMENT_TYPE }}"
               ;;
             *)
-              echo "::error::Unknown environment: $ENV"
+              echo "::error::Invalid ENVIRONMENT_TYPE '${{ vars.ENVIRONMENT_TYPE }}'. Must be one of: sandbox, development, test, performance, production"
               exit 1
               ;;
           esac
-          
-          echo "account-tier=$TIER" >> $GITHUB_OUTPUT
-          echo "Environment '$ENV' maps to account tier '$TIER'"
 
       - name: Verify application config exists
         run: |
@@ -159,11 +153,13 @@ jobs:
         id: config
         run: |
           APP="${{ inputs.application }}"
-          TIER="${{ steps.env-mapping.outputs.account-tier }}"
+          ENV_TYPE="${{ vars.ENVIRONMENT_TYPE }}"
           
           # Load base config
           CONFIG_FILE="deployments/applications/${APP}/config.yaml"
-          ENV_CONFIG="deployments/applications/${APP}/environments/${TIER}.yaml"
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          echo "environment-type=${ENV_TYPE}" >> $GITHUB_OUTPUT
           
           # Get namespace (input override or from config)
           if [ -n "${{ inputs.namespace }}" ]; then
@@ -182,14 +178,22 @@ jobs:
           echo "deployment-type=$DEPLOY_TYPE" >> $GITHUB_OUTPUT
           
           echo "Configuration:"
+          echo "  Environment Type: $ENV_TYPE"
           echo "  Namespace: $NAMESPACE"
           echo "  Deployment type: $DEPLOY_TYPE"
 
-      - name: Configure AWS credentials (DEV account for S3)
+      - name: Configure AWS credentials (Master account for S3)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::${{ vars.DEV_ACCOUNT_ID }}:role/github-actions-s3-read
-          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      # Note: Role ARNs are derived from account IDs using standard naming:
+      # - github-actions-s3-read (master account)
+      # - github-actions-s3-write (master account)
+      # - github-actions-ecr-read (source account)
+      # - github-actions-ecr-push (target account)
+      # - github-actions-deploy (deploy account)
 
       - name: Download and validate artifact
         id: artifact
@@ -258,14 +262,14 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION || env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy-eks
+          aws-region: ${{ vars.AWS_REGION }}
 
       - name: Configure kubectl
         run: |
           aws eks update-kubeconfig \
-            --name ${{ vars.EKS_CLUSTER_NAME }} \
-            --region ${{ vars.AWS_REGION || env.AWS_REGION }}
+            --name ${{ inputs.environment }}-riai-eks \
+            --region ${{ vars.AWS_REGION }}
           
           kubectl cluster-info
           echo "✅ Connected to EKS cluster"
@@ -274,10 +278,10 @@ jobs:
         id: env-values
         run: |
           APP="${{ inputs.application }}"
-          TIER="${{ needs.prepare.outputs.account-tier }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
           
           # Check for environment-specific overlay
-          ENV_CONFIG="deployments/applications/${APP}/environments/${TIER}.yaml"
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
           
           if [ -f "$ENV_CONFIG" ]; then
             echo "Loading environment config: $ENV_CONFIG"
@@ -287,7 +291,7 @@ jobs:
 
       - name: Render manifests
         run: |
-          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION || env.AWS_REGION }}.amazonaws.com"
+          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
           IMAGE_REF="${ECR_URI}/${{ needs.prepare.outputs.image-repository }}:${{ inputs.version }}"
           
           echo "Image reference: $IMAGE_REF"
@@ -308,10 +312,10 @@ jobs:
             kustomize edit set image ${{ inputs.application }}=${IMAGE_REF}
             
             # Check for environment overlay
-            TIER="${{ needs.prepare.outputs.account-tier }}"
-            if [ -d "overlays/${TIER}" ]; then
-              echo "Using overlay: overlays/${TIER}"
-              kustomize build "overlays/${TIER}" > ../rendered-manifests.yaml
+            ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+            if [ -d "overlays/${ENV_TYPE}" ]; then
+              echo "Using overlay: overlays/${ENV_TYPE}"
+              kustomize build "overlays/${ENV_TYPE}" > ../rendered-manifests.yaml
             else
               kustomize build . > ../rendered-manifests.yaml
             fi
@@ -411,14 +415,14 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION || env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy-eks
+          aws-region: ${{ vars.AWS_REGION }}
 
       - name: Configure kubectl
         run: |
           aws eks update-kubeconfig \
-            --name ${{ vars.EKS_CLUSTER_NAME }} \
-            --region ${{ vars.AWS_REGION || env.AWS_REGION }}
+            --name ${{ inputs.environment }}-riai-eks \
+            --region ${{ vars.AWS_REGION }}
 
       - name: Install Helm
         uses: azure/setup-helm@v3
@@ -429,8 +433,8 @@ jobs:
         id: helm-values
         run: |
           APP="${{ inputs.application }}"
-          TIER="${{ needs.prepare.outputs.account-tier }}"
-          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION || env.AWS_REGION }}.amazonaws.com"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
           
           # Create values override file
           cat > helm-values.yaml << EOF
@@ -440,7 +444,7 @@ jobs:
           EOF
           
           # Merge with environment-specific values if they exist
-          ENV_VALUES="deployments/applications/${APP}/environments/${TIER}.yaml"
+          ENV_VALUES="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
           if [ -f "$ENV_VALUES" ]; then
             echo "Merging environment values from: $ENV_VALUES"
             yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' helm-values.yaml "$ENV_VALUES" > merged-values.yaml
@@ -502,6 +506,7 @@ jobs:
       always() && 
       inputs.dry-run == false && 
       (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success')
+    environment: ${{ inputs.environment }}
     
     steps:
       - uses: actions/checkout@v4
@@ -510,16 +515,17 @@ jobs:
 
       - name: Update deployment state
         run: |
-          TIER="${{ needs.prepare.outputs.account-tier }}"
           ENV="${{ inputs.environment }}"
+          ENV_TYPE="${{ vars.ENVIRONMENT_TYPE }}"
           APP="${{ inputs.application }}"
           VERSION="${{ inputs.version }}"
           TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           
-          STATE_FILE="deployments/state/${TIER}/${ENV}.yaml"
+          STATE_DIR="deployments/state/${ENV_TYPE}"
+          STATE_FILE="${STATE_DIR}/${ENV}.yaml"
           
           # Create state directory if needed
-          mkdir -p "deployments/state/${TIER}"
+          mkdir -p "$STATE_DIR"
           
           # Create or update state file
           if [ -f "$STATE_FILE" ]; then
@@ -534,7 +540,7 @@ jobs:
           # Deployment state for ${ENV}
           # Auto-generated - do not edit manually
           environment: ${ENV}
-          accountTier: ${TIER}
+          environmentType: ${ENV_TYPE}
           applications:
             ${APP}:
               version: "${VERSION}"
@@ -570,6 +576,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [prepare, deploy-kustomize, deploy-helm, update-state]
     if: always()
+    environment: ${{ inputs.environment }}
     
     steps:
       - name: Generate summary
@@ -581,24 +588,14 @@ jobs:
           echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ inputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Account Tier | ${{ needs.prepare.outputs.account-tier }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment Type | ${{ vars.ENVIRONMENT_TYPE }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| AWS Account | ${{ vars.AWS_ACCOUNT_ID }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| AWS Region | ${{ vars.AWS_REGION }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Namespace | \`${{ needs.prepare.outputs.k8s-namespace }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Deployment Type | ${{ needs.prepare.outputs.deployment-type }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           
-          # Determine overall status
-          KUSTOMIZE_RESULT="${{ needs.deploy-kustomize.result }}"
-          HELM_RESULT="${{ needs.deploy-helm.result }}"
-          
-          if [ "$KUSTOMIZE_RESULT" == "success" ] || [ "$HELM_RESULT" == "success" ]; then
-            if [ "${{ inputs.dry-run }}" == "true" ]; then
-              echo "✅ **Dry run completed successfully**" >> $GITHUB_STEP_SUMMARY
-            else
-              echo "✅ **Deployment completed successfully**" >> $GITHUB_STEP_SUMMARY
-            fi
-          elif [ "$KUSTOMIZE_RESULT" == "skipped" ] && [ "$HELM_RESULT" == "skipped" ]; then
-            echo "⏭️ **Deployment skipped** - Check deployment type configuration" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "❌ **Deployment failed**" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ inputs.dry-run }}" == "true" ]; then
+            echo "⚠️ **This was a dry-run. No changes were applied.**" >> $GITHUB_STEP_SUMMARY
           fi

@@ -61,7 +61,3 @@ scaling:
 # Dependencies (other applications that must be deployed first)
 dependencies: []
 
-# Notifications
-notifications:
-  # Slack channel for deployment notifications
-  slack: "#sre-deployments"

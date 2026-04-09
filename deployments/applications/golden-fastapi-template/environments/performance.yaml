@@ -1,0 +1,33 @@
+# Performance Environment Configuration
+# ======================================
+# Production-like configuration for load and performance testing
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+
+scaling:
+  minReplicas: 3
+  maxReplicas: 10
+
+env:
+  LOG_LEVEL: INFO
+  ENVIRONMENT: performance
+  DEBUG_MODE: "false"
+
+features:
+  metrics: true
+  tracing: true
+
+# Pod disruption budget for HA testing
+pdb:
+  minAvailable: 2
+
+# Performance testing specific settings
+performance:
+  enableProfiling: true
+  extendedMetrics: true

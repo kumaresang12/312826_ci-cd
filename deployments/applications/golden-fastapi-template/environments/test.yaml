@@ -1,0 +1,29 @@
+# Test Environment Configuration
+# ==============================
+# Configuration for integration and acceptance testing
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 2
+
+env:
+  LOG_LEVEL: DEBUG
+  ENVIRONMENT: test
+  DEBUG_MODE: "false"
+
+features:
+  metrics: true
+  tracing: true
+
+# Test environment specific settings
+testing:
+  mockExternalServices: true
+  seedTestData: true
