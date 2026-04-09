@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/build/py-build-publish.yml@main
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
     with:
       app-name: YOUR_APP_NAME_HERE        # <-- Change this
       ecr-repository: sre-devops/YOUR_APP  # <-- Change this
