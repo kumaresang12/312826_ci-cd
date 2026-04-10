@@ -317,7 +317,8 @@ jobs:
           AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           ENVIRONMENT: ${{ inputs.environment }}
-          ENVIRONMENT_TYPE: ${{ vars.ENVIRONMENT_TYPE }}
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
           echo "📋 Processing deploy-values.yaml for placeholder substitution..."
           
@@ -347,17 +348,19 @@ jobs:
             SOURCE=$(yq eval ".values.\"${KEY}\"" "$VALUES_FILE")
             echo "  Processing: ${KEY} (source: ${SOURCE})"
             
-            # Parse source type and path
-            SOURCE_TYPE=$(echo "$SOURCE" | cut -d':' -f1)
-            SOURCE_PATH=$(echo "$SOURCE" | cut -d'/' -f3-)
+            # Parse source type and path (handle ?default=value suffix)
+            SOURCE_FULL=$(echo "$SOURCE" | cut -d':' -f1-2)
+            SOURCE_TYPE=$(echo "$SOURCE_FULL" | cut -d':' -f1)
+            SOURCE_PATH_RAW=$(echo "$SOURCE" | sed 's|^[a-z]*://||')
+            SOURCE_PATH=$(echo "$SOURCE_PATH_RAW" | cut -d'?' -f1)
+            DEFAULT_VALUE=$(echo "$SOURCE_PATH_RAW" | grep -oP '(?<=\?default=).*' || echo "")
             
             VALUE=""
             case "$SOURCE_TYPE" in
               ssm)
                 # Fetch from AWS SSM Parameter Store
-                # Replace environment placeholders in the path
+                # Replace environment placeholder in the path
                 RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
-                RESOLVED_PATH=$(echo "$RESOLVED_PATH" | sed "s/\${ENVIRONMENT_TYPE}/${{ vars.ENVIRONMENT_TYPE }}/g")
                 
                 echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
                 VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
@@ -368,35 +371,23 @@ jobs:
                 ;;
               
               secret)
-                # GitHub Secret - these are passed via environment
-                # The secret name is in SOURCE_PATH, look for it in environment
+                # GitHub Secret - extract from GITHUB_SECRETS_JSON
                 SECRET_NAME="${SOURCE_PATH}"
-                VALUE="${!SECRET_NAME:-}"
+                VALUE=$(echo "$GITHUB_SECRETS_JSON" | jq -r ".\"${SECRET_NAME}\" // empty" 2>/dev/null || echo "")
                 
                 if [ -z "$VALUE" ]; then
-                  echo "::warning::Secret not available: ${SECRET_NAME}"
+                  echo "::warning::Secret not found: ${SECRET_NAME}"
                 fi
                 ;;
               
               var)
-                # GitHub Variable (from environment or repository)
+                # GitHub Variable - extract from GITHUB_VARS_JSON
                 VAR_NAME="${SOURCE_PATH}"
-                VALUE="${!VAR_NAME:-}"
+                VALUE=$(echo "$GITHUB_VARS_JSON" | jq -r ".\"${VAR_NAME}\" // empty" 2>/dev/null || echo "")
                 
                 if [ -z "$VALUE" ]; then
                   echo "::warning::Variable not set: ${VAR_NAME}"
                 fi
-                ;;
-              
-              env)
-                # Environment variable (already in scope)
-                VAR_NAME="${SOURCE_PATH}"
-                VALUE="${!VAR_NAME:-}"
-                ;;
-              
-              static)
-                # Static value embedded in values.yaml
-                VALUE=$(yq eval ".values.\"${KEY}\"" "$VALUES_FILE")
                 ;;
               
               *)
@@ -413,11 +404,10 @@ jobs:
               echo "export ${KEY}=\"${VALUE}\"" >> "$RESOLVED_ENV_FILE"
               echo "    ✅ Resolved ${KEY}"
             else
-              # Check for default value
-              DEFAULT=$(yq eval ".placeholders.\"${KEY}\".default // \"\"" "$VALUES_FILE")
-              if [ -n "$DEFAULT" ] && [ "$DEFAULT" != "null" ]; then
-                echo "export ${KEY}=\"${DEFAULT}\"" >> "$RESOLVED_ENV_FILE"
-                echo "    ⚠️ Using default for ${KEY}"
+              # Use default value if specified
+              if [ -n "$DEFAULT_VALUE" ]; then
+                echo "export ${KEY}=\"${DEFAULT_VALUE}\"" >> "$RESOLVED_ENV_FILE"
+                echo "    ⚠️ Using default for ${KEY}: ${DEFAULT_VALUE}"
               else
                 echo "    ❌ No value resolved for ${KEY}"
               fi
@@ -620,7 +610,8 @@ jobs:
           AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           ENVIRONMENT: ${{ inputs.environment }}
-          ENVIRONMENT_TYPE: ${{ vars.ENVIRONMENT_TYPE }}
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
           echo "📋 Processing deploy-values.yaml for Helm placeholder substitution..."
           
@@ -630,8 +621,11 @@ jobs:
             exit 0
           fi
           
-          # Get all placeholder keys
-          PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          # Get all placeholder keys (try both .values and .placeholders for compatibility)
+          PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          if [ -z "$PLACEHOLDERS" ]; then
+            PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          fi
           
           if [ -z "$PLACEHOLDERS" ]; then
             echo "ℹ️ No placeholders defined in deploy-values.yaml"
@@ -643,33 +637,30 @@ jobs:
           echo "env:" >> resolved-values.yaml
           
           for KEY in $PLACEHOLDERS; do
-            SOURCE=$(yq eval ".placeholders.\"${KEY}\".source" "$VALUES_FILE")
+            # Try .values first, then .placeholders for compatibility
+            SOURCE=$(yq eval ".values.\"${KEY}\" // .placeholders.\"${KEY}\"" "$VALUES_FILE")
             echo "  Processing: ${KEY} (source: ${SOURCE})"
             
+            # Parse source type and path (handle ?default=value suffix)
             SOURCE_TYPE=$(echo "$SOURCE" | cut -d':' -f1)
-            SOURCE_PATH=$(echo "$SOURCE" | cut -d'/' -f3-)
+            SOURCE_PATH_RAW=$(echo "$SOURCE" | sed 's|^[a-z]*://||')
+            SOURCE_PATH=$(echo "$SOURCE_PATH_RAW" | cut -d'?' -f1)
+            DEFAULT_VALUE=$(echo "$SOURCE_PATH_RAW" | grep -oP '(?<=\?default=).*' || echo "")
             
             VALUE=""
             case "$SOURCE_TYPE" in
               ssm)
                 RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
-                RESOLVED_PATH=$(echo "$RESOLVED_PATH" | sed "s/\${ENVIRONMENT_TYPE}/${{ vars.ENVIRONMENT_TYPE }}/g")
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
                 VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
                 ;;
               secret)
                 SECRET_NAME="${SOURCE_PATH}"
-                VALUE="${!SECRET_NAME:-}"
+                VALUE=$(echo "$GITHUB_SECRETS_JSON" | jq -r ".\"${SECRET_NAME}\" // empty" 2>/dev/null || echo "")
                 ;;
               var)
                 VAR_NAME="${SOURCE_PATH}"
-                VALUE="${!VAR_NAME:-}"
-                ;;
-              env)
-                VAR_NAME="${SOURCE_PATH}"
-                VALUE="${!VAR_NAME:-}"
-                ;;
-              static)
-                VALUE=$(yq eval ".placeholders.\"${KEY}\".staticValue" "$VALUES_FILE")
+                VALUE=$(echo "$GITHUB_VARS_JSON" | jq -r ".\"${VAR_NAME}\" // empty" 2>/dev/null || echo "")
                 ;;
             esac
             
@@ -680,10 +671,9 @@ jobs:
               echo "  ${KEY}: \"${VALUE}\"" >> resolved-values.yaml
               echo "    ✅ Resolved ${KEY}"
             else
-              DEFAULT=$(yq eval ".placeholders.\"${KEY}\".default // \"\"" "$VALUES_FILE")
-              if [ -n "$DEFAULT" ] && [ "$DEFAULT" != "null" ]; then
-                echo "  ${KEY}: \"${DEFAULT}\"" >> resolved-values.yaml
-                echo "    ⚠️ Using default for ${KEY}"
+              if [ -n "$DEFAULT_VALUE" ]; then
+                echo "  ${KEY}: \"${DEFAULT_VALUE}\"" >> resolved-values.yaml
+                echo "    ⚠️ Using default for ${KEY}: ${DEFAULT_VALUE}"
               fi
             fi
           done
