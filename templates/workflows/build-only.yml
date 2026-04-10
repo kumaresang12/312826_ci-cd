@@ -50,8 +50,8 @@ jobs:
       # ════════════════════════════════════════════════════════════════════════
       # REQUIRED - Update these for your application
       # ════════════════════════════════════════════════════════════════════════
-      app-name: golden-fastapi-template
-      ecr-repository: sre-devops/golden-fastapi-template
+      app-name: my-app
+      ecr-repository: sre-devops/my-app
       
       # ════════════════════════════════════════════════════════════════════════
       # OPTIONAL - Uncomment and modify as needed
