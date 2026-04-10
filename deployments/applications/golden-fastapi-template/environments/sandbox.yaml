@@ -1,32 +1,14 @@
 # Sandbox Environment Configuration
 # ==================================
-# Minimal resources for quick iteration and testing
+# Runtime configuration for sandbox environments.
+# Resource limits and scaling are defined in k8s/overlays/sandbox/
+# Maps to APP_ENVIRONMENT=dev in the application
 
-# Override namespace for sandbox (optional)
-# namespace: golden-fastapi-sandbox
-
-# Sandbox uses minimal resources
-resources:
-  requests:
-    cpu: 50m
-    memory: 128Mi
-  limits:
-    cpu: 200m
-    memory: 256Mi
-
-# Single replica for sandbox
-scaling:
-  minReplicas: 1
-  maxReplicas: 1
-
-# Sandbox-specific environment variables
+# Environment variables for placeholder substitution
 env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: dev
+  # Logging and debug settings
   LOG_LEVEL: DEBUG
-  ENVIRONMENT: sandbox
-  # Enable debug features
-  DEBUG_MODE: "true"
+  APP_DEBUG: "true"
 
-# Disable certain features in sandbox
-features:
-  metrics: false
-  tracing: false

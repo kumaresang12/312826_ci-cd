@@ -1,24 +1,13 @@
 # Development Environment Configuration
 # ======================================
-# Standard development configuration
+# Runtime configuration for development environments.
+# Resource limits and scaling are defined in k8s/overlays/development/
+# Maps to APP_ENVIRONMENT=dev in the application
 
-resources:
-  requests:
-    cpu: 100m
-    memory: 256Mi
-  limits:
-    cpu: 500m
-    memory: 512Mi
-
-scaling:
-  minReplicas: 1
-  maxReplicas: 3
-
+# Environment variables for placeholder substitution
 env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: dev
+  # Logging and debug settings
   LOG_LEVEL: DEBUG
-  ENVIRONMENT: development
-  DEBUG_MODE: "false"
-
-features:
-  metrics: true
-  tracing: true
+  APP_DEBUG: "false"

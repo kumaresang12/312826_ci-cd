@@ -307,26 +307,25 @@ jobs:
           APP="${{ inputs.application }}"
           ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
           
-          # Check for environment-specific overlay
+          # Check for environment-specific config
           ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
           
           if [ -f "$ENV_CONFIG" ]; then
             echo "Loading environment config: $ENV_CONFIG"
             
-            # Export top-level scalar values as environment variables
-            # Uses yq to output key=value pairs for top-level scalars only
+            # Export env vars from the 'env:' section (e.g., env.LOG_LEVEL -> LOG_LEVEL)
+            # Resource/scaling/pdb settings are handled via Kustomize overlays in the app repo
             while IFS= read -r line; do
               if [ -n "$line" ]; then
                 key="${line%%=*}"
                 value="${line#*=}"
-                # Convert key to valid env var name (uppercase, dots/dashes to underscores)
-                env_key=$(echo "$key" | tr '.-' '__' | tr '[:lower:]' '[:upper:]')
-                if echo "$env_key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
-                  echo "${env_key}=${value}" >> "$GITHUB_ENV"
-                  echo "  Exported: ${env_key}"
+                # Key is already in valid env var format (e.g., ENVIRONMENT, LOG_LEVEL, APP_DEBUG)
+                if echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
+                  echo "${key}=${value}" >> "$GITHUB_ENV"
+                  echo "  Exported: ${key}=${value}"
                 fi
               fi
-            done < <(yq eval 'to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
+            done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
           else
             echo "No environment config found at: $ENV_CONFIG"
           fi

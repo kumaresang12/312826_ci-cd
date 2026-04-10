@@ -1,39 +1,13 @@
 # Production Environment Configuration
 # =====================================
-# Full production configuration with high availability
+# Runtime configuration for production environments.
+# Resource limits and scaling are defined in k8s/overlays/production/
+# Maps to APP_ENVIRONMENT=prod in the application
 
-resources:
-  requests:
-    cpu: 500m
-    memory: 1Gi
-  limits:
-    cpu: 2000m
-    memory: 2Gi
-
-scaling:
-  minReplicas: 3
-  maxReplicas: 10
-
+# Environment variables for placeholder substitution
 env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: prod
+  # Logging and debug settings
   LOG_LEVEL: WARN
-  ENVIRONMENT: production
-  DEBUG_MODE: "false"
-
-features:
-  metrics: true
-  tracing: true
-
-# Pod disruption budget for zero-downtime deployments
-pdb:
-  minAvailable: 2
-
-# Node affinity for production workloads
-nodeSelector:
-  workload-type: production
-
-# Tolerations for dedicated production nodes
-tolerations:
-  - key: "dedicated"
-    operator: "Equal"
-    value: "production"
-    effect: "NoSchedule"
+  APP_DEBUG: "false"
