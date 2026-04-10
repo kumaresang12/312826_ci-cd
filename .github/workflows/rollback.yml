@@ -47,7 +47,7 @@ on:
 
 permissions:
   id-token: write
-  contents: write
+  contents: read
   actions: read
 
 env:
@@ -67,10 +67,6 @@ jobs:
       environment-type: ${{ steps.validate.outputs.environment-type }}
     
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 50  # Need history for rollback
-
       - name: Validate environment configuration
         id: validate
         run: |
@@ -85,20 +81,30 @@ jobs:
           echo "environment-type=${{ vars.ENVIRONMENT_TYPE }}" >> $GITHUB_OUTPUT
           echo "✅ Environment configuration valid"
 
-      - name: Determine versions
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Determine versions from S3
         id: versions
         run: |
-          ENV_TYPE="${{ vars.ENVIRONMENT_TYPE }}"
-          STATE_FILE="deployments/state/${ENV_TYPE}/${{ inputs.environment }}.yaml"
+          APP="${{ inputs.application }}"
+          ENV="${{ inputs.environment }}"
+          STATE_PATH="s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}"
           
-          if [ ! -f "$STATE_FILE" ]; then
-            echo "::error::No deployment state found for ${{ inputs.environment }}"
-            echo "::error::Looking for: $STATE_FILE"
+          # Get current version from S3
+          echo "Fetching current state from: ${STATE_PATH}/current.json"
+          
+          if ! aws s3 ls "${STATE_PATH}/current.json" > /dev/null 2>&1; then
+            echo "::error::No deployment state found for ${APP} in ${ENV}"
+            echo "::error::Looking for: ${STATE_PATH}/current.json"
             exit 1
           fi
           
-          # Get current version
-          CURRENT=$(yq eval ".applications.\"${{ inputs.application }}\".version" "$STATE_FILE")
+          CURRENT_STATE=$(aws s3 cp "${STATE_PATH}/current.json" -)
+          CURRENT=$(echo "$CURRENT_STATE" | jq -r '.deployment.version')
           echo "current=$CURRENT" >> $GITHUB_OUTPUT
           echo "Current version: $CURRENT"
           
@@ -106,15 +112,25 @@ jobs:
           if [ -n "${{ inputs.target-version }}" ]; then
             ROLLBACK="${{ inputs.target-version }}"
           else
-            # Get previous version from git history
-            PREV_COMMIT=$(git log --oneline -2 -- "$STATE_FILE" | tail -1 | awk '{print $1}')
+            # List all versioned state files and find the second most recent
+            echo "Finding previous version from S3 history..."
             
-            if [ -z "$PREV_COMMIT" ]; then
+            # List all version files (excluding current.json), sort by timestamp
+            VERSIONS=$(aws s3 ls "${STATE_PATH}/" | grep -v 'current.json' | sort -r | head -5)
+            echo "Recent deployments:"
+            echo "$VERSIONS"
+            
+            # Get the second version (first is current, second is previous)
+            PREV_FILE=$(echo "$VERSIONS" | sed -n '2p' | awk '{print $4}')
+            
+            if [ -z "$PREV_FILE" ]; then
               echo "::error::No previous deployment found in history"
               exit 1
             fi
             
-            ROLLBACK=$(git show "${PREV_COMMIT}:${STATE_FILE}" | yq eval ".applications.\"${{ inputs.application }}\".version" -)
+            echo "Previous state file: $PREV_FILE"
+            PREV_STATE=$(aws s3 cp "${STATE_PATH}/${PREV_FILE}" -)
+            ROLLBACK=$(echo "$PREV_STATE" | jq -r '.deployment.version')
           fi
           
           if [ "$ROLLBACK" == "null" ] || [ -z "$ROLLBACK" ]; then
@@ -197,35 +213,44 @@ jobs:
     environment: ${{ inputs.environment }}
     
     steps:
-      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          ref: main  # Get latest after deploy workflow updated state
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
 
-      - name: Record rollback event
+      - name: Record rollback event to S3
         run: |
-          mkdir -p rollbacks
-          
+          DATE=$(date +%Y-%m-%d)
           TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           
-          cat >> rollbacks/history.log << EOF
-          
-          ---
-          Timestamp: ${TIMESTAMP}
-          Application: ${{ inputs.application }}
-          Environment: ${{ inputs.environment }}
-          Environment Type: ${{ vars.ENVIRONMENT_TYPE }}
-          From: ${{ needs.determine-version.outputs.current-version }}
-          To: ${{ needs.determine-version.outputs.rollback-version }}
-          Reason: ${{ inputs.reason }}
-          Initiated by: ${{ github.actor }}
-          Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          cat > rollback-record.json << EOF
+          {
+            "rollback": {
+              "application": "${{ inputs.application }}",
+              "environment": "${{ inputs.environment }}",
+              "environmentType": "${{ vars.ENVIRONMENT_TYPE }}",
+              "fromVersion": "${{ needs.determine-version.outputs.current-version }}",
+              "toVersion": "${{ needs.determine-version.outputs.rollback-version }}",
+              "reason": "${{ inputs.reason }}"
+            },
+            "metadata": {
+              "initiatedBy": "${{ github.actor }}",
+              "timestamp": "$TIMESTAMP",
+              "workflowRunId": ${{ github.run_id }},
+              "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+          }
           EOF
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add rollbacks/
-          git commit -m "chore(rollback): ${{ inputs.application }} ${{ needs.determine-version.outputs.current-version }} → ${{ needs.determine-version.outputs.rollback-version }} in ${{ inputs.environment }}"
-          git push
+          
+          echo "Rollback record:"
+          cat rollback-record.json | jq .
+          
+          # Upload to S3
+          aws s3 cp rollback-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/rollbacks/${DATE}/${{ inputs.application }}-${{ inputs.environment }}-${TIMESTAMP}.json"
+          
+          echo "✅ Rollback record saved to S3"
 
   # ============================================
   # JOB: NOTIFY

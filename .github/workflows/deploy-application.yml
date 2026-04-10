@@ -81,7 +81,7 @@ on:
 
 permissions:
   id-token: write
-  contents: write
+  contents: read
   actions: read
 
 env:
@@ -89,11 +89,27 @@ env:
 
 jobs:
   # ============================================
+  # JOB: PROMOTE ARTIFACT
+  # ============================================
+  # Ensures the artifact image is available in the target account's ECR.
+  # If already present (same digest), this is a no-op.
+  promote:
+    name: Promote Artifact
+    uses: ./.github/workflows/promote-artifact.yml
+    with:
+      application: ${{ inputs.application }}
+      version: ${{ inputs.version }}
+      target-environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
   # JOB: PREPARE DEPLOYMENT
   # ============================================
   prepare:
     name: Prepare Deployment
     runs-on: ubuntu-latest
+    needs: promote
     environment: ${{ inputs.environment }}
     outputs:
       environment-type: ${{ steps.config.outputs.environment-type }}
@@ -770,64 +786,57 @@ jobs:
     environment: ${{ inputs.environment }}
     
     steps:
-      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
 
-      - name: Update deployment state
+      - name: Save deployment state to S3
         run: |
           ENV="${{ inputs.environment }}"
           ENV_TYPE="${{ vars.ENVIRONMENT_TYPE }}"
           APP="${{ inputs.application }}"
           VERSION="${{ inputs.version }}"
           TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          DATE=$(date +%Y-%m-%d)
           
-          STATE_DIR="deployments/state/${ENV_TYPE}"
-          STATE_FILE="${STATE_DIR}/${ENV}.yaml"
-          
-          # Create state directory if needed
-          mkdir -p "$STATE_DIR"
-          
-          # Create or update state file
-          if [ -f "$STATE_FILE" ]; then
-            # Update existing entry
-            yq eval ".applications.\"${APP}\".version = \"${VERSION}\"" -i "$STATE_FILE"
-            yq eval ".applications.\"${APP}\".deployedAt = \"${TIMESTAMP}\"" -i "$STATE_FILE"
-            yq eval ".applications.\"${APP}\".deployedBy = \"${{ github.actor }}\"" -i "$STATE_FILE"
-            yq eval ".applications.\"${APP}\".workflowRunId = ${{ github.run_id }}" -i "$STATE_FILE"
-          else
-            # Create new state file
-            cat > "$STATE_FILE" << EOF
-          # Deployment state for ${ENV}
-          # Auto-generated - do not edit manually
-          environment: ${ENV}
-          environmentType: ${ENV_TYPE}
-          applications:
-            ${APP}:
-              version: "${VERSION}"
-              deployedAt: "${TIMESTAMP}"
-              deployedBy: "${{ github.actor }}"
-              workflowRunId: ${{ github.run_id }}
+          # Create deployment record
+          cat > deployment-record.json << EOF
+          {
+            "deployment": {
+              "application": "${APP}",
+              "version": "${VERSION}",
+              "environment": "${ENV}",
+              "environmentType": "${ENV_TYPE}",
+              "namespace": "${{ needs.prepare.outputs.k8s-namespace }}",
+              "deploymentType": "${{ needs.prepare.outputs.deployment-type }}"
+            },
+            "metadata": {
+              "deployedBy": "${{ github.actor }}",
+              "deployedAt": "${TIMESTAMP}",
+              "workflowRunId": ${{ github.run_id }},
+              "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+          }
           EOF
-          fi
           
-          echo "Updated state file:"
-          cat "$STATE_FILE"
-
-      - name: Commit state update
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          echo "Deployment record:"
+          cat deployment-record.json | jq .
           
-          git add deployments/state/
+          # Save to history (for audit trail)
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/deployments/${DATE}/${APP}-${ENV}-${TIMESTAMP}.json"
           
-          if git diff --staged --quiet; then
-            echo "No changes to commit"
-          else
-            git commit -m "chore(deploy): ${{ inputs.application }}:${{ inputs.version }} → ${{ inputs.environment }}"
-            git push
-            echo "✅ State committed"
-          fi
+          # Save as current state (for quick lookup and rollback)
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}/current.json"
+          
+          # Also save versioned state for rollback history
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}/${VERSION}.json"
+          
+          echo "✅ Deployment state saved to S3"
 
   # ============================================
   # JOB: SUMMARY
