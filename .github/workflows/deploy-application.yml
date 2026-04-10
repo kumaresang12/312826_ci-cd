@@ -276,14 +276,13 @@ jobs:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy-eks
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Configure kubectl
-        run: |
-          aws eks update-kubeconfig \
-            --name ${{ inputs.environment }}-riai-eks \
-            --region ${{ vars.AWS_REGION }}
-          
-          kubectl cluster-info
-          echo "✅ Connected to EKS cluster"
+      - name: Setup EKS Access
+        id: eks-access
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/setup-eks-access@dev
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
 
       - name: Load environment values
         id: env-values
@@ -542,6 +541,14 @@ jobs:
           echo "Services:"
           kubectl get services -n "$NAMESPACE"
 
+      - name: Remove Runner IP from EKS whitelist
+        if: always()
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/eks-ip-whitelist@dev
+        with:
+          action: remove
+          eks_cluster_name: ${{ inputs.environment }}-riai-eks
+          aws_region: ${{ vars.AWS_REGION }}
+
   # ============================================
   # JOB: DEPLOY (Helm)
   # ============================================
@@ -567,11 +574,14 @@ jobs:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy-eks
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Configure kubectl
-        run: |
-          aws eks update-kubeconfig \
-            --name ${{ inputs.environment }}-riai-eks \
-            --region ${{ vars.AWS_REGION }}
+      - name: Setup EKS Access
+        id: eks-access
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/setup-eks-access@dev
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
+
 
       - name: Install Helm
         uses: azure/setup-helm@v3
@@ -727,6 +737,14 @@ jobs:
           echo ""
           echo "Pods:"
           kubectl get pods -n "$NAMESPACE"
+
+      - name: Remove Runner IP from EKS whitelist
+        if: always()
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/eks-ip-whitelist@dev
+        with:
+          action: remove
+          eks_cluster_name: ${{ inputs.environment }}-riai-eks
+          aws_region: ${{ vars.AWS_REGION }}
 
   # ============================================
   # JOB: UPDATE STATE
