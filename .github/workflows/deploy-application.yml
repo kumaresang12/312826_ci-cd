@@ -470,9 +470,17 @@ jobs:
           
           # Substitute environment variables (placeholders resolved from deploy-values.yaml)
           echo ""
-          echo "Running envsubst for placeholder substitution..."
-          envsubst < ../rendered-manifests.yaml > ../rendered-manifests-final.yaml
-          mv ../rendered-manifests-final.yaml ../rendered-manifests.yaml
+          echo "Running placeholder substitution..."
+          envsubst < ../rendered-manifests.yaml > ../rendered-manifests-subst.yaml
+          mv ../rendered-manifests-subst.yaml ../rendered-manifests.yaml
+          
+          # Fix boolean values in ConfigMap data (YAML interprets unquoted false/true as boolean)
+          # This ensures ConfigMap data values stay as strings
+          echo "  Ensuring ConfigMap values are strings..."
+          
+          # Quote boolean-like values that appear as ConfigMap data
+          # Pattern: '  KEY: false' or '  KEY: true' (indented, typical of data: block)
+          sed -i -E 's/^(  [A-Z_]+): (false|true|False|True)$/\1: "\2"/g' ../rendered-manifests.yaml
           
           echo "Rendered manifests:"
           cat ../rendered-manifests.yaml
