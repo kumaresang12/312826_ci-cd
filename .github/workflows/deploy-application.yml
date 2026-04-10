@@ -21,6 +21,7 @@
 # =============================================================================
 
 name: Deploy Application
+run-name: "Deploy Application [${{ inputs.application }}: ${{ inputs.version }} / ${{ inputs.environment }}]"
 
 on:
   workflow_dispatch:
@@ -330,7 +331,7 @@ jobs:
           RESOLVED_ENV_FILE=$(mktemp)
           
           # Get all placeholder keys
-          PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
           
           if [ -z "$PLACEHOLDERS" ]; then
             echo "ℹ️ No placeholders defined in deploy-values.yaml"
@@ -343,7 +344,7 @@ jobs:
           
           # Process each placeholder
           for KEY in $PLACEHOLDERS; do
-            SOURCE=$(yq eval ".placeholders.\"${KEY}\".source" "$VALUES_FILE")
+            SOURCE=$(yq eval ".values.\"${KEY}\"" "$VALUES_FILE")
             echo "  Processing: ${KEY} (source: ${SOURCE})"
             
             # Parse source type and path
@@ -395,7 +396,7 @@ jobs:
               
               static)
                 # Static value embedded in values.yaml
-                VALUE=$(yq eval ".placeholders.\"${KEY}\".staticValue" "$VALUES_FILE")
+                VALUE=$(yq eval ".values.\"${KEY}\"" "$VALUES_FILE")
                 ;;
               
               *)
