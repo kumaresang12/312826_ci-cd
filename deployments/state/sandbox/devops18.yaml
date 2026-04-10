@@ -4,7 +4,7 @@ environment: devops18
 environmentType: sandbox
 applications:
   golden-fastapi-template:
-    version: "v1.0.0"
-    deployedAt: "2026-04-10T07:56:18Z"
+    version: "v1.0.1"
+    deployedAt: "2026-04-10T08:38:32Z"
     deployedBy: "eloy-domingo_accent"
-    workflowRunId: 24232735831
+    workflowRunId: 24234280586
