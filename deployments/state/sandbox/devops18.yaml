@@ -5,6 +5,6 @@ environmentType: sandbox
 applications:
   golden-fastapi-template:
     version: "v1.0.1"
-    deployedAt: "2026-04-10T08:38:32Z"
+    deployedAt: "2026-04-10T08:55:46Z"
     deployedBy: "eloy-domingo_accent"
-    workflowRunId: 24234280586
+    workflowRunId: 24234945019
