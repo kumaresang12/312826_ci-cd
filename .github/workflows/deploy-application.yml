@@ -296,19 +296,23 @@ jobs:
           
           if [ -f "$ENV_CONFIG" ]; then
             echo "Loading environment config: $ENV_CONFIG"
-            # Export scalar values as environment variables for later steps without shell eval
-            while IFS="$(printf '\t')" read -r raw_key raw_value; do
-              env_key="$(printf '%s' "$raw_key" | tr '.-' '__' | tr '[:lower:]' '[:upper:]')"
-              if printf '%s' "$env_key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
-                {
-                  printf '%s<<__YQ_ENV_EOF__\n' "$env_key"
-                  printf '%s\n' "$raw_value"
-                  printf '__YQ_ENV_EOF__\n'
-                } >> "$GITHUB_ENV"
-              else
-                echo "Skipping invalid environment variable name derived from key: $raw_key"
+            
+            # Export top-level scalar values as environment variables
+            # Uses yq to output key=value pairs for top-level scalars only
+            while IFS= read -r line; do
+              if [ -n "$line" ]; then
+                key="${line%%=*}"
+                value="${line#*=}"
+                # Convert key to valid env var name (uppercase, dots/dashes to underscores)
+                env_key=$(echo "$key" | tr '.-' '__' | tr '[:lower:]' '[:upper:]')
+                if echo "$env_key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
+                  echo "${env_key}=${value}" >> "$GITHUB_ENV"
+                  echo "  Exported: ${env_key}"
+                fi
               fi
-            done < <(yq eval -r 'paths(scalars) as $p | [($p | join(".")), (getpath($p) | tostring)] | @tsv' "$ENV_CONFIG")
+            done < <(yq eval 'to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
+          else
+            echo "No environment config found at: $ENV_CONFIG"
           fi
 
       - name: Resolve placeholders from deploy-values.yaml
@@ -327,9 +331,6 @@ jobs:
             echo "::warning::deploy-values.yaml not found in artifacts"
             exit 0
           fi
-          
-          # Create env file for all resolved values
-          RESOLVED_ENV_FILE=$(mktemp)
           
           # Get all placeholder keys
           PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
@@ -390,6 +391,12 @@ jobs:
                 fi
                 ;;
               
+              env)
+                # Environment variable (from workflow env block)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                ;;
+              
               *)
                 echo "::warning::Unknown source type: ${SOURCE_TYPE} for ${KEY}"
                 continue
@@ -401,12 +408,17 @@ jobs:
               if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ]; then
                 echo "::add-mask::${VALUE}"
               fi
-              echo "export ${KEY}=\"${VALUE}\"" >> "$RESOLVED_ENV_FILE"
+              # Write to GITHUB_ENV in correct format (KEY=value, handle multiline)
+              {
+                echo "${KEY}<<__EOF__"
+                echo "${VALUE}"
+                echo "__EOF__"
+              } >> "$GITHUB_ENV"
               echo "    ✅ Resolved ${KEY}"
             else
               # Use default value if specified
               if [ -n "$DEFAULT_VALUE" ]; then
-                echo "export ${KEY}=\"${DEFAULT_VALUE}\"" >> "$RESOLVED_ENV_FILE"
+                echo "${KEY}=${DEFAULT_VALUE}" >> "$GITHUB_ENV"
                 echo "    ⚠️ Using default for ${KEY}: ${DEFAULT_VALUE}"
               else
                 echo "    ❌ No value resolved for ${KEY}"
@@ -414,13 +426,8 @@ jobs:
             fi
           done
           
-          # Source the resolved values so they're available to subsequent steps
           echo ""
           echo "✅ Placeholder resolution complete"
-          echo "Resolved $(grep -c '^export' "$RESOLVED_ENV_FILE" || echo 0) values"
-          
-          # Make values available to this and subsequent steps in this job
-          cat "$RESOLVED_ENV_FILE" >> "$GITHUB_ENV"
 
       - name: Render manifests
         run: |
@@ -661,6 +668,10 @@ jobs:
               var)
                 VAR_NAME="${SOURCE_PATH}"
                 VALUE=$(echo "$GITHUB_VARS_JSON" | jq -r ".\"${VAR_NAME}\" // empty" 2>/dev/null || echo "")
+                ;;
+              env)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
                 ;;
             esac
             
