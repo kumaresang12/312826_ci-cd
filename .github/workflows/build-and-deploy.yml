@@ -231,6 +231,7 @@ jobs:
             }
 
       - name: Wait for build to complete
+        id: wait-build
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
@@ -264,6 +265,9 @@ jobs:
               if (run.data.status === 'completed') {
                 if (run.data.conclusion === 'success') {
                   console.log('✅ Build completed successfully');
+                  // Output the head SHA from the completed run
+                  core.setOutput('head-sha', run.data.head_sha);
+                  console.log(`Head SHA: ${run.data.head_sha}`);
                   return;
                 } else {
                   core.setFailed(`Build failed: ${run.data.conclusion}`);
@@ -274,21 +278,49 @@ jobs:
               await new Promise(resolve => setTimeout(resolve, 30000));
             }
 
-      - name: Get built version
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Get built version from artifact
         id: get-version
         run: |
-          # If version was overridden, use that
+          APP="${{ inputs.application }}"
+          HEAD_SHA="${{ steps.wait-build.outputs.head-sha }}"
+          
+          # If version was explicitly overridden, use that
           if [ -n "${{ inputs.version-override }}" ]; then
             VERSION="${{ inputs.version-override }}"
+            echo "Using override version: $VERSION"
           elif [[ "${{ inputs.ref }}" == v* ]]; then
+            # Tag-based version
             VERSION="${{ inputs.ref }}"
+            echo "Using tag version: $VERSION"
           else
-            # Get SHA-based version
-            VERSION="sha-$(echo '${{ inputs.ref }}' | cut -c1-7)"
+            # For branch builds, derive version from the actual commit SHA
+            # First try to read from artifact manifest (most reliable)
+            SHA_SHORT=$(echo "$HEAD_SHA" | cut -c1-7)
+            VERSION="sha-${SHA_SHORT}"
+            echo "Using SHA-based version from build: $VERSION"
+            
+            # Verify the artifact exists in S3
+            if aws s3 ls "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/${VERSION}/artifact-manifest.json" > /dev/null 2>&1; then
+              echo "✅ Artifact verified in S3"
+            else
+              echo "::warning::Artifact not found at expected path, checking LATEST marker..."
+              # Fallback: read LATEST marker from S3
+              LATEST_VERSION=$(aws s3 cp "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/LATEST" - 2>/dev/null || echo "")
+              if [ -n "$LATEST_VERSION" ]; then
+                VERSION="$LATEST_VERSION"
+                echo "Using LATEST version from S3: $VERSION"
+              fi
+            fi
           fi
           
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Version: $VERSION"
+          echo "Final version: $VERSION"
 
   # ============================================
   # JOB: GET VERSION (when skipping build)
