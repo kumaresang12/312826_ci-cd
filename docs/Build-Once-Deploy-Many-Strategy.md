@@ -757,35 +757,64 @@ jobs:
             # Wait for rollout
             kubectl rollout status deployment/${{ inputs.application }} -n ${{ env.K8S_NAMESPACE }} --timeout=300s
           fi
-      
-      - name: Update deployment state
-        if: inputs.dry-run == false
+
+  # Separate job for state update (runs after successful deployment)
+  update-state:
+    name: Update Deployment State
+    runs-on: ubuntu-latest
+    needs: deploy
+    if: always() && needs.deploy.result == 'success' && inputs.dry-run == false
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Save deployment state to S3
         run: |
-          STATE_FILE="deployments/state/${{ needs.prepare.outputs.account-type }}/${{ inputs.environment }}.yaml"
+          ENV="${{ inputs.environment }}"
+          APP="${{ inputs.application }}"
+          VERSION="${{ inputs.version }}"
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          DATE=$(date +%Y-%m-%d)
           
-          # Update or create state file
-          if [ -f "$STATE_FILE" ]; then
-            yq eval ".applications.${{ inputs.application }}.version = \"${{ inputs.version }}\"" -i $STATE_FILE
-            yq eval ".applications.${{ inputs.application }}.deployedAt = \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"" -i $STATE_FILE
-            yq eval ".applications.${{ inputs.application }}.deployedBy = \"${{ github.actor }}\"" -i $STATE_FILE
-          else
-            cat > $STATE_FILE << EOF
-          applications:
-            ${{ inputs.application }}:
-              version: "${{ inputs.version }}"
-              deployedAt: "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-              deployedBy: "${{ github.actor }}"
+          # Create deployment record
+          cat > deployment-record.json << EOF
+          {
+            "deployment": {
+              "application": "${APP}",
+              "version": "${VERSION}",
+              "environment": "${ENV}",
+              "namespace": "${{ env.K8S_NAMESPACE }}"
+            },
+            "metadata": {
+              "deployedBy": "${{ github.actor }}",
+              "deployedAt": "${TIMESTAMP}",
+              "workflowRunId": ${{ github.run_id }},
+              "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+          }
           EOF
-          fi
-      
-      - name: Commit state update
-        if: inputs.dry-run == false
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add deployments/state/
-          git commit -m "chore: update deployment state for ${{ inputs.application }}:${{ inputs.version }} in ${{ inputs.environment }}"
-          git push
+          
+          echo "Deployment record:"
+          cat deployment-record.json | jq .
+          
+          # Save to history (for audit trail)
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/deployments/${DATE}/${APP}-${ENV}-${TIMESTAMP}.json"
+          
+          # Save as current state (for quick lookup and rollback)
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}/current.json"
+          
+          # Also save versioned state for rollback history
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}/${VERSION}.json"
+          
+          echo "✅ Deployment state saved to S3"
 ```
 
 ---
@@ -915,7 +944,7 @@ Create the `deployments/` directory structure in `312826_ci-cd`.
 For rollbacks within the same account, simply redeploy a previous version:
 
 ```yaml
-# 312826_ci-cd/.github/workflows/deploy/rollback.yml
+# 312826_ci-cd/.github/workflows/rollback.yml
 name: Emergency Rollback
 
 on:
@@ -931,41 +960,75 @@ on:
         description: 'Version to rollback to (empty = previous)'
         required: false
 
+env:
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+
 jobs:
-  rollback:
+  determine-version:
+    name: Determine Rollback Version
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    outputs:
+      current-version: ${{ steps.versions.outputs.current }}
+      rollback-version: ${{ steps.versions.outputs.rollback }}
+    
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Determine rollback version
-        id: version
-        run: |
-          if [ -n "${{ inputs.target-version }}" ]; then
-            echo "version=${{ inputs.target-version }}" >> $GITHUB_OUTPUT
-          else
-            # Get previous version from state history
-            CURRENT=$(yq eval ".applications.${{ inputs.application }}.version" deployments/state/*/${{ inputs.environment }}.yaml)
-            PREVIOUS=$(git log --oneline -2 -- "deployments/state/*/${{ inputs.environment }}.yaml" | tail -1 | cut -d' ' -f1)
-            git show $PREVIOUS:deployments/state/*/${{ inputs.environment }}.yaml | yq eval ".applications.${{ inputs.application }}.version" - > prev_version
-            echo "version=$(cat prev_version)" >> $GITHUB_OUTPUT
-          fi
-      
-      - name: Trigger deployment
-        uses: ./.github/workflows/deploy/deploy-application.yml
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          application: ${{ inputs.application }}
-          version: ${{ steps.version.outputs.version }}
-          environment: ${{ inputs.environment }}
-          dry-run: false
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Determine versions from S3
+        id: versions
+        run: |
+          APP="${{ inputs.application }}"
+          ENV="${{ inputs.environment }}"
+          STATE_PATH="s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}"
+          
+          # Get current version from S3
+          echo "Fetching current state from: ${STATE_PATH}/current.json"
+          
+          if aws s3 cp "${STATE_PATH}/current.json" current-state.json 2>/dev/null; then
+            CURRENT=$(jq -r '.deployment.version' current-state.json)
+            echo "current=${CURRENT}" >> $GITHUB_OUTPUT
+            echo "Current version: ${CURRENT}"
+          else
+            echo "::error::No deployment state found for ${APP} in ${ENV}"
+            exit 1
+          fi
+          
+          # Determine rollback version
+          if [ -n "${{ inputs.target-version }}" ]; then
+            ROLLBACK="${{ inputs.target-version }}"
+          else
+            # List all versioned state files, find second most recent
+            VERSIONS=$(aws s3 ls "${STATE_PATH}/" | grep -E '\.json$' | grep -v 'current.json' | sort -r | head -2)
+            ROLLBACK=$(echo "$VERSIONS" | tail -1 | awk '{print $4}' | sed 's/.json$//')
+          fi
+          
+          echo "rollback=${ROLLBACK}" >> $GITHUB_OUTPUT
+          echo "Rollback version: ${ROLLBACK}"
+
+  rollback:
+    name: Execute Rollback
+    needs: determine-version
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ inputs.application }}
+      version: ${{ needs.determine-version.outputs.rollback-version }}
+      environment: ${{ inputs.environment }}
+      dry-run: false
+    secrets: inherit
 ```
 
 ### Rollback Audit
 
 All deployments are tracked in:
-1. **Git history** of `deployments/state/` files
-2. **S3 promotion records** in `s3://312826-riai-deployment-artifacts/promotions/`
-3. **GitHub Actions workflow runs**
+1. **S3 state files** at `s3://312826-riai-deployment-artifacts/state/<env>/<app>/`
+2. **S3 deployment history** at `s3://312826-riai-deployment-artifacts/deployments/<date>/`
+3. **S3 promotion records** at `s3://312826-riai-deployment-artifacts/promotions/<date>/`
+4. **GitHub Actions workflow runs**
 
 ---
 
@@ -993,7 +1056,7 @@ All deployments are tracked in:
 Every action is traceable:
 - **Build**: GitHub Actions workflow run → Artifact manifest in S3
 - **Promotion**: GitHub Actions workflow run → Promotion record in S3
-- **Deployment**: GitHub Actions workflow run → State commit in Git
+- **Deployment**: GitHub Actions workflow run → Deployment state in S3
 
 ---
 
