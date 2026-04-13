@@ -355,20 +355,6 @@ jobs:
         with:
           script: |
             const version = '${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}';
-            const envType = '${{ vars.ENVIRONMENT_TYPE }}';
-            
-            // Determine source environment type based on target
-            let sourceEnvType;
-            switch (envType) {
-              case 'performance':
-                sourceEnvType = 'test';
-                break;
-              case 'production':
-                sourceEnvType = 'performance';
-                break;
-              default:
-                sourceEnvType = 'development';
-            }
             
             await github.rest.actions.createWorkflowDispatch({
               owner: context.repo.owner,
