@@ -462,16 +462,28 @@ jobs:
           
           # Check if kustomization.yaml exists
           if [ -f "kustomization.yaml" ]; then
-            # Update image reference
-            kustomize edit set image placeholder=${IMAGE_REF}
-            kustomize edit set image ${{ inputs.application }}=${IMAGE_REF}
+            ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+            
+            # Determine which kustomization to edit for image
+            # If using base/overlays structure, edit base; otherwise edit root
+            if [ -d "base" ] && [ -f "base/kustomization.yaml" ]; then
+              echo "Setting image in base kustomization..."
+              pushd base > /dev/null
+              kustomize edit set image placeholder=${IMAGE_REF}
+              kustomize edit set image golden-fastapi-template=${IMAGE_REF}
+              kustomize edit set image ${{ inputs.application }}=${IMAGE_REF}
+              popd > /dev/null
+            else
+              kustomize edit set image placeholder=${IMAGE_REF}
+              kustomize edit set image ${{ inputs.application }}=${IMAGE_REF}
+            fi
             
             # Check for environment overlay
-            ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
             if [ -d "overlays/${ENV_TYPE}" ]; then
               echo "Using overlay: overlays/${ENV_TYPE}"
               kustomize build "overlays/${ENV_TYPE}" > ../rendered-manifests.yaml
             else
+              echo "No overlay found for ${ENV_TYPE}, using base"
               kustomize build . > ../rendered-manifests.yaml
             fi
           else
