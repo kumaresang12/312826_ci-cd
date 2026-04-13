@@ -18,6 +18,7 @@ namespace: golden-fastapi
 source:
   repository: Accenture-NEU/312826_architecture_blueprints
   path: python-fastapi
+  buildWorkflow: build.yml
 
 # Docker image configuration
 image:

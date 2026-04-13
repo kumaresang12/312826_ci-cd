@@ -28,11 +28,6 @@ on:
         required: true
         type: string
       
-      repository:
-        description: 'Source repository (e.g., 312826_architecture_blueprints)'
-        required: true
-        type: string
-      
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'
         required: false
@@ -89,9 +84,42 @@ jobs:
       environment-type: ${{ steps.validate.outputs.environment-type }}
       needs-promotion: ${{ steps.promotion.outputs.needed }}
       version: ${{ steps.version.outputs.version }}
+      source-repository: ${{ steps.config.outputs.repository }}
+      build-workflow: ${{ steps.config.outputs.build-workflow }}
     
     steps:
       - uses: actions/checkout@v4
+
+      - name: Parse application config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ inputs.application }}/config.yaml"
+          if [ ! -f "$CONFIG" ]; then
+            echo "::error::Application config not found: $CONFIG"
+            echo "::error::Please register your application first"
+            exit 1
+          fi
+          
+          # Extract source repository from config.yaml
+          # Format in config: "Accenture-NEU/312826_architecture_blueprints" or just "312826_architecture_blueprints"
+          SOURCE_REPO=$(yq -r '.source.repository // ""' "$CONFIG")
+          
+          if [ -z "$SOURCE_REPO" ]; then
+            echo "::error::source.repository not defined in $CONFIG"
+            exit 1
+          fi
+          
+          # Extract build workflow filename
+          BUILD_WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
+          
+          # Extract just the repo name if full path is provided (remove org prefix)
+          REPO_NAME=$(echo "$SOURCE_REPO" | sed 's|.*/||')
+          
+          echo "repository=$REPO_NAME" >> $GITHUB_OUTPUT
+          echo "build-workflow=$BUILD_WORKFLOW" >> $GITHUB_OUTPUT
+          echo "Source repository: $REPO_NAME"
+          echo "Build workflow: $BUILD_WORKFLOW"
+          echo "✅ Application config parsed"
 
       - name: Validate environment configuration
         id: validate
@@ -114,16 +142,6 @@ jobs:
           
           echo "environment-type=${{ vars.ENVIRONMENT_TYPE }}" >> $GITHUB_OUTPUT
           echo "✅ Environment configuration valid"
-
-      - name: Validate application config exists
-        run: |
-          CONFIG="deployments/applications/${{ inputs.application }}/config.yaml"
-          if [ ! -f "$CONFIG" ]; then
-            echo "::error::Application config not found: $CONFIG"
-            echo "::error::Please register your application first"
-            exit 1
-          fi
-          echo "✅ Application config found"
 
       - name: Determine if promotion is needed
         id: promotion
@@ -176,10 +194,11 @@ jobs:
           github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
             const owner = '${{ env.GITHUB_ORG }}';
-            const repo = '${{ inputs.repository }}';
+            const repo = '${{ needs.validate.outputs.source-repository }}';
             const ref = '${{ inputs.ref }}';
+            const workflow_id = '${{ needs.validate.outputs.build-workflow }}';
             
-            console.log(`Triggering build in ${owner}/${repo} on ref '${ref}'`);
+            console.log(`Triggering ${workflow_id} in ${owner}/${repo} on ref '${ref}'`);
             
             const inputs = {};
             if ('${{ inputs.version-override }}') {
@@ -190,29 +209,17 @@ jobs:
             const triggerTime = new Date().toISOString();
             console.log(`Trigger time: ${triggerTime}`);
             
-            // Try different workflow file names
-            const workflowFiles = ['build.yml', 'build-only.yml', 'ci.yml'];
-            let triggeredWorkflow = null;
-            
-            for (const workflow_id of workflowFiles) {
-              try {
-                await github.rest.actions.createWorkflowDispatch({
-                  owner,
-                  repo,
-                  workflow_id,
-                  ref,
-                  inputs
-                });
-                console.log(`✅ Triggered workflow: ${workflow_id}`);
-                triggeredWorkflow = workflow_id;
-                break;
-              } catch (e) {
-                console.log(`Could not trigger ${workflow_id}: ${e.message}`);
-              }
-            }
-            
-            if (!triggeredWorkflow) {
-              core.setFailed('Could not find a build workflow to trigger');
+            try {
+              await github.rest.actions.createWorkflowDispatch({
+                owner,
+                repo,
+                workflow_id,
+                ref,
+                inputs
+              });
+              console.log(`✅ Triggered workflow: ${workflow_id}`);
+            } catch (e) {
+              core.setFailed(`Failed to trigger ${workflow_id}: ${e.message}`);
               return;
             }
             
@@ -227,7 +234,7 @@ jobs:
               const runs = await github.rest.actions.listWorkflowRuns({
                 owner,
                 repo,
-                workflow_id: triggeredWorkflow,
+                workflow_id,
                 event: 'workflow_dispatch',
                 per_page: 10,
                 created: `>=${triggerTime.split('T')[0]}`  // Filter to today
@@ -266,7 +273,7 @@ jobs:
           github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
             const owner = '${{ env.GITHUB_ORG }}';
-            const repo = '${{ inputs.repository }}';
+            const repo = '${{ needs.validate.outputs.source-repository }}';
             const runId = ${{ steps.trigger.outputs.run-id || 0 }};
             
             if (!runId) {
@@ -450,7 +457,7 @@ jobs:
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Repository | \`${{ inputs.repository }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Repository | \`${{ needs.validate.outputs.source-repository }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Ref | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment Type | ${{ vars.ENVIRONMENT_TYPE }} |" >> $GITHUB_STEP_SUMMARY
