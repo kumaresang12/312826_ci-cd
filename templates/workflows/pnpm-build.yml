@@ -17,8 +17,7 @@
 # SETUP:
 # 1. Copy this file to your repo's .github/workflows/build.yml
 # 2. Update the configuration values below
-# 3. Ensure your repo has the AWS_BUILD_ROLE_ARN variable configured
-# 4. Register your app in 312826_ci-cd/deployments/applications/
+# 3. Register your app in 312826_ci-cd/deployments/applications/
 # =============================================================================
 
 name: Build

@@ -471,10 +471,15 @@ jobs:
             cd "${ARTIFACT_DIR}"
           fi
           
-          # Install kustomize if not present
+          # Install kustomize (pinned version with checksum verification)
           if ! command -v kustomize &> /dev/null; then
-            curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+            KUSTOMIZE_VERSION="5.4.1"
+            KUSTOMIZE_CHECKSUM="3e89caa9e5d6f9b95f1b28c812fa1697e21a871f6e0ceee3e8d19f9c81d47a5e"
+            curl -sLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+            echo "${KUSTOMIZE_CHECKSUM}  kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" | sha256sum -c -
+            tar -xzf "kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
             sudo mv kustomize /usr/local/bin/
+            rm -f "kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
           fi
           
           # Check if kustomization.yaml exists
