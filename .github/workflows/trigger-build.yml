@@ -66,11 +66,22 @@ jobs:
       run-url: ${{ steps.trigger.outputs.run-url }}
       
     steps:
+      - name: Validate cross-repo token
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          if [ -z "$CROSS_REPO_TOKEN" ]; then
+            echo "::error::CROSS_REPO_TOKEN secret is required to trigger builds in other repositories."
+            echo "::error::Please configure this secret at the organization or repository level."
+            exit 1
+          fi
+          echo "✅ CROSS_REPO_TOKEN is configured"
+
       - name: Trigger workflow dispatch
         id: trigger
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.CROSS_REPO_TOKEN }}
           script: |
             const owner = '${{ env.GITHUB_ORG }}';
             const repo = '${{ inputs.repository }}';
@@ -167,7 +178,7 @@ jobs:
       - name: Wait for workflow to complete
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.CROSS_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.CROSS_REPO_TOKEN }}
           script: |
             const owner = '${{ env.GITHUB_ORG }}';
             const repo = '${{ inputs.repository }}';
