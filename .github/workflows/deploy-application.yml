@@ -335,7 +335,8 @@ jobs:
         env:
           AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
           AWS_REGION: ${{ vars.AWS_REGION }}
-          ENVIRONMENT: ${{ inputs.environment }}
+          # Note: ENVIRONMENT comes from GITHUB_ENV (set by "Load environment values" step)
+          # which maps env type -> app environment (sandbox/development → dev, etc.)
           GITHUB_VARS_JSON: ${{ toJSON(vars) }}
           GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
@@ -621,6 +622,33 @@ jobs:
         with:
           version: 'v3.14.0'
 
+      - name: Load environment values
+        id: env-values
+        run: |
+          APP="${{ inputs.application }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          
+          # Check for environment-specific config
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          if [ -f "$ENV_CONFIG" ]; then
+            echo "Loading environment config: $ENV_CONFIG"
+            
+            # Export env vars from the 'env:' section
+            while IFS= read -r line; do
+              if [ -n "$line" ]; then
+                key="${line%%=*}"
+                value="${line#*=}"
+                if echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
+                  echo "${key}=${value}" >> "$GITHUB_ENV"
+                  echo "  Exported: ${key}=${value}"
+                fi
+              fi
+            done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
+          else
+            echo "No environment config found at: $ENV_CONFIG"
+          fi
+
       - name: Prepare Helm values
         id: helm-values
         run: |
@@ -651,7 +679,7 @@ jobs:
         env:
           AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
           AWS_REGION: ${{ vars.AWS_REGION }}
-          ENVIRONMENT: ${{ inputs.environment }}
+          # Note: ENVIRONMENT comes from GITHUB_ENV (set by previous step loading env config)
           GITHUB_VARS_JSON: ${{ toJSON(vars) }}
           GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
