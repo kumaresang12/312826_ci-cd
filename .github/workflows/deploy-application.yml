@@ -117,6 +117,7 @@ jobs:
       deployment-type: ${{ steps.config.outputs.deployment-type }}
       image-repository: ${{ steps.artifact.outputs.image-repository }}
       has-deploy-values: ${{ steps.artifact.outputs.has-deploy-values }}
+      manifests-path: ${{ steps.artifact.outputs.manifests-path }}
       
     steps:
       - uses: actions/checkout@v4
@@ -257,6 +258,11 @@ jobs:
           # Extract image repository from manifest
           IMAGE_REPO=$(jq -r '.images[0].repository' artifact/artifact-manifest.json)
           echo "image-repository=$IMAGE_REPO" >> $GITHUB_OUTPUT
+          
+          # Extract manifests path from artifact manifest, default to 'k8s'
+          MANIFESTS_PATH=$(jq -r '.deployment.manifestsPath // "k8s"' artifact/artifact-manifest.json | sed 's|/$||')
+          echo "manifests-path=$MANIFESTS_PATH" >> $GITHUB_OUTPUT
+          echo "Manifests path: $MANIFESTS_PATH"
           
           echo "✅ Artifacts downloaded"
           ls -la artifact/
@@ -449,11 +455,21 @@ jobs:
         run: |
           ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
           IMAGE_REF="${ECR_URI}/${{ needs.prepare.outputs.image-repository }}:${{ inputs.version }}"
+          MANIFESTS_PATH="${{ needs.prepare.outputs.manifests-path }}"
+          APP_NAME="${{ inputs.application }}"
+          ARTIFACT_DIR="${GITHUB_WORKSPACE}/artifact"
+          OUTPUT_FILE="${ARTIFACT_DIR}/rendered-manifests.yaml"
           
           echo "Image reference: $IMAGE_REF"
+          echo "Manifests path: $MANIFESTS_PATH"
           
-          # Navigate to manifests directory
-          cd artifact/k8s 2>/dev/null || cd artifact
+          # Navigate to manifests directory (configurable path from artifact manifest)
+          if [ -d "${ARTIFACT_DIR}/${MANIFESTS_PATH}" ]; then
+            cd "${ARTIFACT_DIR}/${MANIFESTS_PATH}"
+          else
+            echo "::warning::Manifests path '${ARTIFACT_DIR}/${MANIFESTS_PATH}' not found, trying artifact/"
+            cd "${ARTIFACT_DIR}"
+          fi
           
           # Install kustomize if not present
           if ! command -v kustomize &> /dev/null; then
@@ -470,37 +486,37 @@ jobs:
             if [ -d "base" ] && [ -f "base/kustomization.yaml" ]; then
               echo "Setting image in base kustomization..."
               pushd base > /dev/null
+              # Set image for placeholder and application name only (not hardcoded names)
               kustomize edit set image placeholder=${IMAGE_REF}
-              kustomize edit set image golden-fastapi-template=${IMAGE_REF}
-              kustomize edit set image ${{ inputs.application }}=${IMAGE_REF}
+              kustomize edit set image "${APP_NAME}=${IMAGE_REF}"
               popd > /dev/null
             else
               kustomize edit set image placeholder=${IMAGE_REF}
-              kustomize edit set image ${{ inputs.application }}=${IMAGE_REF}
+              kustomize edit set image "${APP_NAME}=${IMAGE_REF}"
             fi
             
             # Check for environment overlay
             if [ -d "overlays/${ENV_TYPE}" ]; then
               echo "Using overlay: overlays/${ENV_TYPE}"
-              kustomize build "overlays/${ENV_TYPE}" > ../rendered-manifests.yaml
+              kustomize build "overlays/${ENV_TYPE}" > "${OUTPUT_FILE}"
             else
               echo "No overlay found for ${ENV_TYPE}, using base"
-              kustomize build . > ../rendered-manifests.yaml
+              kustomize build . > "${OUTPUT_FILE}"
             fi
           else
             # Fallback: concatenate all YAML files
-            cat *.yaml > ../rendered-manifests.yaml
+            cat *.yaml > "${OUTPUT_FILE}"
           fi
           
           # Replace image placeholder in rendered manifests
-          sed -i "s|placeholder:latest|${IMAGE_REF}|g" ../rendered-manifests.yaml
-          sed -i "s|${{ inputs.application }}:latest|${IMAGE_REF}|g" ../rendered-manifests.yaml
+          sed -i "s|placeholder:latest|${IMAGE_REF}|g" "${OUTPUT_FILE}"
+          sed -i "s|${APP_NAME}:latest|${IMAGE_REF}|g" "${OUTPUT_FILE}"
           
           # Substitute environment variables (placeholders resolved from deploy-values.yaml)
           echo ""
           echo "Running placeholder substitution..."
-          envsubst < ../rendered-manifests.yaml > ../rendered-manifests-subst.yaml
-          mv ../rendered-manifests-subst.yaml ../rendered-manifests.yaml
+          envsubst < "${OUTPUT_FILE}" > "${OUTPUT_FILE}.tmp"
+          mv "${OUTPUT_FILE}.tmp" "${OUTPUT_FILE}"
           
           # Fix boolean values in ConfigMap data (YAML interprets unquoted false/true as boolean)
           # This ensures ConfigMap data values stay as strings
@@ -508,10 +524,10 @@ jobs:
           
           # Quote boolean-like values that appear as ConfigMap data
           # Pattern: '  KEY: false' or '  KEY: true' (indented, typical of data: block)
-          sed -i -E 's/^(  [A-Z_]+): (false|true|False|True)$/\1: "\2"/g' ../rendered-manifests.yaml
+          sed -i -E 's/^(  [A-Z_]+): (false|true|False|True)$/\1: "\2"/g' "${OUTPUT_FILE}"
           
           echo "Rendered manifests:"
-          cat ../rendered-manifests.yaml
+          cat "${OUTPUT_FILE}"
 
       - name: Validate manifests
         run: |
