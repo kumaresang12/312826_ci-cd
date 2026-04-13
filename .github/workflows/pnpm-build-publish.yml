@@ -250,9 +250,9 @@ on:
         value: ${{ jobs.publish.outputs.published }}
 
 env:
-  AWS_REGION: us-east-1
-  AWS_ACCOUNT_ID: '952787156724'
-  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+  AWS_REGION: ${{ vars.AWS_MASTER_REGION }}
+  AWS_ACCOUNT_ID: ${{ vars.AWS_MASTER_ACCOUNT_ID }}
+  S3_ARTIFACT_BUCKET: ${{ vars.S3_ARTIFACT_BUCKET }}
 
 jobs:
   # ============================================
