@@ -48,7 +48,7 @@ jobs:
 
 ## Setup Requirements
 
-1. Configure `AWS_BUILD_ROLE_ARN` repository variable
+1. No `AWS_BUILD_ROLE_ARN` repository variable is currently required by these templates; the reusable build workflows use their existing built-in AWS role configuration.
 2. Register your app in `312826_ci-cd/deployments/applications/<app-name>/`
 
 ---
