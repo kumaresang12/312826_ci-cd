@@ -23,8 +23,7 @@
 #       secrets: inherit
 #
 # Prerequisites:
-# 1. GitHub repository variable: AWS_BUILD_ROLE_ARN (IAM role for build)
-# 2. Application must be registered in deployments/applications/<app-name>/
+# 1. Application must be registered in deployments/applications/<app-name>/
 # =============================================================================
 
 name: Python Build & Publish Artifacts
