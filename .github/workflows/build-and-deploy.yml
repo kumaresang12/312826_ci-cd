@@ -339,84 +339,37 @@ jobs:
   # ============================================
   promote:
     name: Promote
-    runs-on: ubuntu-latest
     needs: [validate, build, get-existing-version]
     if: |
       always() &&
       needs.validate.outputs.needs-promotion == 'true' &&
       (needs.build.result == 'success' || needs.get-existing-version.result == 'success')
-    environment: ${{ inputs.environment }}
-    
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Trigger promotion workflow
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const version = '${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}';
-            
-            await github.rest.actions.createWorkflowDispatch({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              workflow_id: 'promote-artifact.yml',
-              ref: 'main',
-              inputs: {
-                application: '${{ inputs.application }}',
-                version: version,
-                'target-environment': '${{ inputs.environment }}',
-                'dry-run': '${{ inputs.dry-run }}'
-              }
-            });
-            
-            console.log('✅ Promotion triggered');
-
-      - name: Wait for promotion
-        if: inputs.dry-run == false
-        run: |
-          echo "Waiting for promotion to complete..."
-          sleep 60  # Simple wait - in production, poll the workflow status
+    uses: ./.github/workflows/promote-artifact.yml
+    with:
+      application: ${{ inputs.application }}
+      version: ${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}
+      target-environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
 
   # ============================================
   # JOB: DEPLOY
   # ============================================
   deploy:
     name: Deploy
-    runs-on: ubuntu-latest
     needs: [validate, build, get-existing-version, promote]
     if: |
       always() &&
       (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       (needs.get-existing-version.result == 'success' || needs.get-existing-version.result == 'skipped') &&
       (needs.promote.result == 'success' || needs.promote.result == 'skipped')
-    
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Get version
-        id: version
-        run: |
-          VERSION="${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
-      - name: Trigger deployment workflow
-        uses: actions/github-script@v7
-        with:
-          script: |
-            await github.rest.actions.createWorkflowDispatch({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              workflow_id: 'deploy-application.yml',
-              ref: 'main',
-              inputs: {
-                application: '${{ inputs.application }}',
-                version: '${{ steps.version.outputs.version }}',
-                environment: '${{ inputs.environment }}',
-                'dry-run': '${{ inputs.dry-run }}'
-              }
-            });
-            
-            console.log('✅ Deployment triggered');
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ inputs.application }}
+      version: ${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
 
   # ============================================
   # JOB: SUMMARY
