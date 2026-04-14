@@ -598,7 +598,7 @@ jobs:
 
       - name: Remove Runner IP from EKS whitelist
         if: always()
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/eks-ip-whitelist@dev
+        uses: ./.github/actions/eks-ip-whitelist
         with:
           action: remove
           eks_cluster_name: ${{ inputs.environment }}-riai-eks
@@ -631,7 +631,7 @@ jobs:
 
       - name: Setup EKS Access
         id: eks-access
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/setup-eks-access@dev
+        uses: ./.github/actions/setup-eks-access
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
@@ -826,7 +826,7 @@ jobs:
 
       - name: Remove Runner IP from EKS whitelist
         if: always()
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/eks-ip-whitelist@dev
+        uses: ./.github/actions/eks-ip-whitelist
         with:
           action: remove
           eks_cluster_name: ${{ inputs.environment }}-riai-eks
