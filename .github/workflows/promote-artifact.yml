@@ -498,6 +498,8 @@ jobs:
           
           if [ "${{ inputs.dry-run }}" == "true" ]; then
             echo "⚠️ **This was a dry-run. No images were copied.**" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.validate.outputs.skip-copy }}" == "true" ]; then
+            echo "✅ **Image already exists in the target account. Promotion was skipped.**" >> $GITHUB_STEP_SUMMARY
           else
             REPLICATE_STATUS="${{ needs.replicate-image.result }}"
             if [ "$REPLICATE_STATUS" == "success" ]; then
