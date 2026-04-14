@@ -301,7 +301,7 @@ jobs:
 
       - name: Setup EKS Access
         id: eks-access
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/setup-eks-access@dev
+        uses: ./.github/actions/setup-eks-access
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
