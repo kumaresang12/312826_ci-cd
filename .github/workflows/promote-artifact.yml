@@ -259,7 +259,16 @@ jobs:
       - name: Install crane
         run: |
           VERSION="v0.19.1"
-          curl -sL "https://github.com/google/go-containerregistry/releases/download/${VERSION}/go-containerregistry_Linux_x86_64.tar.gz" | tar -xzf - crane
+          ARCHIVE="go-containerregistry_Linux_x86_64.tar.gz"
+          CHECKSUMS="checksums.txt"
+          BASE_URL="https://github.com/google/go-containerregistry/releases/download/${VERSION}"
+
+          curl -fsSL -o "${ARCHIVE}" "${BASE_URL}/${ARCHIVE}"
+          curl -fsSL -o "${CHECKSUMS}" "${BASE_URL}/${CHECKSUMS}"
+
+          grep "  ${ARCHIVE}\$" "${CHECKSUMS}" | sha256sum -c -
+
+          tar -xzf "${ARCHIVE}" crane
           sudo mv crane /usr/local/bin/
           crane version
 
