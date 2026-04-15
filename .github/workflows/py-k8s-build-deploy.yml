@@ -203,6 +203,23 @@ on:
         type: boolean
         default: false
 
+    secrets:
+      secret-parameters:
+        description: |
+          GitHub Environment secrets or variables to substitute in manifests using envsubst.
+          The calling workflow must resolve the values before passing them.
+          Format: ENV_VAR_NAME=<resolved_value> (one per line)
+          Example (in calling workflow's secrets block):
+            secrets:
+              secret-parameters: |
+                MY_API_KEY=secrets.API_KEY
+                DB_PASSWORD=secrets.DB_PASSWORD
+                SOME_VAR=vars.SOME_CONFIG
+          (wrap each value in the caller with the expression syntax)
+          The placeholders ${ENV_VAR_NAME} in k8s manifests will be replaced with the resolved values.
+          Values are automatically masked by the platform since this is a workflow secret.
+        required: false
+
     outputs:
       image-uri:
         description: 'The full ECR image URI that was built'
@@ -432,14 +449,86 @@ jobs:
           
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
           while IFS= read -r -d '' file; do
+            echo "   File content before substitution:"
+            cat "$file"
             if grep -q '\${' "$file"; then
               echo "   Substituting in: $file"
               envsubst < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
             fi
+            echo "   File content after substitution:"
+            cat "$file"
           done
           
           echo "✅ SSM parameter substitution complete"
+
+      # ----------------------------------------
+      # GitHub Secret/Variable Substitution (Optional)
+      # ----------------------------------------
+      - name: Substitute secret parameters in manifests
+        shell: bash
+        env:
+          SECRET_PARAMS: ${{ secrets.secret-parameters }}
+        run: |
+          if [ -z "${SECRET_PARAMS}" ]; then
+            echo "ℹ️ No secret parameters provided, skipping substitution"
+            exit 0
+          fi
+
+          echo "🔐 Substituting secret parameters in Kubernetes manifests..."
+          
+          MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
+          
+          # Parse each ENV_VAR_NAME=value line, export them, and mask in logs
+          while IFS= read -r line; do
+            # Skip empty lines and comments
+            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+              continue
+            fi
+            
+            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+            VAR_VALUE="${line#*=}"
+            
+            # Validate variable name
+            if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+              echo "❌ ERROR: '${VAR_NAME}' is not a valid environment variable name (use UPPER_SNAKE_CASE)"
+              exit 1
+            fi
+            
+            if [ -z "$VAR_VALUE" ]; then
+              echo "❌ ERROR: Empty value for ${VAR_NAME}; this would leave \${${VAR_NAME}} unresolved in manifests"
+              exit 1
+            fi
+            
+            # Mask value in logs
+            echo "::add-mask::${VAR_VALUE}"
+            echo "   ✅ ${VAR_NAME} length: ${#VAR_VALUE}"
+            
+            export "${VAR_NAME}=${VAR_VALUE}"
+            echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
+          done <<< "${SECRET_PARAMS}"
+
+          echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
+          # Find and substitute in all yaml files in manifests path
+          echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
+          find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
+          # while IFS= read -r -d '' file; do
+            file="k8s/secrets.yaml"
+            echo "   Checking file: $file"
+            echo "   File content before substitution:"
+            
+            cat "$file"
+            if grep -q '\${' "$file"; then
+              echo "   Substituting in: $file"
+              envsubst < "$file" > "${file}.tmp"
+              mv "${file}.tmp" "$file"
+            fi
+            echo "   File content after substitution:"
+            cat "$file"
+          # done
+          
+          
+          echo "✅ Secret parameter substitution complete"
 
       - name: Deploy to Kubernetes
         id: deploy
