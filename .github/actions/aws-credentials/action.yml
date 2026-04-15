@@ -137,7 +137,7 @@ runs:
         
         # If AWS Account ID not provided, it should be passed from the workflow
         if [ -z "$AWS_ACCOUNT_ID" ]; then
-          echo "❌ ERROR: aws-account-id input is required."
+          echo "❌ ERROR: aws-account-id input was not provided."
           echo "   Define a repository variable named AWS_<ACCOUNT_NAME>_ACCOUNT_ID"
           echo "   and pass it as the aws-account-id input from your workflow."
           echo "   Example: aws-account-id: "'$'"{{ vars.AWS_${ACCOUNT_NAME_UPPER}_ACCOUNT_ID }}"
