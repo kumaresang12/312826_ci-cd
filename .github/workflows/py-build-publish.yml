@@ -1,0 +1,670 @@
+# =============================================================================
+# Reusable Workflow: Build and Publish Artifacts (Build-Once-Deploy-Many)
+# =============================================================================
+# This reusable workflow implements the "build-once" part of the
+# build-once-deploy-many strategy. It:
+#
+# 1. Determines version from git context (tags, commits)
+# 2. Runs tests and linting (Python)
+# 3. Builds Docker image and pushes to DEV account ECR
+# 4. Packages K8s manifests or Helm charts
+# 5. Creates artifact manifest and uploads to S3
+#
+# The artifacts published by this workflow can then be promoted and deployed
+# using the deploy workflows in this repository.
+#
+# Usage in application repository:
+#   jobs:
+#     build:
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
+#       with:
+#         app-name: my-application
+#         ecr-repository: sre-devops/my-application
+#       secrets: inherit
+#
+# Prerequisites:
+# 1. Application must be registered in deployments/applications/<app-name>/
+# =============================================================================
+
+name: Python Build & Publish Artifacts
+
+on:
+  workflow_call:
+    inputs:
+      # =======================================================================
+      # REQUIRED INPUTS
+      # =======================================================================
+      app-name:
+        description: 'Application name (must match the name in deployments/applications/)'
+        required: true
+        type: string
+      
+      ecr-repository:
+        description: 'ECR repository path (e.g., sre-devops/my-application)'
+        required: true
+        type: string
+
+      # =======================================================================
+      # WORKING DIRECTORY
+      # =======================================================================
+      working-directory:
+        description: 'Directory containing application source code (relative to repo root)'
+        required: false
+        type: string
+        default: '.'
+
+      # =======================================================================
+      # VERSIONING
+      # =======================================================================
+      version-override:
+        description: 'Override version (leave empty for auto-detection from git)'
+        required: false
+        type: string
+        default: ''
+
+      # =======================================================================
+      # TEST & LINT CONFIGURATION
+      # =======================================================================
+      skip-tests:
+        description: 'Skip the test and lint phase'
+        required: false
+        type: boolean
+        default: false
+      
+      python-version:
+        description: 'Python version for tests'
+        required: false
+        type: string
+        default: '3.11'
+      
+      install-method:
+        description: 'How to install dependencies: requirements, editable, or pep517'
+        required: false
+        type: string
+        default: 'auto'
+      
+      requirements-file:
+        description: 'Path to requirements file (relative to working-directory)'
+        required: false
+        type: string
+        default: 'requirements.txt'
+      
+      lint-paths:
+        description: 'Paths to lint with flake8 (space-separated, relative to working-directory)'
+        required: false
+        type: string
+        default: 'src app tests'
+      
+      coverage-threshold:
+        description: 'Minimum test coverage percentage (0 to disable)'
+        required: false
+        type: string
+        default: '0'
+      
+      test-command:
+        description: 'Custom test command (leave empty for default pytest)'
+        required: false
+        type: string
+        default: ''
+
+      # =======================================================================
+      # DOCKER BUILD CONFIGURATION
+      # =======================================================================
+      dockerfile:
+        description: 'Path to Dockerfile (relative to working-directory)'
+        required: false
+        type: string
+        default: 'Dockerfile'
+      
+      docker-context:
+        description: 'Docker build context (relative to working-directory, usually .)'
+        required: false
+        type: string
+        default: '.'
+      
+      docker-target:
+        description: 'Docker build target stage (leave empty for default)'
+        required: false
+        type: string
+        default: ''
+      
+      docker-build-args:
+        description: 'Docker build arguments (one per line: KEY=VALUE)'
+        required: false
+        type: string
+        default: ''
+      
+      docker-platforms:
+        description: 'Docker build platforms (comma-separated)'
+        required: false
+        type: string
+        default: 'linux/amd64'
+
+      # =======================================================================
+      # MANIFEST PACKAGING
+      # =======================================================================
+      deployment-type:
+        description: 'Deployment type: kustomize, helm, or raw'
+        required: false
+        type: string
+        default: 'kustomize'
+      
+      manifests-path:
+        description: 'Path to K8s manifests or Helm chart (relative to working-directory)'
+        required: false
+        type: string
+        default: 'k8s/'
+      
+      deploy-values-path:
+        description: 'Path to deploy values.yaml file (relative to working-directory, leave empty to skip)'
+        required: false
+        type: string
+        default: 'deploy/'
+
+      # =======================================================================
+      # CALLER CONTEXT (pass through from caller workflow)
+      # =======================================================================
+      caller-ref:
+        description: 'Pass github.ref from caller for PR/branch detection'
+        required: false
+        type: string
+        default: ''
+      
+      caller-ref-name:
+        description: 'Pass github.ref_name from caller'
+        required: false
+        type: string
+        default: ''
+      
+      caller-sha:
+        description: 'Pass github.sha from caller'
+        required: false
+        type: string
+        default: ''
+
+    outputs:
+      version:
+        description: 'The version that was built'
+        value: ${{ jobs.version.outputs.version }}
+      
+      is-release:
+        description: 'Whether this is a release build'
+        value: ${{ jobs.version.outputs.is-release }}
+      
+      image-digest:
+        description: 'Docker image digest'
+        value: ${{ jobs.build.outputs.image-digest }}
+      
+      image-uri:
+        description: 'Full Docker image URI'
+        value: ${{ jobs.build.outputs.image-uri }}
+      
+      artifacts-published:
+        description: 'Whether artifacts were published to S3'
+        value: ${{ jobs.publish.outputs.published }}
+
+env:
+  AWS_REGION: us-east-1
+  AWS_ACCOUNT_ID: '952787156724'
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+
+
+jobs:
+  # ============================================
+  # JOB: DETERMINE VERSION
+  # ============================================
+  version:
+    name: Determine Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is-release: ${{ steps.version.outputs.is-release }}
+    
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine version and publish status
+        id: version
+        run: |
+          # Use caller context if provided, otherwise use current context
+          REF="${{ inputs.caller-ref || github.ref }}"
+          SHA="${{ inputs.caller-sha || github.sha }}"
+          
+          # Determine version
+          if [ -n "${{ inputs.version-override }}" ]; then
+            VERSION="${{ inputs.version-override }}"
+            IS_RELEASE="true"
+          elif [[ "$REF" == refs/tags/v* ]]; then
+            VERSION="${REF#refs/tags/}"
+            IS_RELEASE="true"
+          else
+            VERSION="sha-${SHA:0:7}"
+            IS_RELEASE="false"
+          fi
+          
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "is-release=$IS_RELEASE" >> $GITHUB_OUTPUT
+          
+          echo "📦 Version: $VERSION"
+          echo "🏷️ Is Release: $IS_RELEASE"
+
+  # ============================================
+  # JOB: TEST & LINT
+  # ============================================
+  test:
+    name: Test & Lint
+    runs-on: ubuntu-latest
+    if: inputs.skip-tests == false
+    
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: 'pip'
+          cache-dependency-path: |
+            ${{ inputs.working-directory }}/requirements*.txt
+            ${{ inputs.working-directory }}/pyproject.toml
+
+      - name: Determine install method
+        id: install-method
+        run: |
+          METHOD="${{ inputs.install-method }}"
+          
+          if [ "$METHOD" == "auto" ]; then
+            if [ -f "pyproject.toml" ]; then
+              METHOD="editable"
+            elif [ -f "${{ inputs.requirements-file }}" ]; then
+              METHOD="requirements"
+            else
+              echo "::warning::No pyproject.toml or requirements file found"
+              METHOD="none"
+            fi
+          fi
+          
+          echo "method=$METHOD" >> $GITHUB_OUTPUT
+          echo "Install method: $METHOD"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          
+          case "${{ steps.install-method.outputs.method }}" in
+            requirements)
+              pip install -r ${{ inputs.requirements-file }}
+              if [ -f "requirements-dev.txt" ]; then pip install -r requirements-dev.txt; fi
+              ;;
+            editable)
+              pip install -e ".[dev]" 2>/dev/null || pip install -e ".[test]" 2>/dev/null || pip install -e .
+              ;;
+            pep517)
+              pip install .
+              ;;
+          esac
+          
+          # Ensure test dependencies are installed
+          pip install pytest pytest-cov flake8
+
+      - name: Lint with flake8
+        run: |
+          echo "Linting paths: ${{ inputs.lint-paths }}"
+          
+          # Critical errors that should fail the build
+          flake8 ${{ inputs.lint-paths }} --count --select=E9,F63,F7,F82 --show-source --statistics
+          
+          # Warnings (non-blocking)
+          flake8 ${{ inputs.lint-paths }} --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+
+      - name: Run tests
+        run: |
+          COVERAGE_THRESHOLD="${{ inputs.coverage-threshold }}"
+          CUSTOM_CMD="${{ inputs.test-command }}"
+          
+          if [ -n "$CUSTOM_CMD" ]; then
+            # Use custom test command
+            eval "$CUSTOM_CMD"
+          else
+            # Default pytest with coverage (supports src/ layout)
+            # If pyproject.toml has [tool.pytest.ini_options] with coverage config,
+            # this will use those settings. Otherwise, --cov=src handles src/ layout.
+            PYTEST_ARGS="--cov=src --cov-report=xml --cov-report=term-missing"
+            
+            if [ "$COVERAGE_THRESHOLD" != "0" ]; then
+              PYTEST_ARGS="$PYTEST_ARGS --cov-fail-under=$COVERAGE_THRESHOLD"
+            fi
+            
+            pytest $PYTEST_ARGS
+          fi
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: |
+            ${{ inputs.working-directory }}/coverage.xml
+            ${{ inputs.working-directory }}/htmlcov/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ============================================
+  # JOB: BUILD & PUSH IMAGE
+  # ============================================
+  build:
+    name: Build & Push Image
+    runs-on: ubuntu-latest
+    needs: [version, test]
+    if: always() && needs.version.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    outputs:
+      image-digest: ${{ steps.build.outputs.digest }}
+      image-uri: ${{ steps.vars.outputs.image-uri }}
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Prepare build variables
+        id: vars
+        run: |
+          REGISTRY="${{ steps.ecr-login.outputs.registry }}"
+          REPO="${{ inputs.ecr-repository }}"
+          VERSION="${{ needs.version.outputs.version }}"
+          SHA="${{ inputs.caller-sha || github.sha }}"
+          
+          IMAGE_URI="${REGISTRY}/${REPO}:${VERSION}"
+          
+          echo "image-uri=$IMAGE_URI" >> $GITHUB_OUTPUT
+          echo "Image URI: $IMAGE_URI"
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: ${{ inputs.working-directory }}/${{ inputs.docker-context }}
+          file: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
+          target: ${{ inputs.docker-target || '' }}
+          build-args: ${{ inputs.docker-build-args }}
+          platforms: ${{ inputs.docker-platforms }}
+          push: true
+          tags: |
+            ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecr-repository }}:${{ needs.version.outputs.version }}
+            ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecr-repository }}:sha-${{ inputs.caller-sha || github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      - name: Output build info
+        run: |
+          echo "## 🐳 Docker Build Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Image | \`${{ steps.vars.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Digest | \`${{ steps.build.outputs.digest }}\` |" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # JOB: PACKAGE ARTIFACTS
+  # ============================================
+  package:
+    name: Package Artifacts
+    runs-on: ubuntu-latest
+    needs: [version, build]
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm (if needed)
+        if: inputs.deployment-type == 'helm'
+        uses: azure/setup-helm@v3
+        with:
+          version: 'v3.14.0'
+
+      - name: Package K8s manifests
+        if: inputs.deployment-type == 'kustomize' || inputs.deployment-type == 'raw'
+        run: |
+          MANIFESTS_PATH="${{ inputs.working-directory }}/${{ inputs.manifests-path }}"
+          
+          if [ ! -d "$MANIFESTS_PATH" ]; then
+            echo "::error::Manifests path not found: $MANIFESTS_PATH"
+            exit 1
+          fi
+          
+          cd "${{ inputs.working-directory }}"
+          tar -czvf k8s-manifests.tar.gz "${{ inputs.manifests-path }}"
+          mv k8s-manifests.tar.gz ../
+          
+          echo "✅ Packaged K8s manifests from: $MANIFESTS_PATH"
+
+      - name: Package deploy values
+        run: |
+          DEPLOY_PATH="${{ inputs.working-directory }}/${{ inputs.deploy-values-path }}"
+          VALUES_FILE="${DEPLOY_PATH}/values.yaml"
+          
+          if [ -f "$VALUES_FILE" ]; then
+            cp "$VALUES_FILE" deploy-values.yaml
+            echo "✅ Packaged deploy values from: $VALUES_FILE"
+          else
+            echo "ℹ️ No deploy values.yaml found at: $VALUES_FILE (optional)"
+          fi
+
+      - name: Package Helm chart
+        if: inputs.deployment-type == 'helm'
+        run: |
+          CHART_PATH="${{ inputs.working-directory }}/${{ inputs.manifests-path }}"
+          
+          if [ ! -f "$CHART_PATH/Chart.yaml" ]; then
+            echo "::error::Helm Chart.yaml not found at: $CHART_PATH"
+            exit 1
+          fi
+          
+          helm package "$CHART_PATH" -d ./
+          mv *.tgz helm-chart.tgz
+          
+          echo "✅ Packaged Helm chart from: $CHART_PATH"
+
+      - name: Create artifact manifest
+        run: |
+          SHA="${{ inputs.caller-sha || github.sha }}"
+          REGISTRY="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
+          
+          # Determine manifest file name
+          if [ "${{ inputs.deployment-type }}" == "helm" ]; then
+            MANIFEST_FILE="helm-chart.tgz"
+          else
+            MANIFEST_FILE="k8s-manifests.tar.gz"
+          fi
+          
+          # Check for deploy values
+          HAS_DEPLOY_VALUES="false"
+          if [ -f "deploy-values.yaml" ]; then
+            HAS_DEPLOY_VALUES="true"
+          fi
+          
+          cat > artifact-manifest.json << EOF
+          {
+            "\$schema": "https://riai.accenture.com/schemas/artifact-manifest-v1.json",
+            "apiVersion": "v1",
+            "artifact": {
+              "name": "${{ inputs.app-name }}",
+              "version": "${{ needs.version.outputs.version }}",
+              "type": "application"
+            },
+            "build": {
+              "repository": "${{ github.repository }}",
+              "commitSha": "${SHA}",
+              "branch": "${{ inputs.caller-ref-name || github.ref_name }}",
+              "buildNumber": ${{ github.run_number }},
+              "buildTimestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+              "workflowRunId": ${{ github.run_id }},
+              "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+              "awsAccountId": "${{ env.AWS_ACCOUNT_ID }}",
+              "awsRegion": "${{ env.AWS_REGION }}"
+            },
+            "images": [
+              {
+                "name": "${{ inputs.app-name }}",
+                "registry": "${REGISTRY}",
+                "repository": "${{ inputs.ecr-repository }}",
+                "tag": "${{ needs.version.outputs.version }}",
+                "digest": "${{ needs.build.outputs.image-digest }}"
+              }
+            ],
+            "artifacts": {
+              "manifests": "${MANIFEST_FILE}",
+              "deployValues": ${HAS_DEPLOY_VALUES}
+            },
+            "deployment": {
+              "type": "${{ inputs.deployment-type }}",
+              "manifestsPath": "${{ inputs.manifests-path }}"
+            }
+          }
+          EOF
+          
+          echo "📋 Artifact manifest:"
+          cat artifact-manifest.json | jq .
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifacts
+          path: |
+            artifact-manifest.json
+            k8s-manifests.tar.gz
+            helm-chart.tgz
+            deploy-values.yaml
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # ============================================
+  # JOB: PUBLISH ARTIFACTS TO S3
+  # ============================================
+  publish:
+    name: Publish to S3
+    runs-on: ubuntu-latest
+    needs: [version, build, package]
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+    
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: build-artifacts
+          path: artifacts/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload to S3
+        id: publish
+        run: |
+          VERSION="${{ needs.version.outputs.version }}"
+          APP_NAME="${{ inputs.app-name }}"
+          S3_PATH="s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP_NAME}/${VERSION}"
+          
+          echo "📤 Uploading artifacts to: $S3_PATH"
+          
+          # Upload manifest (required)
+          aws s3 cp artifacts/artifact-manifest.json "${S3_PATH}/"
+          
+          # Upload K8s manifests (if exists)
+          if [ -f artifacts/k8s-manifests.tar.gz ]; then
+            aws s3 cp artifacts/k8s-manifests.tar.gz "${S3_PATH}/"
+          fi
+          
+          # Upload Helm chart (if exists)
+          if [ -f artifacts/helm-chart.tgz ]; then
+            aws s3 cp artifacts/helm-chart.tgz "${S3_PATH}/"
+          fi
+          
+          # Upload deploy values (if exists)
+          if [ -f artifacts/deploy-values.yaml ]; then
+            aws s3 cp artifacts/deploy-values.yaml "${S3_PATH}/"
+            echo "✅ Uploaded deploy-values.yaml"
+          fi
+          
+          echo "✅ Artifacts uploaded successfully"
+          aws s3 ls "${S3_PATH}/"
+          
+          echo "published=true" >> $GITHUB_OUTPUT
+
+      - name: Update LATEST marker
+        if: needs.version.outputs.is-release == 'true'
+        run: |
+          VERSION="${{ needs.version.outputs.version }}"
+          APP_NAME="${{ inputs.app-name }}"
+          
+          echo "$VERSION" | aws s3 cp - "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP_NAME}/LATEST"
+          echo "✅ Updated LATEST marker to $VERSION"
+
+  # ============================================
+  # JOB: SUMMARY
+  # ============================================
+  summary:
+    name: Build Summary
+    runs-on: ubuntu-latest
+    needs: [version, build, package, publish]
+    if: always()
+    
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## 📦 Build Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | \`${{ inputs.app-name }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | \`${{ needs.version.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Is Release | ${{ needs.version.outputs.is-release }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Image Digest | \`${{ needs.build.outputs.image-digest }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          # Determine overall status
+          BUILD_RESULT="${{ needs.build.result }}"
+          PUBLISH_RESULT="${{ needs.publish.result }}"
+          
+          if [ "$BUILD_RESULT" == "success" ]; then
+            if [ "$PUBLISH_RESULT" == "success" ]; then
+              echo "### ✅ Build completed and artifacts published" >> $GITHUB_STEP_SUMMARY
+              echo "" >> $GITHUB_STEP_SUMMARY
+              echo "**Artifacts available at:**" >> $GITHUB_STEP_SUMMARY
+              echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+              echo "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${{ inputs.app-name }}/${{ needs.version.outputs.version }}/" >> $GITHUB_STEP_SUMMARY
+              echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+              echo "" >> $GITHUB_STEP_SUMMARY
+              echo "### 🚀 Next Steps" >> $GITHUB_STEP_SUMMARY
+              echo "1. **Promote**: Run 'Promote Artifact' workflow to copy to staging/production" >> $GITHUB_STEP_SUMMARY
+              echo "2. **Deploy**: Run 'Deploy Application' workflow to deploy to an environment" >> $GITHUB_STEP_SUMMARY
+            elif [ "$PUBLISH_RESULT" == "skipped" ]; then
+              echo "### ✅ Build completed" >> $GITHUB_STEP_SUMMARY
+              echo "" >> $GITHUB_STEP_SUMMARY
+              echo "ℹ️ Artifacts were **not published** (not a release or publish branch)" >> $GITHUB_STEP_SUMMARY
+            else
+              echo "### ⚠️ Build completed but publish failed" >> $GITHUB_STEP_SUMMARY
+            fi
+          else
+            echo "### ❌ Build failed" >> $GITHUB_STEP_SUMMARY
+          fi

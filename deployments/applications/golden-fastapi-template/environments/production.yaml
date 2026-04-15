@@ -1,0 +1,13 @@
+# Production Environment Configuration
+# =====================================
+# Runtime configuration for production environments.
+# Resource limits and scaling are defined in k8s/overlays/production/
+# Maps to APP_ENVIRONMENT=prod in the application
+
+# Environment variables for placeholder substitution
+env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: prod
+  # Logging and debug settings
+  LOG_LEVEL: WARN
+  APP_DEBUG: "false"

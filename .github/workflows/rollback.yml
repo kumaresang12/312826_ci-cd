@@ -1,0 +1,286 @@
+# =============================================================================
+# Workflow: Emergency Rollback
+# =============================================================================
+# Quickly rollback an application to a previous version.
+#
+# This workflow:
+# 1. Determines the previous deployed version from state history
+# 2. Validates the rollback version exists
+# 3. Deploys the previous version
+#
+# Environment Configuration (GitHub Environments):
+# Each environment must define:
+#   - AWS_ACCOUNT_ID: The AWS account ID
+#   - AWS_REGION: The AWS region
+#   - ENVIRONMENT_TYPE: One of (sandbox, development, test, performance, production)
+#
+# Repository Variables (global):
+#   - AWS_MASTER_ACCOUNT_ID: Account where S3 artifacts are stored
+#   - AWS_MASTER_REGION: Region where S3 artifacts are stored
+# =============================================================================
+
+name: Emergency Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      application:
+        description: 'Application to rollback'
+        required: true
+        type: string
+      
+      environment:
+        description: 'Environment to rollback (must match a GitHub Environment name)'
+        required: true
+        type: string
+      
+      target-version:
+        description: 'Version to rollback to (leave empty for previous version)'
+        required: false
+        type: string
+        default: ''
+      
+      reason:
+        description: 'Reason for rollback'
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+env:
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+
+jobs:
+  # ============================================
+  # JOB: DETERMINE ROLLBACK VERSION
+  # ============================================
+  determine-version:
+    name: Determine Rollback Version
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      current-version: ${{ steps.versions.outputs.current }}
+      rollback-version: ${{ steps.versions.outputs.rollback }}
+      environment-type: ${{ steps.validate.outputs.environment-type }}
+    
+    steps:
+      - name: Validate environment configuration
+        id: validate
+        run: |
+          echo "Environment: ${{ inputs.environment }}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
+          
+          if [ -z "${{ vars.ENVIRONMENT_TYPE }}" ]; then
+            echo "::error::ENVIRONMENT_TYPE not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          
+          echo "environment-type=${{ vars.ENVIRONMENT_TYPE }}" >> $GITHUB_OUTPUT
+          echo "✅ Environment configuration valid"
+
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Determine versions from S3
+        id: versions
+        run: |
+          APP="${{ inputs.application }}"
+          ENV="${{ inputs.environment }}"
+          STATE_PATH="s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}"
+          
+          # Get current version from S3
+          echo "Fetching current state from: ${STATE_PATH}/current.json"
+          
+          if ! aws s3 ls "${STATE_PATH}/current.json" > /dev/null 2>&1; then
+            echo "::error::No deployment state found for ${APP} in ${ENV}"
+            echo "::error::Looking for: ${STATE_PATH}/current.json"
+            exit 1
+          fi
+          
+          CURRENT_STATE=$(aws s3 cp "${STATE_PATH}/current.json" -)
+          CURRENT=$(echo "$CURRENT_STATE" | jq -r '.deployment.version')
+          echo "current=$CURRENT" >> $GITHUB_OUTPUT
+          echo "Current version: $CURRENT"
+          
+          # Determine rollback version
+          if [ -n "${{ inputs.target-version }}" ]; then
+            ROLLBACK="${{ inputs.target-version }}"
+          else
+            # List all versioned state files and find the second most recent
+            echo "Finding previous version from S3 history..."
+            
+            # List all version files (excluding current.json), sort by timestamp
+            VERSIONS=$(aws s3 ls "${STATE_PATH}/" | grep -v 'current.json' | sort -r | head -5)
+            echo "Recent deployments:"
+            echo "$VERSIONS"
+            
+            # Get the second version (first is current, second is previous)
+            PREV_FILE=$(echo "$VERSIONS" | sed -n '2p' | awk '{print $4}')
+            
+            if [ -z "$PREV_FILE" ]; then
+              echo "::error::No previous deployment found in history"
+              exit 1
+            fi
+            
+            echo "Previous state file: $PREV_FILE"
+            PREV_STATE=$(aws s3 cp "${STATE_PATH}/${PREV_FILE}" -)
+            ROLLBACK=$(echo "$PREV_STATE" | jq -r '.deployment.version')
+          fi
+          
+          if [ "$ROLLBACK" == "null" ] || [ -z "$ROLLBACK" ]; then
+            echo "::error::Could not determine rollback version"
+            exit 1
+          fi
+          
+          echo "rollback=$ROLLBACK" >> $GITHUB_OUTPUT
+          echo "Rollback version: $ROLLBACK"
+
+      - name: Confirm rollback
+        run: |
+          echo "============================================"
+          echo "ROLLBACK CONFIRMATION"
+          echo "============================================"
+          echo ""
+          echo "Application: ${{ inputs.application }}"
+          echo "Environment: ${{ inputs.environment }}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
+          echo "Current version: ${{ steps.versions.outputs.current }}"
+          echo "Rollback to: ${{ steps.versions.outputs.rollback }}"
+          echo "Reason: ${{ inputs.reason }}"
+          echo ""
+          
+          if [ "${{ steps.versions.outputs.current }}" == "${{ steps.versions.outputs.rollback }}" ]; then
+            echo "::error::Current and rollback versions are the same. Nothing to rollback."
+            exit 1
+          fi
+
+  # ============================================
+  # JOB: VALIDATE ARTIFACT
+  # ============================================
+  validate:
+    name: Validate Rollback Artifact
+    runs-on: ubuntu-latest
+    needs: determine-version
+    
+    steps:
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Validate artifact exists
+        run: |
+          VERSION="${{ needs.determine-version.outputs.rollback-version }}"
+          ARTIFACT="s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${{ inputs.application }}/${VERSION}/artifact-manifest.json"
+          
+          if ! aws s3 ls "$ARTIFACT" > /dev/null 2>&1; then
+            echo "::error::Artifact not found for version ${VERSION}"
+            echo "::error::Cannot rollback to a version that doesn't exist in the artifact store"
+            exit 1
+          fi
+          
+          echo "✅ Artifact validated for version ${VERSION}"
+
+  # ============================================
+  # JOB: EXECUTE ROLLBACK
+  # ============================================
+  rollback:
+    name: Execute Rollback
+    needs: [determine-version, validate]
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ inputs.application }}
+      version: ${{ needs.determine-version.outputs.rollback-version }}
+      environment: ${{ inputs.environment }}
+      dry-run: false
+    secrets: inherit
+
+  # ============================================
+  # JOB: RECORD ROLLBACK
+  # ============================================
+  record:
+    name: Record Rollback
+    runs-on: ubuntu-latest
+    needs: [determine-version, rollback]
+    if: success()
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Record rollback event to S3
+        run: |
+          DATE=$(date +%Y-%m-%d)
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          
+          cat > rollback-record.json << EOF
+          {
+            "rollback": {
+              "application": "${{ inputs.application }}",
+              "environment": "${{ inputs.environment }}",
+              "environmentType": "${{ vars.ENVIRONMENT_TYPE }}",
+              "fromVersion": "${{ needs.determine-version.outputs.current-version }}",
+              "toVersion": "${{ needs.determine-version.outputs.rollback-version }}",
+              "reason": "${{ inputs.reason }}"
+            },
+            "metadata": {
+              "initiatedBy": "${{ github.actor }}",
+              "timestamp": "$TIMESTAMP",
+              "workflowRunId": ${{ github.run_id }},
+              "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+          }
+          EOF
+          
+          echo "Rollback record:"
+          cat rollback-record.json | jq .
+          
+          # Upload to S3
+          aws s3 cp rollback-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/rollbacks/${DATE}/${{ inputs.application }}-${{ inputs.environment }}-${TIMESTAMP}.json"
+          
+          echo "✅ Rollback record saved to S3"
+
+  # ============================================
+  # JOB: NOTIFY
+  # ============================================
+  notify:
+    name: Notify
+    runs-on: ubuntu-latest
+    needs: [determine-version, rollback, record]
+    if: always()
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## 🔄 Rollback Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment Type | ${{ vars.ENVIRONMENT_TYPE }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| AWS Account | ${{ vars.AWS_ACCOUNT_ID }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Previous Version | \`${{ needs.determine-version.outputs.current-version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Rolled Back To | \`${{ needs.determine-version.outputs.rollback-version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Reason | ${{ inputs.reason }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Initiated By | @${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          if [ "${{ needs.rollback.result }}" == "success" ]; then
+            echo "✅ **Rollback completed successfully**" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Rollback failed** - Manual intervention may be required" >> $GITHUB_STEP_SUMMARY
+          fi

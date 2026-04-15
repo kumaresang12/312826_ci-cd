@@ -1,0 +1,961 @@
+# =============================================================================
+# Reusable Workflow: Deploy Application to Environment
+# =============================================================================
+# This workflow deploys an application to a specific Kubernetes environment
+# using pre-built artifacts from S3 and images from the account's ECR.
+#
+# Environment Configuration (GitHub Environments):
+# Each environment (e.g., devops11, dev01, prod01) must define:
+#   - AWS_ACCOUNT_ID: The AWS account ID for this environment
+#   - AWS_REGION: The AWS region for this environment
+#   - ENVIRONMENT_TYPE: One of (sandbox, development, test, performance, production)
+#
+# Derived values (from environment name and account ID):
+#   - EKS cluster: <environment>-riai-eks
+#   - Deploy role: arn:aws:iam::<account>:role/github-actions-deploy-eks
+#   - S3 read role: arn:aws:iam::<master-account>:role/github-actions-s3-read
+#
+# Repository Variables (global):
+#   - AWS_MASTER_ACCOUNT_ID: Account where S3 artifacts are stored
+#   - AWS_MASTER_REGION: Region where S3 artifacts are stored
+# =============================================================================
+
+name: Deploy Application
+run-name: "Deploy Application [${{ inputs.application }}: ${{ inputs.version }} / ${{ inputs.environment }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      application:
+        description: 'Application to deploy'
+        required: true
+        type: string
+      
+      version:
+        description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
+        required: true
+        type: string
+      
+      environment:
+        description: 'Target environment (must match a GitHub Environment name)'
+        required: true
+        type: string
+      
+      namespace:
+        description: 'Kubernetes namespace (leave empty to use default from config)'
+        required: false
+        type: string
+        default: ''
+      
+      dry-run:
+        description: 'Dry run - preview changes only'
+        required: false
+        type: boolean
+        default: false
+
+  # Allow calling from other workflows
+  workflow_call:
+    inputs:
+      application:
+        description: 'Application to deploy'
+        required: true
+        type: string
+      version:
+        description: 'Version to deploy'
+        required: true
+        type: string
+      environment:
+        description: 'Target environment'
+        required: true
+        type: string
+      namespace:
+        description: 'Kubernetes namespace'
+        required: false
+        type: string
+        default: ''
+      dry-run:
+        description: 'Dry run mode'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+env:
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+
+jobs:
+  # ============================================
+  # JOB: PROMOTE ARTIFACT
+  # ============================================
+  # Ensures the artifact image is available in the target account's ECR.
+  # If already present (same digest), this is a no-op.
+  promote:
+    name: Promote Artifact
+    uses: ./.github/workflows/promote-artifact.yml
+    with:
+      application: ${{ inputs.application }}
+      version: ${{ inputs.version }}
+      target-environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
+  # JOB: PREPARE DEPLOYMENT
+  # ============================================
+  prepare:
+    name: Prepare Deployment
+    runs-on: ubuntu-latest
+    needs: promote
+    environment: ${{ inputs.environment }}
+    outputs:
+      environment-type: ${{ steps.config.outputs.environment-type }}
+      k8s-namespace: ${{ steps.config.outputs.namespace }}
+      deployment-type: ${{ steps.config.outputs.deployment-type }}
+      image-repository: ${{ steps.artifact.outputs.image-repository }}
+      has-deploy-values: ${{ steps.artifact.outputs.has-deploy-values }}
+      manifests-path: ${{ steps.artifact.outputs.manifests-path }}
+      
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install yq
+        run: |
+          YQ_VERSION="4.44.1"
+          YQ_CHECKSUM="8e6e2d72c899ea0dde07461e29ac9a056b3ca2ccc57a9d64b4ecfd00f5de0f49"
+          curl -sSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64" -o /tmp/yq
+          echo "${YQ_CHECKSUM}  /tmp/yq" | sha256sum -c -
+          chmod +x /tmp/yq
+          sudo mv /tmp/yq /usr/local/bin/yq
+          yq --version
+
+      - name: Validate environment configuration
+        run: |
+          echo "Environment: ${{ inputs.environment }}"
+          echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
+          echo "AWS Region: ${{ vars.AWS_REGION }}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
+          
+          # Validate required environment variables are set
+          if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
+            echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          
+          if [ -z "${{ vars.AWS_REGION }}" ]; then
+            echo "::error::AWS_REGION not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          
+          if [ -z "${{ vars.ENVIRONMENT_TYPE }}" ]; then
+            echo "::error::ENVIRONMENT_TYPE not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          
+          # Validate environment type
+          case "${{ vars.ENVIRONMENT_TYPE }}" in
+            sandbox|development|test|performance|production)
+              echo "✅ Valid environment type: ${{ vars.ENVIRONMENT_TYPE }}"
+              ;;
+            *)
+              echo "::error::Invalid ENVIRONMENT_TYPE '${{ vars.ENVIRONMENT_TYPE }}'. Must be one of: sandbox, development, test, performance, production"
+              exit 1
+              ;;
+          esac
+
+      - name: Verify application config exists
+        run: |
+          CONFIG_PATH="deployments/applications/${{ inputs.application }}/config.yaml"
+          
+          if [ ! -f "$CONFIG_PATH" ]; then
+            echo "::error::Application config not found: $CONFIG_PATH"
+            echo "::error::Please create the application configuration first"
+            exit 1
+          fi
+          
+          echo "✅ Found application config: $CONFIG_PATH"
+
+      - name: Load application configuration
+        id: config
+        run: |
+          APP="${{ inputs.application }}"
+          ENV_TYPE="${{ vars.ENVIRONMENT_TYPE }}"
+          
+          # Load base config
+          CONFIG_FILE="deployments/applications/${APP}/config.yaml"
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          echo "environment-type=${ENV_TYPE}" >> $GITHUB_OUTPUT
+          
+          # Get namespace (input override or from config)
+          if [ -n "${{ inputs.namespace }}" ]; then
+            NAMESPACE="${{ inputs.namespace }}"
+          else
+            NAMESPACE=$(yq eval '.namespace // .metadata.namespace // ""' "$CONFIG_FILE")
+            if [ -z "$NAMESPACE" ] || [ "$NAMESPACE" == "null" ]; then
+              NAMESPACE="${APP}"
+            fi
+          fi
+          
+          # Get deployment type (kustomize, helm, or raw)
+          DEPLOY_TYPE=$(yq eval '.deployment.type // "kustomize"' "$CONFIG_FILE")
+          
+          echo "namespace=$NAMESPACE" >> $GITHUB_OUTPUT
+          echo "deployment-type=$DEPLOY_TYPE" >> $GITHUB_OUTPUT
+          
+          echo "Configuration:"
+          echo "  Environment Type: $ENV_TYPE"
+          echo "  Namespace: $NAMESPACE"
+          echo "  Deployment type: $DEPLOY_TYPE"
+
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      # Note: Role ARNs are derived from account IDs using standard naming:
+      # - github-actions-s3-read (master account)
+      # - github-actions-s3-write (master account)
+      # - github-actions-ecr-read (source account)
+      # - github-actions-ecr-push (target account)
+      # - github-actions-deploy (deploy account)
+
+      - name: Download and validate artifact
+        id: artifact
+        run: |
+          APP="${{ inputs.application }}"
+          VERSION="${{ inputs.version }}"
+          ARTIFACT_PATH="s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/${VERSION}"
+          
+          echo "Downloading artifacts from: $ARTIFACT_PATH"
+          
+          mkdir -p artifact
+          
+          # Download artifact manifest
+          if ! aws s3 cp "${ARTIFACT_PATH}/artifact-manifest.json" artifact/; then
+            echo "::error::Artifact not found: ${ARTIFACT_PATH}/artifact-manifest.json"
+            echo "::error::Please ensure the application has been built with version ${VERSION}"
+            exit 1
+          fi
+          
+          # Download manifests
+          if aws s3 ls "${ARTIFACT_PATH}/k8s-manifests.tar.gz" > /dev/null 2>&1; then
+            aws s3 cp "${ARTIFACT_PATH}/k8s-manifests.tar.gz" artifact/
+            tar -xzf artifact/k8s-manifests.tar.gz -C artifact/
+            echo "manifests-type=kustomize" >> $GITHUB_OUTPUT
+          fi
+          
+          # Download Helm chart if exists
+          if aws s3 ls "${ARTIFACT_PATH}/helm-chart.tgz" > /dev/null 2>&1; then
+            aws s3 cp "${ARTIFACT_PATH}/helm-chart.tgz" artifact/
+            echo "manifests-type=helm" >> $GITHUB_OUTPUT
+          fi
+          
+          # Download deploy values if exists
+          if aws s3 ls "${ARTIFACT_PATH}/deploy-values.yaml" > /dev/null 2>&1; then
+            aws s3 cp "${ARTIFACT_PATH}/deploy-values.yaml" artifact/
+            echo "has-deploy-values=true" >> $GITHUB_OUTPUT
+            echo "✅ Found deploy-values.yaml (placeholder registry)"
+          else
+            echo "has-deploy-values=false" >> $GITHUB_OUTPUT
+            echo "ℹ️ No deploy-values.yaml found (no placeholder substitution)"
+          fi
+          
+          # Extract image repository from manifest
+          IMAGE_REPO=$(jq -r '.images[0].repository' artifact/artifact-manifest.json)
+          echo "image-repository=$IMAGE_REPO" >> $GITHUB_OUTPUT
+          
+          # Extract manifests path from artifact manifest, default to 'k8s'
+          MANIFESTS_PATH=$(jq -r '.deployment.manifestsPath // "k8s"' artifact/artifact-manifest.json | sed 's|/$||')
+          echo "manifests-path=$MANIFESTS_PATH" >> $GITHUB_OUTPUT
+          echo "Manifests path: $MANIFESTS_PATH"
+          
+          echo "✅ Artifacts downloaded"
+          ls -la artifact/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: artifact/
+          retention-days: 1
+
+  # ============================================
+  # JOB: DEPLOY (Kustomize)
+  # ============================================
+  deploy-kustomize:
+    name: Deploy (Kustomize)
+    runs-on: ubuntu-latest
+    needs: prepare
+    if: needs.prepare.outputs.deployment-type == 'kustomize'
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install yq
+        run: |
+          YQ_VERSION="4.44.1"
+          YQ_CHECKSUM="8e6e2d72c899ea0dde07461e29ac9a056b3ca2ccc57a9d64b4ecfd00f5de0f49"
+          curl -sSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64" -o /tmp/yq
+          echo "${YQ_CHECKSUM}  /tmp/yq" | sha256sum -c -
+          chmod +x /tmp/yq
+          sudo mv /tmp/yq /usr/local/bin/yq
+          yq --version
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: artifact/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Setup EKS Access
+        id: eks-access
+        uses: ./.github/actions/setup-eks-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
+
+      - name: Load environment values
+        id: env-values
+        run: |
+          APP="${{ inputs.application }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          
+          # Check for environment-specific config
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          if [ -f "$ENV_CONFIG" ]; then
+            echo "Loading environment config: $ENV_CONFIG"
+            
+            # Export env vars from the 'env:' section (e.g., env.LOG_LEVEL -> LOG_LEVEL)
+            # Resource/scaling/pdb settings are handled via Kustomize overlays in the app repo
+            while IFS= read -r line; do
+              if [ -n "$line" ]; then
+                key="${line%%=*}"
+                value="${line#*=}"
+                # Key is already in valid env var format (e.g., ENVIRONMENT, LOG_LEVEL, APP_DEBUG)
+                if echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
+                  echo "${key}=${value}" >> "$GITHUB_ENV"
+                  echo "  Exported: ${key}=${value}"
+                fi
+              fi
+            done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
+          else
+            echo "No environment config found at: $ENV_CONFIG"
+          fi
+
+      - name: Resolve placeholders from deploy-values.yaml
+        if: needs.prepare.outputs.has-deploy-values == 'true'
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          # Note: ENVIRONMENT comes from GITHUB_ENV (set by "Load environment values" step)
+          # which maps env type -> app environment (sandbox/development → dev, etc.)
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          echo "📋 Processing deploy-values.yaml for placeholder substitution..."
+          
+          VALUES_FILE="artifact/deploy-values.yaml"
+          if [ ! -f "$VALUES_FILE" ]; then
+            echo "::warning::deploy-values.yaml not found in artifacts"
+            exit 0
+          fi
+          
+          # Get all placeholder keys
+          PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          
+          if [ -z "$PLACEHOLDERS" ]; then
+            echo "ℹ️ No placeholders defined in deploy-values.yaml"
+            exit 0
+          fi
+          
+          echo "Found placeholders:"
+          echo "$PLACEHOLDERS"
+          echo ""
+          
+          # Process each placeholder
+          for KEY in $PLACEHOLDERS; do
+            SOURCE=$(yq eval ".values.\"${KEY}\"" "$VALUES_FILE")
+            echo "  Processing: ${KEY} (source: ${SOURCE})"
+            
+            # Parse source type and path (handle ?default=value suffix)
+            SOURCE_FULL=$(echo "$SOURCE" | cut -d':' -f1-2)
+            SOURCE_TYPE=$(echo "$SOURCE_FULL" | cut -d':' -f1)
+            SOURCE_PATH_RAW=$(echo "$SOURCE" | sed 's|^[a-z]*://||')
+            SOURCE_PATH=$(echo "$SOURCE_PATH_RAW" | cut -d'?' -f1)
+            DEFAULT_VALUE=$(echo "$SOURCE_PATH_RAW" | grep -oP '(?<=\?default=).*' || echo "")
+            
+            VALUE=""
+            case "$SOURCE_TYPE" in
+              ssm)
+                # Fetch from AWS SSM Parameter Store
+                # Replace environment placeholder in the path
+                RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                
+                if [ -z "$VALUE" ]; then
+                  echo "::warning::SSM parameter not found: ${RESOLVED_PATH}"
+                fi
+                ;;
+              
+              secret)
+                # GitHub Secret - extract from GITHUB_SECRETS_JSON
+                SECRET_NAME="${SOURCE_PATH}"
+                VALUE=$(echo "$GITHUB_SECRETS_JSON" | jq -r ".\"${SECRET_NAME}\" // empty" 2>/dev/null || echo "")
+                
+                if [ -z "$VALUE" ]; then
+                  echo "::warning::Secret not found: ${SECRET_NAME}"
+                fi
+                ;;
+              
+              var)
+                # GitHub Variable - extract from GITHUB_VARS_JSON
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE=$(echo "$GITHUB_VARS_JSON" | jq -r ".\"${VAR_NAME}\" // empty" 2>/dev/null || echo "")
+                
+                if [ -z "$VALUE" ]; then
+                  echo "::warning::Variable not set: ${VAR_NAME}"
+                fi
+                ;;
+              
+              env)
+                # Environment variable (from workflow env block)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                ;;
+              
+              *)
+                echo "::warning::Unknown source type: ${SOURCE_TYPE} for ${KEY}"
+                continue
+                ;;
+            esac
+            
+            # Export the value (mask secrets)
+            if [ -n "$VALUE" ]; then
+              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ]; then
+                echo "::add-mask::${VALUE}"
+              fi
+              # Write to GITHUB_ENV in correct format (KEY=value, handle multiline)
+              {
+                echo "${KEY}<<__EOF__"
+                echo "${VALUE}"
+                echo "__EOF__"
+              } >> "$GITHUB_ENV"
+              echo "    ✅ Resolved ${KEY}"
+            else
+              # Use default value if specified
+              if [ -n "$DEFAULT_VALUE" ]; then
+                echo "${KEY}=${DEFAULT_VALUE}" >> "$GITHUB_ENV"
+                echo "    ⚠️ Using default for ${KEY}: ${DEFAULT_VALUE}"
+              else
+                echo "    ❌ No value resolved for ${KEY}"
+              fi
+            fi
+          done
+          
+          echo ""
+          echo "✅ Placeholder resolution complete"
+
+      - name: Render manifests
+        run: |
+          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+          IMAGE_REF="${ECR_URI}/${{ needs.prepare.outputs.image-repository }}:${{ inputs.version }}"
+          MANIFESTS_PATH="${{ needs.prepare.outputs.manifests-path }}"
+          APP_NAME="${{ inputs.application }}"
+          ARTIFACT_DIR="${GITHUB_WORKSPACE}/artifact"
+          OUTPUT_FILE="${ARTIFACT_DIR}/rendered-manifests.yaml"
+          
+          echo "Image reference: $IMAGE_REF"
+          echo "Manifests path: $MANIFESTS_PATH"
+          
+          # Navigate to manifests directory (configurable path from artifact manifest)
+          if [ -d "${ARTIFACT_DIR}/${MANIFESTS_PATH}" ]; then
+            cd "${ARTIFACT_DIR}/${MANIFESTS_PATH}"
+          else
+            echo "::warning::Manifests path '${ARTIFACT_DIR}/${MANIFESTS_PATH}' not found, trying artifact/"
+            cd "${ARTIFACT_DIR}"
+          fi
+          
+          # Install kustomize (pinned version with checksum verification)
+          if ! command -v kustomize &> /dev/null; then
+            KUSTOMIZE_VERSION="5.4.1"
+            KUSTOMIZE_CHECKSUM="3e89caa9e5d6f9b95f1b28c812fa1697e21a871f6e0ceee3e8d19f9c81d47a5e"
+            curl -sLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+            echo "${KUSTOMIZE_CHECKSUM}  kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" | sha256sum -c -
+            tar -xzf "kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+            sudo mv kustomize /usr/local/bin/
+            rm -f "kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          fi
+          
+          # Check if kustomization.yaml exists
+          if [ -f "kustomization.yaml" ]; then
+            ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+            
+            # Determine which kustomization to edit for image
+            # If using base/overlays structure, edit base; otherwise edit root
+            if [ -d "base" ] && [ -f "base/kustomization.yaml" ]; then
+              echo "Setting image in base kustomization..."
+              pushd base > /dev/null
+              # Set image for placeholder and application name only (not hardcoded names)
+              kustomize edit set image placeholder=${IMAGE_REF}
+              kustomize edit set image "${APP_NAME}=${IMAGE_REF}"
+              popd > /dev/null
+            else
+              kustomize edit set image placeholder=${IMAGE_REF}
+              kustomize edit set image "${APP_NAME}=${IMAGE_REF}"
+            fi
+            
+            # Check for environment overlay
+            if [ -d "overlays/${ENV_TYPE}" ]; then
+              echo "Using overlay: overlays/${ENV_TYPE}"
+              kustomize build "overlays/${ENV_TYPE}" > "${OUTPUT_FILE}"
+            else
+              echo "No overlay found for ${ENV_TYPE}, using base"
+              kustomize build . > "${OUTPUT_FILE}"
+            fi
+          else
+            # Fallback: concatenate all YAML files
+            cat *.yaml > "${OUTPUT_FILE}"
+          fi
+          
+          # Replace image placeholder in rendered manifests
+          sed -i "s|placeholder:latest|${IMAGE_REF}|g" "${OUTPUT_FILE}"
+          sed -i "s|${APP_NAME}:latest|${IMAGE_REF}|g" "${OUTPUT_FILE}"
+          
+          # Substitute environment variables (placeholders resolved from deploy-values.yaml)
+          echo ""
+          echo "Running placeholder substitution..."
+          envsubst < "${OUTPUT_FILE}" > "${OUTPUT_FILE}.tmp"
+          mv "${OUTPUT_FILE}.tmp" "${OUTPUT_FILE}"
+          
+          # Fix boolean values in ConfigMap data (YAML interprets unquoted false/true as boolean)
+          # This ensures ConfigMap data values stay as strings
+          echo "  Ensuring ConfigMap values are strings..."
+          
+          # Quote boolean-like values that appear as ConfigMap data
+          # Pattern: '  KEY: false' or '  KEY: true' (indented, typical of data: block)
+          sed -i -E 's/^(  [A-Z_]+): (false|true|False|True)$/\1: "\2"/g' "${OUTPUT_FILE}"
+          
+          echo "Rendered manifests:"
+          cat "${OUTPUT_FILE}"
+
+      - name: Validate manifests
+        run: |
+          kubectl apply --dry-run=client -f artifact/rendered-manifests.yaml
+          echo "✅ Manifests validation passed"
+
+      - name: Apply manifests (dry-run=server)
+        if: inputs.dry-run == true
+        run: |
+          echo "============================================"
+          echo "DRY RUN - Server-side validation"
+          echo "============================================"
+          
+          kubectl apply --dry-run=server -f artifact/rendered-manifests.yaml
+          
+          echo ""
+          echo "✅ Server-side validation passed"
+          echo "No changes were made (dry-run mode)"
+
+      - name: Apply manifests
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          
+          # Ensure namespace exists
+          kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+          
+          # Apply manifests
+          kubectl apply -f artifact/rendered-manifests.yaml -n "$NAMESPACE"
+          
+          echo "✅ Manifests applied"
+
+      - name: Wait for rollout
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          APP="${{ inputs.application }}"
+          
+          # Find deployment name (try common patterns)
+          DEPLOYMENT=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E "(${APP}|$(echo $APP | tr '-' '_'))" | head -1)
+          
+          if [ -n "$DEPLOYMENT" ]; then
+            echo "Waiting for rollout: $DEPLOYMENT"
+            kubectl rollout status "$DEPLOYMENT" -n "$NAMESPACE" --timeout=300s
+            echo "✅ Rollout completed"
+          else
+            echo "::warning::Could not find deployment matching '$APP' in namespace '$NAMESPACE'"
+            echo "Available deployments:"
+            kubectl get deployments -n "$NAMESPACE"
+          fi
+
+      - name: Verify deployment
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          
+          echo "Deployment status:"
+          kubectl get pods -n "$NAMESPACE" -l "app.kubernetes.io/name=${{ inputs.application }}" -o wide
+          
+          echo ""
+          echo "Services:"
+          kubectl get services -n "$NAMESPACE"
+
+      - name: Remove Runner IP from EKS whitelist
+        if: always()
+        uses: ./.github/actions/eks-ip-whitelist
+        with:
+          action: remove
+          eks_cluster_name: ${{ inputs.environment }}-riai-eks
+          aws_region: ${{ vars.AWS_REGION }}
+
+  # ============================================
+  # JOB: DEPLOY (Helm)
+  # ============================================
+  deploy-helm:
+    name: Deploy (Helm)
+    runs-on: ubuntu-latest
+    needs: prepare
+    if: needs.prepare.outputs.deployment-type == 'helm'
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install yq
+        run: |
+          YQ_VERSION="4.44.1"
+          YQ_CHECKSUM="8e6e2d72c899ea0dde07461e29ac9a056b3ca2ccc57a9d64b4ecfd00f5de0f49"
+          curl -sSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64" -o /tmp/yq
+          echo "${YQ_CHECKSUM}  /tmp/yq" | sha256sum -c -
+          chmod +x /tmp/yq
+          sudo mv /tmp/yq /usr/local/bin/yq
+          yq --version
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: artifact/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Setup EKS Access
+        id: eks-access
+        uses: ./.github/actions/setup-eks-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
+
+
+      - name: Install Helm
+        uses: azure/setup-helm@v3
+        with:
+          version: 'v3.14.0'
+
+      - name: Load environment values
+        id: env-values
+        run: |
+          APP="${{ inputs.application }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          
+          # Check for environment-specific config
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          if [ -f "$ENV_CONFIG" ]; then
+            echo "Loading environment config: $ENV_CONFIG"
+            
+            # Export env vars from the 'env:' section
+            while IFS= read -r line; do
+              if [ -n "$line" ]; then
+                key="${line%%=*}"
+                value="${line#*=}"
+                if echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
+                  echo "${key}=${value}" >> "$GITHUB_ENV"
+                  echo "  Exported: ${key}=${value}"
+                fi
+              fi
+            done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
+          else
+            echo "No environment config found at: $ENV_CONFIG"
+          fi
+
+      - name: Prepare Helm values
+        id: helm-values
+        run: |
+          APP="${{ inputs.application }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+          
+          # Create values override file
+          cat > helm-values.yaml << EOF
+          image:
+            repository: ${ECR_URI}/${{ needs.prepare.outputs.image-repository }}
+            tag: "${{ inputs.version }}"
+          EOF
+          
+          # Merge with environment-specific values if they exist
+          ENV_VALUES="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          if [ -f "$ENV_VALUES" ]; then
+            echo "Merging environment values from: $ENV_VALUES"
+            yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' helm-values.yaml "$ENV_VALUES" > merged-values.yaml
+            mv merged-values.yaml helm-values.yaml
+          fi
+          
+          echo "Helm values:"
+          cat helm-values.yaml
+
+      - name: Resolve placeholders from deploy-values.yaml
+        if: needs.prepare.outputs.has-deploy-values == 'true'
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          # Note: ENVIRONMENT comes from GITHUB_ENV (set by previous step loading env config)
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          echo "📋 Processing deploy-values.yaml for Helm placeholder substitution..."
+          
+          VALUES_FILE="artifact/deploy-values.yaml"
+          if [ ! -f "$VALUES_FILE" ]; then
+            echo "::warning::deploy-values.yaml not found in artifacts"
+            exit 0
+          fi
+          
+          # Get all placeholder keys (try both .values and .placeholders for compatibility)
+          PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          if [ -z "$PLACEHOLDERS" ]; then
+            PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          fi
+          
+          if [ -z "$PLACEHOLDERS" ]; then
+            echo "ℹ️ No placeholders defined in deploy-values.yaml"
+            exit 0
+          fi
+          
+          # Create additional Helm values file with resolved placeholders
+          echo "# Resolved placeholder values" > resolved-values.yaml
+          echo "env:" >> resolved-values.yaml
+          
+          for KEY in $PLACEHOLDERS; do
+            # Try .values first, then .placeholders for compatibility
+            SOURCE=$(yq eval ".values.\"${KEY}\" // .placeholders.\"${KEY}\"" "$VALUES_FILE")
+            echo "  Processing: ${KEY} (source: ${SOURCE})"
+            
+            # Parse source type and path (handle ?default=value suffix)
+            SOURCE_TYPE=$(echo "$SOURCE" | cut -d':' -f1)
+            SOURCE_PATH_RAW=$(echo "$SOURCE" | sed 's|^[a-z]*://||')
+            SOURCE_PATH=$(echo "$SOURCE_PATH_RAW" | cut -d'?' -f1)
+            DEFAULT_VALUE=$(echo "$SOURCE_PATH_RAW" | grep -oP '(?<=\?default=).*' || echo "")
+            
+            VALUE=""
+            case "$SOURCE_TYPE" in
+              ssm)
+                RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                ;;
+              secret)
+                SECRET_NAME="${SOURCE_PATH}"
+                VALUE=$(echo "$GITHUB_SECRETS_JSON" | jq -r ".\"${SECRET_NAME}\" // empty" 2>/dev/null || echo "")
+                ;;
+              var)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE=$(echo "$GITHUB_VARS_JSON" | jq -r ".\"${VAR_NAME}\" // empty" 2>/dev/null || echo "")
+                ;;
+              env)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                ;;
+            esac
+            
+            if [ -n "$VALUE" ]; then
+              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ]; then
+                echo "::add-mask::${VALUE}"
+              fi
+              echo "  ${KEY}: \"${VALUE}\"" >> resolved-values.yaml
+              echo "    ✅ Resolved ${KEY}"
+            else
+              if [ -n "$DEFAULT_VALUE" ]; then
+                echo "  ${KEY}: \"${DEFAULT_VALUE}\"" >> resolved-values.yaml
+                echo "    ⚠️ Using default for ${KEY}: ${DEFAULT_VALUE}"
+              fi
+            fi
+          done
+          
+          # Merge resolved values into helm-values.yaml
+          if [ -f resolved-values.yaml ]; then
+            yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' helm-values.yaml resolved-values.yaml > merged-final.yaml
+            mv merged-final.yaml helm-values.yaml
+            echo ""
+            echo "✅ Placeholder resolution complete"
+            echo "Updated helm-values.yaml:"
+            cat helm-values.yaml
+          fi
+
+      - name: Deploy with Helm (dry-run)
+        if: inputs.dry-run == true
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          RELEASE="${{ inputs.application }}"
+          
+          helm upgrade --install "$RELEASE" artifact/helm-chart.tgz \
+            --namespace "$NAMESPACE" \
+            --create-namespace \
+            --values helm-values.yaml \
+            --dry-run
+          
+          echo "✅ Helm dry-run completed"
+
+      - name: Deploy with Helm
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          RELEASE="${{ inputs.application }}"
+          
+          helm upgrade --install "$RELEASE" artifact/helm-chart.tgz \
+            --namespace "$NAMESPACE" \
+            --create-namespace \
+            --values helm-values.yaml \
+            --wait \
+            --timeout 5m
+          
+          echo "✅ Helm deployment completed"
+
+      - name: Verify deployment
+        if: inputs.dry-run == false
+        run: |
+          NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          
+          echo "Helm release status:"
+          helm status "${{ inputs.application }}" -n "$NAMESPACE"
+          
+          echo ""
+          echo "Pods:"
+          kubectl get pods -n "$NAMESPACE"
+
+      - name: Remove Runner IP from EKS whitelist
+        if: always()
+        uses: ./.github/actions/eks-ip-whitelist
+        with:
+          action: remove
+          eks_cluster_name: ${{ inputs.environment }}-riai-eks
+          aws_region: ${{ vars.AWS_REGION }}
+
+  # ============================================
+  # JOB: UPDATE STATE
+  # ============================================
+  update-state:
+    name: Update Deployment State
+    runs-on: ubuntu-latest
+    needs: [prepare, deploy-kustomize, deploy-helm]
+    if: |
+      always() && 
+      inputs.dry-run == false && 
+      (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success')
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - name: Configure AWS credentials (Master account for S3)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Save deployment state to S3
+        run: |
+          ENV="${{ inputs.environment }}"
+          ENV_TYPE="${{ vars.ENVIRONMENT_TYPE }}"
+          APP="${{ inputs.application }}"
+          VERSION="${{ inputs.version }}"
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          DATE=$(date +%Y-%m-%d)
+          
+          # Create deployment record
+          cat > deployment-record.json << EOF
+          {
+            "deployment": {
+              "application": "${APP}",
+              "version": "${VERSION}",
+              "environment": "${ENV}",
+              "environmentType": "${ENV_TYPE}",
+              "namespace": "${{ needs.prepare.outputs.k8s-namespace }}",
+              "deploymentType": "${{ needs.prepare.outputs.deployment-type }}"
+            },
+            "metadata": {
+              "deployedBy": "${{ github.actor }}",
+              "deployedAt": "${TIMESTAMP}",
+              "workflowRunId": ${{ github.run_id }},
+              "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+          }
+          EOF
+          
+          echo "Deployment record:"
+          cat deployment-record.json | jq .
+          
+          # Save to history (for audit trail)
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/deployments/${DATE}/${APP}-${ENV}-${TIMESTAMP}.json"
+          
+          # Save as current state (for quick lookup and rollback)
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}/current.json"
+          
+          # Also save versioned state for rollback history
+          aws s3 cp deployment-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENV}/${APP}/${VERSION}.json"
+          
+          echo "✅ Deployment state saved to S3"
+
+  # ============================================
+  # JOB: SUMMARY
+  # ============================================
+  summary:
+    name: Deployment Summary
+    runs-on: ubuntu-latest
+    needs: [prepare, deploy-kustomize, deploy-helm, update-state]
+    if: always()
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | \`${{ inputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment Type | ${{ vars.ENVIRONMENT_TYPE }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| AWS Account | ${{ vars.AWS_ACCOUNT_ID }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| AWS Region | ${{ vars.AWS_REGION }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Namespace | \`${{ needs.prepare.outputs.k8s-namespace }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Deployment Type | ${{ needs.prepare.outputs.deployment-type }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          if [ "${{ inputs.dry-run }}" == "true" ]; then
+            echo "⚠️ **This was a dry-run. No changes were applied.**" >> $GITHUB_STEP_SUMMARY
+          fi

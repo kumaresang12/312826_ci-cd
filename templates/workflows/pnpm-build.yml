@@ -1,0 +1,79 @@
+# =============================================================================
+# Build Workflow Template for Node.js/pnpm UI Applications
+# =============================================================================
+# MINIMAL TEMPLATE - Copy this to your UI application repository.
+#
+# This workflow calls the centralized reusable workflow which handles:
+# 1. Installing dependencies with pnpm
+# 2. Linting (ESLint), type checking (TypeScript), testing
+# 3. Building the application
+# 4. Building Docker image and pushing to ECR
+# 5. Packaging K8s manifests/Helm charts
+# 6. Publishing artifacts to S3
+#
+# After the build, use the deploy workflows in 312826_ci-cd to promote
+# and deploy to your target environments.
+#
+# SETUP:
+# 1. Copy this file to your repo's .github/workflows/build.yml
+# 2. Update the configuration values below
+# 3. Register your app in 312826_ci-cd/deployments/applications/
+# =============================================================================
+
+name: Build
+
+on:
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  
+  pull_request:
+    branches: [main, dev]
+    paths-ignore: ['**.md', 'docs/**']
+
+  workflow_dispatch:
+    inputs:
+      version-override:
+        description: 'Override version (leave empty for auto)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    name: Build & Publish
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/pnpm-build-publish.yml@main
+    with:
+      # ════════════════════════════════════════════════════════════════════════
+      # REQUIRED - Update these for your application
+      # ════════════════════════════════════════════════════════════════════════
+      app-name: my-ui-app
+      ecr-repository: sre-devops/my-ui-app
+      
+      # ════════════════════════════════════════════════════════════════════════
+      # OPTIONAL - Uncomment and modify as needed
+      # ════════════════════════════════════════════════════════════════════════
+      # working-directory: '.'              # Directory containing your app
+      # node-version: '20'                  # Node.js version
+      # pnpm-version: '9'                   # pnpm version
+      # skip-tests: false                   # Set to true to skip all tests
+      # skip-lint: false                    # Set to true to skip linting
+      # skip-typecheck: false               # Set to true to skip type checking
+      # deployment-type: kustomize          # kustomize, helm, or raw
+      # manifests-path: 'k8s/'              # Path to K8s manifests
+      # dockerfile: 'Dockerfile'            # Path to Dockerfile
+      # build-output-dir: 'dist'            # Build output directory
+      
+      # ════════════════════════════════════════════════════════════════════════
+      # PASS-THROUGH - Required for correct version detection
+      # ════════════════════════════════════════════════════════════════════════
+      version-override: ${{ inputs.version-override || '' }}
+      caller-ref: ${{ github.ref }}
+      caller-ref-name: ${{ github.ref_name }}
+      caller-sha: ${{ github.sha }}
+    
+    secrets: inherit
