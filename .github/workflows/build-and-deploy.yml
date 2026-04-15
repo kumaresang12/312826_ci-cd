@@ -82,6 +82,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install yq
+        run: |
+          YQ_VERSION="4.44.1"
+          YQ_CHECKSUM="8e6e2d72c899ea0dde07461e29ac9a056b3ca2ccc57a9d64b4ecfd00f5de0f49"
+          curl -sSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64" -o /tmp/yq
+          echo "${YQ_CHECKSUM}  /tmp/yq" | sha256sum -c -
+          chmod +x /tmp/yq
+          sudo mv /tmp/yq /usr/local/bin/yq
+          yq --version
+
       - name: Parse application config
         id: config
         run: |
