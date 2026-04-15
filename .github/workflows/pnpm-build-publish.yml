@@ -464,7 +464,7 @@ jobs:
             # Check which test runner is available
             if pnpm run --silent test --help 2>/dev/null; then
               if [ "$COVERAGE_THRESHOLD" != "0" ]; then
-                pnpm run test -- --coverage --coverageThreshold='{"global":{"lines":$COVERAGE_THRESHOLD}}'
+                pnpm run test -- --coverage --coverageThreshold="{\"global\":{\"lines\":$COVERAGE_THRESHOLD}}"
               else
                 pnpm run test
               fi

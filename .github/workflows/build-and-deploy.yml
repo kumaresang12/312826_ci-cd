@@ -463,13 +463,6 @@ jobs:
             *) echo "| Build | ⚪ $BUILD_STATUS |" >> $GITHUB_STEP_SUMMARY ;;
           esac
           
-          case "$PROMOTE_STATUS" in
-            success) echo "| Promote | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-            skipped) echo "| Promote | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY ;;
-            failure) echo "| Promote | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-            *) echo "| Promote | ⚪ $PROMOTE_STATUS |" >> $GITHUB_STEP_SUMMARY ;;
-          esac
-          
           case "$DEPLOY_STATUS" in
             success) echo "| Deploy | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
             skipped) echo "| Deploy | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY ;;
