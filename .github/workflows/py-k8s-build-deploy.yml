@@ -443,8 +443,20 @@ jobs:
             source "${{ steps.ssm-vars.outputs.env-file }}"
           fi
           
+          # Build list of SSM variables to substitute (format: $VAR1 $VAR2)
+          # This prevents envsubst from replacing other placeholders
+          SSM_VAR_LIST=""
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+              continue
+            fi
+            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+            SSM_VAR_LIST="${SSM_VAR_LIST} \$${VAR_NAME}"
+          done <<< "${{ inputs.ssm-parameters }}"
+          
+          echo "   Variables to substitute:${SSM_VAR_LIST}"
+          
           # Find and substitute in all yaml files in manifests path
-          # Using null-delimited loop to safely handle filenames with spaces/special chars
           MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
@@ -452,8 +464,8 @@ jobs:
             echo "   File content before substitution:"
             cat "$file"
             if grep -q '\${' "$file"; then
-              echo "   Substituting in: $file"
-              envsubst < "$file" > "${file}.tmp"
+              echo "   Substituting SSM vars in: $file"
+              envsubst "${SSM_VAR_LIST}" < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
             fi
             echo "   File content after substitution:"
@@ -512,11 +524,23 @@ jobs:
             echo "export ${VAR_NAME}='${VAR_VALUE}'" >> "${EXPORT_FILE}"
           done <<< "${SECRET_PARAMS}"
 
+          # Build list of secret variables to substitute (format: $VAR1 $VAR2)
+          # This prevents envsubst from replacing other placeholders
+          SECRET_VAR_LIST=""
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+              continue
+            fi
+            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+            SECRET_VAR_LIST="${SECRET_VAR_LIST} \$${VAR_NAME}"
+          done <<< "${SECRET_PARAMS}"
+          
           # Source the exports to make them available in current shell
           source "${EXPORT_FILE}"
           rm -f "${EXPORT_FILE}"
           
           echo "   ✅ All secret variables exported"
+          echo "   Variables to substitute:${SECRET_VAR_LIST}"
           # Find and substitute in all yaml files in manifests path
           echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
           
@@ -527,8 +551,8 @@ jobs:
             
             cat "$file"
             if grep -q '\${' "$file"; then
-              echo "   Substituting in: $file"
-              envsubst < "$file" > "${file}.tmp"
+              echo "   Substituting secret vars in: $file"
+              envsubst "${SECRET_VAR_LIST}" < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
             fi
             echo "   File content after substitution:"
