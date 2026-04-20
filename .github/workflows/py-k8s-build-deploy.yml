@@ -520,8 +520,10 @@ jobs:
             echo "::add-mask::${VAR_VALUE}"
             echo "   ✅ ${VAR_NAME} length: ${#VAR_VALUE}"
             
-            # Write export to temp file
-            echo "export ${VAR_NAME}='${VAR_VALUE}'" >> "${EXPORT_FILE}"
+            # Write export to temp file with proper escaping
+            # Escape single quotes by replacing ' with '\''
+            ESCAPED_VALUE="${VAR_VALUE//\'/\'\\\'\'}"
+            echo "export ${VAR_NAME}='${ESCAPED_VALUE}'" >> "${EXPORT_FILE}"
           done <<< "${SECRET_PARAMS}"
 
           # Build list of secret variables to substitute (format: $VAR1 $VAR2)
