@@ -443,8 +443,25 @@ jobs:
             source "${{ steps.ssm-vars.outputs.env-file }}"
           fi
           
+          # Build list of SSM variables to substitute (format: $VAR1 $VAR2)
+          # This prevents envsubst from replacing other placeholders
+          SSM_VAR_LIST=""
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+              continue
+            fi
+            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+            if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+              echo "❌ Invalid SSM parameter variable name: '$VAR_NAME'"
+              echo "   Expected format: ^[A-Z_][A-Z0-9_]*$"
+              exit 1
+            fi
+            SSM_VAR_LIST="${SSM_VAR_LIST} \$${VAR_NAME}"
+          done <<< "${{ inputs.ssm-parameters }}"
+          
+          echo "   Variables to substitute:${SSM_VAR_LIST}"
+          
           # Find and substitute in all yaml files in manifests path
-          # Using null-delimited loop to safely handle filenames with spaces/special chars
           MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
@@ -452,8 +469,8 @@ jobs:
             echo "   File content before substitution:"
             cat "$file"
             if grep -q '\${' "$file"; then
-              echo "   Substituting in: $file"
-              envsubst < "$file" > "${file}.tmp"
+              echo "   Substituting SSM vars in: $file"
+              envsubst "${SSM_VAR_LIST}" < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
             fi
             echo "   File content after substitution:"
@@ -479,7 +496,11 @@ jobs:
           
           MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
-          # Parse each ENV_VAR_NAME=value line, export them, and mask in logs
+          # Create a temporary file to collect validated export statements
+          # so they can be sourced later before manifest substitution
+          EXPORT_FILE=$(mktemp)
+          
+          # Parse each ENV_VAR_NAME=value line and validate
           while IFS= read -r line; do
             # Skip empty lines and comments
             if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
@@ -504,29 +525,45 @@ jobs:
             echo "::add-mask::${VAR_VALUE}"
             echo "   ✅ ${VAR_NAME} length: ${#VAR_VALUE}"
             
-            export "${VAR_NAME}=${VAR_VALUE}"
-            echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
+            # Write export to temp file with proper escaping
+            # Escape single quotes by replacing ' with '\''
+            ESCAPED_VALUE="${VAR_VALUE//\'/\'\\\'\'}"
+            echo "export ${VAR_NAME}='${ESCAPED_VALUE}'" >> "${EXPORT_FILE}"
           done <<< "${SECRET_PARAMS}"
 
-          echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
+          # Build list of secret variables to substitute (format: $VAR1 $VAR2)
+          # This prevents envsubst from replacing other placeholders
+          SECRET_VAR_LIST=""
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+              continue
+            fi
+            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+            SECRET_VAR_LIST="${SECRET_VAR_LIST} \$${VAR_NAME}"
+          done <<< "${SECRET_PARAMS}"
+          
+          # Source the exports to make them available in current shell
+          source "${EXPORT_FILE}"
+          rm -f "${EXPORT_FILE}"
+          
+          echo "   ✅ All secret variables exported"
+          echo "   Variables to substitute:${SECRET_VAR_LIST}"
           # Find and substitute in all yaml files in manifests path
           echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
-          find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
-          # while IFS= read -r -d '' file; do
-            file="k8s/secrets.yaml"
+          
+          # Use process substitution to avoid subshell (keeps exported vars available)
+          while IFS= read -r -d '' file; do
             echo "   Checking file: $file"
-            echo "   File content before substitution:"
-            
-            cat "$file"
+            # echo "   File content before substitution:"            
+            # cat "$file"
             if grep -q '\${' "$file"; then
-              echo "   Substituting in: $file"
-              envsubst < "$file" > "${file}.tmp"
+              echo "   Substituting secret vars in: $file"
+              envsubst "${SECRET_VAR_LIST}" < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
             fi
-            echo "   File content after substitution:"
-            cat "$file"
-          # done
-          
+            # echo "   File content after substitution:"
+            # cat "$file"
+          done < <(find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0)
           
           echo "✅ Secret parameter substitution complete"
 
