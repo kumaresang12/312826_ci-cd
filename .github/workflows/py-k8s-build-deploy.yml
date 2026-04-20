@@ -491,8 +491,8 @@ jobs:
           
           MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
-          # Create a temporary file to hold export statements
-          # This avoids subshell issues with while loops
+          # Create a temporary file to collect validated export statements
+          # so they can be sourced later before manifest substitution
           EXPORT_FILE=$(mktemp)
           
           # Parse each ENV_VAR_NAME=value line and validate
@@ -547,16 +547,15 @@ jobs:
           # Use process substitution to avoid subshell (keeps exported vars available)
           while IFS= read -r -d '' file; do
             echo "   Checking file: $file"
-            echo "   File content before substitution:"
-            
-            cat "$file"
+            # echo "   File content before substitution:"            
+            # cat "$file"
             if grep -q '\${' "$file"; then
               echo "   Substituting secret vars in: $file"
               envsubst "${SECRET_VAR_LIST}" < "$file" > "${file}.tmp"
               mv "${file}.tmp" "$file"
             fi
-            echo "   File content after substitution:"
-            cat "$file"
+            # echo "   File content after substitution:"
+            # cat "$file"
           done < <(find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0)
           
           echo "✅ Secret parameter substitution complete"
