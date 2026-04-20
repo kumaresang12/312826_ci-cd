@@ -37,8 +37,7 @@ This document provides a detailed view of all deployment environments, their cur
 | ----------- | ---- | ------- | --- | ------ | ---------- | -------------- | ---------------- | ----------- | ----------------- |
 | `prod01`    | Production  | Production workloads           | https://riai.accenture.com (may change) | 🔵 Planned                     | `production`  | `405226342779` | `PRODUCTION`        | ❌           | ✅ 2 reviewers     |
 | `stage01`    | Staging     | Staging (Preproduction)                | https://riai-staging.accenture.com (may change) | 🔵 Planned | `production` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
-| `demo01`    | Staging     | Customer demos                 | https://demo01.riai-le.accenture.com | 🟢 In Use | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
-| `demo02`    | Staging     | Customer demos                 | https://demo02.riai-le.accenture.com | 🟡 In Setup | `production` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `demo01`    | Staging     | Customer demos                 | https://demo01.riai-le.accenture.com | 🟢 In Use | `development` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `sec01`     | Staging     | Scheduled security scans       | https://sec01.riai-le.accenture.com | 🟢 Available | `development` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `uat01`     | Staging     | User acceptance testing        | https://uat01.riai-le.accenture.com | 🟢 In Use | `test`        | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `perf01`    | Staging     | Performance testing            | https://perf01.riai-le.accenture.com | 🟢 Available | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
@@ -49,7 +48,6 @@ This document provides a detailed view of all deployment environments, their cur
 | `devops16`  | Sandbox     | Personal sandbox 3             | https://devops16.riai-le.accenture.com | 🔵 Planned                     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops17`  | Sandbox     | Marketplace Sandbox             | https://devops17.riai-le.accenture.com | 🟢 Available                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops18`  | Sandbox     | Automation Sandbox             | https://devops18.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `devops19`  | Sandbox     | IaC Test Sandbox             | https://devops19.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 
 > The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
 
