@@ -479,7 +479,11 @@ jobs:
           
           MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
-          # Parse each ENV_VAR_NAME=value line, export them, and mask in logs
+          # Create a temporary file to hold export statements
+          # This avoids subshell issues with while loops
+          EXPORT_FILE=$(mktemp)
+          
+          # Parse each ENV_VAR_NAME=value line and validate
           while IFS= read -r line; do
             # Skip empty lines and comments
             if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
@@ -504,11 +508,15 @@ jobs:
             echo "::add-mask::${VAR_VALUE}"
             echo "   ✅ ${VAR_NAME} length: ${#VAR_VALUE}"
             
-            export "${VAR_NAME}=${VAR_VALUE}"
-            echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
+            # Write export to temp file
+            echo "export ${VAR_NAME}='${VAR_VALUE}'" >> "${EXPORT_FILE}"
           done <<< "${SECRET_PARAMS}"
 
-          echo "   Exported SECRET_PARAMS: ${SECRET_PARAMS} "
+          # Source the exports to make them available in current shell
+          source "${EXPORT_FILE}"
+          rm -f "${EXPORT_FILE}"
+          
+          echo "   ✅ All secret variables exported"
           # Find and substitute in all yaml files in manifests path
           echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
           find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
