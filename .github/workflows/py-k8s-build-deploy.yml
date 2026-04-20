@@ -451,6 +451,11 @@ jobs:
               continue
             fi
             VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+            if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+              echo "❌ Invalid SSM parameter variable name: '$VAR_NAME'"
+              echo "   Expected format: ^[A-Z_][A-Z0-9_]*$"
+              exit 1
+            fi
             SSM_VAR_LIST="${SSM_VAR_LIST} \$${VAR_NAME}"
           done <<< "${{ inputs.ssm-parameters }}"
           
