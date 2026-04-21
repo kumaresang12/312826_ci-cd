@@ -25,6 +25,7 @@ This document provides a detailed view of all deployment environments, their cur
 | Status | Badge | Description |
 | ------ | ----- | ----------- |
 | **In Use** | 🟢 | Environment is fully operational and actively used |
+| **Available** | 🟢 | Environment is fully provisioned and ready for use |
 | **In Setup** | 🟡 | Environment is being provisioned or configured |
 | **Planned** | 🔵 | Environment is defined and planned, provisioning not yet started |
 | **Decommissioned** | 🔴 | Environment has been removed or is no longer in service |
@@ -37,17 +38,19 @@ This document provides a detailed view of all deployment environments, their cur
 | ----------- | ---- | ------- | --- | ------ | ---------- | -------------- | ---------------- | ----------- | ----------------- |
 | `prod01`    | Production  | Production workloads           | https://riai.accenture.com (may change) | 🔵 Planned                     | `production`  | `405226342779` | `PRODUCTION`        | ❌           | ✅ 2 reviewers     |
 | `stage01`    | Staging     | Staging (Preproduction)                | https://riai-staging.accenture.com (may change) | 🔵 Planned | `production` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
-| `demo01`    | Staging     | Customer demos                 | https://demo01.riai-le.accenture.com | 🟢 In Use | `development` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `demo01`    | Staging     | Customer demos                 | https://demo01.riai-le.accenture.com | 🟢 In Use | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `demo02`    | Staging     | Customer demos                 | https://demo02.riai-le.accenture.com | 🟢 In Use | `production` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `sec01`     | Staging     | Scheduled security scans       | https://sec01.riai-le.accenture.com | 🟢 Available | `development` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `uat01`     | Staging     | User acceptance testing        | https://uat01.riai-le.accenture.com | 🟢 In Use | `test`        | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
-| `perf01`    | Staging     | Performance testing            | https://perf01.riai-le.accenture.com | 🟢 Available | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `perf01`    | Staging     | Performance testing            | https://perf01.riai-le.accenture.com | 🟢 In Use | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `dev01`     | Development | Active development integration | https://dev01.riai-le.accenture.com | 🟢 In Use                      | `development` | `952787156724` | `DEV&TEST` | ✅           | ❌                 |
 | `test01`    | Development | Automated integration testing  | https://test01.riai-le.accenture.com | 🟢 Available                      | `test`        | `952787156724` | `DEV&TEST` | ✅ (on PR)   | ❌                 |
 | `devops11`  | Sandbox     | Personal sandbox 1             | https://devops11.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops15`  | Sandbox     | Personal sandbox 2             | https://devops15.riai-le.accenture.com | 🟡 In Setup                    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `devops16`  | Sandbox     | Personal sandbox 3             | https://devops16.riai-le.accenture.com | 🔵 Planned                     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `devops16`  | Sandbox     | Personal sandbox 3             | https://devops16.riai-le.accenture.com | 🟢 In Use                     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops17`  | Sandbox     | Marketplace Sandbox             | https://devops17.riai-le.accenture.com | 🟢 Available                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops18`  | Sandbox     | Automation Sandbox             | https://devops18.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `devops19`  | Sandbox     | IaC Test Sandbox             | https://devops19.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 
 > The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
 
@@ -60,9 +63,9 @@ The environments are distributed across four dedicated AWS accounts to provide s
 | AWS Account ID | Account Name         | Tier        | Environments                       | Region      |
 | -------------- | -------------------- | ----------- | ---------------------------------- | ----------- |
 | `405226342779` | `312826-prod`        | Production  | `prod01`                           | `us-east-1` |
-| `219024422597` | `312826-staging`     | Staging     | `demo01`, `uat01`, `perf01`        | `us-east-1` |
+| `219024422597` | `312826-staging`     | Staging     | `demo01`, `uat01`, `perf01`, `demo02`, `sec01`        | `us-east-1` |
 | `952787156724` | `312826-engineering` | Development | `dev01`, `test01`                  | `us-east-1` |
-| `787673060237` | `312826-sandbox`     | Sandbox     | `devops11`, `devops15`, `devops16` | `us-east-1` |
+| `787673060237` | `312826-sandbox`     | Sandbox     | `devops11`, `devops15`, `devops16`, `devops17`, `devops18`, `devops19` | `us-east-1` |
 
 ---
 
@@ -110,7 +113,7 @@ All staging environments share the `312826-staging` AWS account (`219024422597`)
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🟡 In Setup |
+| **Status** | 🟢 In Use |
 | **Purpose** | Stakeholder and end-user validation of upcoming releases |
 | **AWS Account ID** | `219024422597` |
 | **AWS Account Name** | `312826-staging` |
@@ -133,7 +136,7 @@ All staging environments share the `312826-staging` AWS account (`219024422597`)
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🔵 Planned |
+| **Status** | 🟢 In Use |
 | **Purpose** | Stable, curated environment for customer and stakeholder demos |
 | **AWS Account ID** | `219024422597` |
 | **AWS Account Name** | `312826-staging` |
@@ -146,7 +149,28 @@ All staging environments share the `312826-staging` AWS account (`219024422597`)
 | **Approval Required** | ✅ — 1 reviewer |
 
 **Notes:**
-- Infrastructure provisioning has not yet started.
+- Data seeding and fixture management strategy for demo data is to be defined.
+- Autoscaling is limited and should be reviewed before using this environment for higher-load demos.
+
+---
+
+#### `demo02` — Demo
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | Stable, curated environment for customer and stakeholder demos |
+| **AWS Account ID** | `219024422597` |
+| **AWS Account Name** | `312826-staging` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `production` |
+| **Branch Sources** | `dev`, `release/*` |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ✅ — 1 reviewer |
+
+**Notes:**
 - Data seeding and fixture management strategy for demo data is to be defined.
 
 ---
@@ -155,7 +179,7 @@ All staging environments share the `312826-staging` AWS account (`219024422597`)
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🔵 Planned |
+| **Status** | 🟢 Available |
 | **Purpose** | Load testing, stress testing, and performance benchmarking |
 | **AWS Account ID** | `219024422597` |
 | **AWS Account Name** | `312826-staging` |
@@ -280,7 +304,7 @@ Sandbox environments all reside in the `312826-sandbox` AWS account (`7876730602
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🔵 Planned |
+| **Status** | 🟢 In Use |
 | **Purpose** | Personal sandbox environment for experimentation and infrastructure spikes |
 | **AWS Account ID** | `787673060237` |
 | **AWS Account Name** | `312826-sandbox` |
@@ -294,18 +318,67 @@ Sandbox environments all reside in the `312826-sandbox` AWS account (`7876730602
 
 ---
 
+#### `devops17` — Marketplace Sandbox
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 Available |
+| **Purpose** | Marketplace sandbox environment for marketplace-related experimentation and infrastructure spikes |
+| **AWS Account ID** | `787673060237` |
+| **AWS Account Name** | `312826-sandbox` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `sandbox` |
+| **Branch Sources** | Any |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+---
+
+#### `devops18` — Automation Sandbox
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | Automation sandbox environment for experimentation and infrastructure spikes |
+| **AWS Account ID** | `787673060237` |
+| **AWS Account Name** | `312826-sandbox` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `sandbox` |
+| **Branch Sources** | Any |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+---
+
+#### `devops19` — IaC Test Sandbox
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | IaC test sandbox environment for experimentation and infrastructure spikes |
+| **AWS Account ID** | `787673060237` |
+| **AWS Account Name** | `312826-sandbox` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `sandbox` |
+| **Branch Sources** | Any |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+---
+
 ## Near-Future Targets
 
 The table below outlines the planned steps to bring all environments to **In Use** status, ordered by priority.
 
-| Priority | Environment | Target Status | Action Required | Owner | Target Date |
-| -------- | ----------- | ------------- | --------------- | ----- | ----------- |
-| 1 | `uat01` | 🟢 In Use | Complete Kubernetes namespace setup; configure GitHub Environment reviewers | Platform Team | Q2 2026 |
-| 2 | `devops15` | 🟢 In Use | Complete EKS cluster provisioning; create GitHub Environment + OIDC role | Platform Team | Q2 2026 |
-| 3 | `demo01` | 🟢 In Use | Provision EKS namespace; define demo data seeding strategy; configure GitHub Environment | Platform Team | Q2 2026 |
-| 4 | `perf01` | 🟢 In Use | Provision dedicated EKS node group; select and configure load testing tooling; define baseline metrics | Platform Team | Q3 2026 |
-| 5 | `devops16` | 🟢 In Use | Provision EKS cluster; create GitHub Environment + OIDC role | Platform Team | Q3 2026 |
-| 6 | `prod01` | 🟢 In Use | Complete production EKS cluster hardening; finalize reviewer assignments; run full DR test | Platform + Security Team | Q3 2026 |
+| Priority | Target Status | Action Required | Owner | Target Date |
+| -------- | ------------- | --------------- | ----- | ----------- |
+| 4 | `perf01` | Provision dedicated EKS node group; select and configure load testing tooling; define baseline metrics | Platform Team | Q3 2026 |
+| 6 | `prod01` | Complete production EKS cluster hardening; finalize reviewer assignments; run full DR test | Platform + Security Team | Q3 2026 |
 
 ### Milestone: Full Environment Chain Operational
 
