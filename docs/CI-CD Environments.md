@@ -319,8 +319,8 @@ Sandbox environments all reside in the `312826-sandbox` AWS account (`7876730602
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🟢 In Use |
-| **Purpose** | Personal sandbox environment for experimentation and infrastructure spikes |
+| **Status** | 🟢 Available |
+| **Purpose** | Marketplace sandbox environment for marketplace-related experimentation and infrastructure spikes |
 | **AWS Account ID** | `787673060237` |
 | **AWS Account Name** | `312826-sandbox` |
 | **AWS Region** | `us-east-1` |
