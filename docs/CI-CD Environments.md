@@ -64,7 +64,7 @@ The environments are distributed across four dedicated AWS accounts to provide s
 | `405226342779` | `312826-prod`        | Production  | `prod01`                           | `us-east-1` |
 | `219024422597` | `312826-staging`     | Staging     | `demo01`, `uat01`, `perf01`        | `us-east-1` |
 | `952787156724` | `312826-engineering` | Development | `dev01`, `test01`                  | `us-east-1` |
-| `787673060237` | `312826-sandbox`     | Sandbox     | `devops11`, `devops15`, `devops16` | `us-east-1` |
+| `787673060237` | `312826-sandbox`     | Sandbox     | `devops11`, `devops15`, `devops16`, `devops17`, `devops18`, `devops19` | `us-east-1` |
 
 ---
 
@@ -112,7 +112,7 @@ All staging environments share the `312826-staging` AWS account (`219024422597`)
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🟡 In Setup |
+| **Status** | 🟢 Available |
 | **Purpose** | Stakeholder and end-user validation of upcoming releases |
 | **AWS Account ID** | `219024422597` |
 | **AWS Account Name** | `312826-staging` |
@@ -135,7 +135,7 @@ All staging environments share the `312826-staging` AWS account (`219024422597`)
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🔵 Planned |
+| **Status** | 🟢 In Use |
 | **Purpose** | Stable, curated environment for customer and stakeholder demos |
 | **AWS Account ID** | `219024422597` |
 | **AWS Account Name** | `312826-staging` |
@@ -148,7 +148,26 @@ All staging environments share the `312826-staging` AWS account (`219024422597`)
 | **Approval Required** | ✅ — 1 reviewer |
 
 **Notes:**
-- Infrastructure provisioning has not yet started.
+- Data seeding and fixture management strategy for demo data is to be defined.
+- Autoscaling is limited 
+
+#### `demo02` — Demo
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | Stable, curated environment for customer and stakeholder demos |
+| **AWS Account ID** | `219024422597` |
+| **AWS Account Name** | `312826-staging` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `production` |
+| **Branch Sources** | `dev`, `release/*` |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ✅ — 1 reviewer |
+
+**Notes:**
 - Data seeding and fixture management strategy for demo data is to be defined.
 
 ---
@@ -157,7 +176,7 @@ All staging environments share the `312826-staging` AWS account (`219024422597`)
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🔵 Planned |
+| **Status** | 🟢 Available |
 | **Purpose** | Load testing, stress testing, and performance benchmarking |
 | **AWS Account ID** | `219024422597` |
 | **AWS Account Name** | `312826-staging` |
@@ -282,8 +301,44 @@ Sandbox environments all reside in the `312826-sandbox` AWS account (`7876730602
 
 | Property | Value |
 | -------- | ----- |
-| **Status** | 🔵 Planned |
+| **Status** | 🟢 In Use |
 | **Purpose** | Personal sandbox environment for experimentation and infrastructure spikes |
+| **AWS Account ID** | `787673060237` |
+| **AWS Account Name** | `312826-sandbox` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `sandbox` |
+| **Branch Sources** | Any |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+---
+
+#### `devops17` — Marketplace Sandbox
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | Personal sandbox environment for experimentation and infrastructure spikes |
+| **AWS Account ID** | `787673060237` |
+| **AWS Account Name** | `312826-sandbox` |
+| **AWS Region** | `us-east-1` |
+| **Platform** | AWS EKS |
+| **Infra Type** | `sandbox` |
+| **Branch Sources** | Any |
+| **Auto Deploy** | ❌ |
+| **Manual Deploy** | ✅ |
+| **Approval Required** | ❌ |
+
+---
+
+#### `devops18` — Automation Sandbox
+
+| Property | Value |
+| -------- | ----- |
+| **Status** | 🟢 In Use |
+| **Purpose** | Automation sandbox environment for experimentation and infrastructure spikes |
 | **AWS Account ID** | `787673060237` |
 | **AWS Account Name** | `312826-sandbox` |
 | **AWS Region** | `us-east-1` |
