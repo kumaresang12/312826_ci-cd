@@ -355,14 +355,10 @@ Sandbox environments all reside in the `312826-sandbox` AWS account (`7876730602
 
 The table below outlines the planned steps to bring all environments to **In Use** status, ordered by priority.
 
-| Priority | Environment | Target Status | Action Required | Owner | Target Date |
-| -------- | ----------- | ------------- | --------------- | ----- | ----------- |
-| 1 | `uat01` | 🟢 In Use | Complete Kubernetes namespace setup; configure GitHub Environment reviewers | Platform Team | Q2 2026 |
-| 2 | `devops15` | 🟢 In Use | Complete EKS cluster provisioning; create GitHub Environment + OIDC role | Platform Team | Q2 2026 |
-| 3 | `demo01` | 🟢 In Use | Provision EKS namespace; define demo data seeding strategy; configure GitHub Environment | Platform Team | Q2 2026 |
-| 4 | `perf01` | 🟢 In Use | Provision dedicated EKS node group; select and configure load testing tooling; define baseline metrics | Platform Team | Q3 2026 |
-| 5 | `devops16` | 🟢 In Use | Provision EKS cluster; create GitHub Environment + OIDC role | Platform Team | Q3 2026 |
-| 6 | `prod01` | 🟢 In Use | Complete production EKS cluster hardening; finalize reviewer assignments; run full DR test | Platform + Security Team | Q3 2026 |
+| Priority | Target Status | Action Required | Owner | Target Date |
+| -------- | ------------- | --------------- | ----- | ----------- |
+| 4 | `perf01` | Provision dedicated EKS node group; select and configure load testing tooling; define baseline metrics | Platform Team | Q3 2026 |
+| 6 | `prod01` | Complete production EKS cluster hardening; finalize reviewer assignments; run full DR test | Platform + Security Team | Q3 2026 |
 
 ### Milestone: Full Environment Chain Operational
 
