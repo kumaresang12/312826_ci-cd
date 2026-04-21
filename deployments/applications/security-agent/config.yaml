@@ -1,0 +1,64 @@
+# Application Deployment Configuration
+# =====================================
+# Security Agent - A2A Validator using OpenGrep + MCP
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: security-agent
+  team: reinvention-ai
+  description: Security Agent validator for A2A communications using OpenGrep and MCP
+
+# Default namespace (can be overridden per environment)
+namespace: marketplace
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_mkp-security-agent
+  path: .
+  buildWorkflow: build-security-agent.yml
+
+# Docker image configuration
+image:
+  repository: reinventionai/security-agent
+  # Tag is set during deployment based on version
+
+# Deployment configuration
+deployment:
+  # Type: kustomize, helm, or raw
+  type: helm
+  
+  # Path to Helm chart in the artifact (relative to extracted artifact)
+  manifestsPath: helm/
+  
+  # Helm release name
+  helmReleaseName: security-agent
+
+# Health check configuration
+health:
+  # Endpoint to check after deployment
+  endpoint: /.well-known/agent.json
+  # Port to check
+  port: 8000
+  # Timeout for health check
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# Scaling defaults
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []

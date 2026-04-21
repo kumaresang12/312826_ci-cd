@@ -29,7 +29,12 @@ on:
       application:
         description: 'Application to deploy'
         required: true
-        type: string
+        type: choice
+        options:
+          - canvas-web
+          - canvas-backend
+          - security-agent
+          - golden-fast-api
       
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
