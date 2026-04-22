@@ -419,6 +419,11 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           whitelist-runner-ip: 'true'
 
+      - name: Wait for EKS API access propagation
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/wait-for-eks-api@dev
+        with:
+          eks-cluster-name: ${{ steps.eks-access.outputs.eks-cluster-name }}
+          aws-region: ${{ vars.AWS_REGION }}          
       # ----------------------------------------
       # SSM Parameter Substitution (Optional)
       # ----------------------------------------
