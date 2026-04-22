@@ -70,6 +70,7 @@ $defaultRepos = @(
     "312826_Enterprise-Memory"
     "312826_Integration-Hub"
     "312826_Connectors"
+    "312826_assets"
     "312826_sre-sec-and-gov-control-plane-api"
     "312826_OPA"
     "312826_sre-sec-and-gov-control-plane-audit-consumer"
