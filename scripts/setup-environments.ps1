@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Creates the environments used by applications in the specified GitHub repositories, each configured with the correct
-    AWS_ACCOUNT_ID and AWS_REGION and ENVIRONMENT_TYPE variables for this subset of environments from
+    AWS_ACCOUNT_ID, AWS_REGION, and ENVIRONMENT_TYPE variables for this subset of environments from
     CI-CD Environments.md.
 
     When invoked without parameters, processes all repositories in the built-in list.
