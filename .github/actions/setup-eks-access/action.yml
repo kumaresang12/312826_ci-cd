@@ -161,13 +161,17 @@ runs:
         echo "=> Adding runner IP to whitelist..."
         echo "New CIDR list: $NEW_CIDRS"
         
+        # Wait for cluster to be active before attempting update (handles concurrent pipelines)
+        echo "=> Ensuring cluster is active before update..."
+        aws eks wait cluster-active --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+        
         aws eks update-cluster-config \
           --name "$EKS_CLUSTER_NAME" \
           --region "$AWS_REGION" \
           --resources-vpc-config publicAccessCidrs="$NEW_CIDRS" \
           --no-cli-pager
 
-        echo "=> Waiting for EKS cluster update..."
+        echo "=> Waiting for EKS cluster update to complete..."
         sleep 10
         aws eks wait cluster-active --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
         
