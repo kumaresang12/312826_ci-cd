@@ -3,9 +3,8 @@
     Creates GitHub Environments with AWS variables for one or more repositories.
 
 .DESCRIPTION
-    Creates the environments devops11, devops17, dev01, demo01, test01, uat01, and
-    perf01 in the specified GitHub repositories, each configured with the correct
-    AWS_ACCOUNT_ID and AWS_REGION variables for this subset of environments from
+    Creates the environments used by applications in the specified GitHub repositories, each configured with the correct
+    AWS_ACCOUNT_ID and AWS_REGION and ENVIRONMENT_TYPE variables for this subset of environments from
     CI-CD Environments.md.
 
     When invoked without parameters, processes all repositories in the built-in list.
