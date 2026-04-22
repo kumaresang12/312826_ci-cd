@@ -3,9 +3,8 @@
     Creates GitHub Environments with AWS variables for one or more repositories.
 
 .DESCRIPTION
-    Creates the environments devops11, devops17, dev01, demo01, test01, uat01, and
-    perf01 in the specified GitHub repositories, each configured with the correct
-    AWS_ACCOUNT_ID and AWS_REGION variables for this subset of environments from
+    Creates the environments used by applications in the specified GitHub repositories, each configured with the correct
+    AWS_ACCOUNT_ID, AWS_REGION, and ENVIRONMENT_TYPE variables for this subset of environments from
     CI-CD Environments.md.
 
     When invoked without parameters, processes all repositories in the built-in list.
@@ -50,6 +49,7 @@ $ErrorActionPreference = "Stop"
 # Default repository list
 # -----------------------------------------------------------------------------
 $defaultRepos = @(
+    "312826_ci-cd"
     "312826_mkp-ui"
     "312826_mkp-api"
     "312826_mkp-db"
@@ -70,6 +70,11 @@ $defaultRepos = @(
     "312826_Enterprise-Memory"
     "312826_Integration-Hub"
     "312826_Connectors"
+    "312826_assets"
+    "312826_sre-sec-and-gov-control-plane-api"
+    "312826_OPA"
+    "312826_sre-sec-and-gov-control-plane-audit-consumer"
+    "312826_sre-sec-and-gov-control-plane-otel-consumer"
     "312826_architecture_blueprints"
 )
 
@@ -86,13 +91,19 @@ $RepoNames = $RepoNames | ForEach-Object {
 # Environment definitions (from CI-CD Environments.md)
 # -----------------------------------------------------------------------------
 $environments = @(
-    @{ Name = "devops11"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1" }
-    @{ Name = "devops17"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1" }
-    @{ Name = "dev01";    AwsAccountId = "952787156724";  AwsRegion = "us-east-1" }
-    @{ Name = "demo01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1" }
-    @{ Name = "uat01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1" }
-    @{ Name = "perf01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1" }
-    @{ Name = "test01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1" }
+    @{ Name = "demo01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
+    @{ Name = "demo02";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
+    @{ Name = "uat01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
+    @{ Name = "perf01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
+    @{ Name = "sec01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
+    @{ Name = "dev01";    AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
+    @{ Name = "test01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
+    @{ Name = "devops11"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops15"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops16"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops17"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops18"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops19"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
 )
 
 # -----------------------------------------------------------------------------
@@ -153,6 +164,10 @@ foreach ($RepoName in $RepoNames) {
         # Set AWS_REGION variable
         Write-Host "    Setting AWS_REGION = $region"
         gh variable set AWS_REGION --repo $repo --env $envName --body $region
+
+        # Set ENVIRONMENT_TYPE variable
+        Write-Host "    Setting ENVIRONMENT_TYPE = $($env.EnvironmentType)"
+        gh variable set ENVIRONMENT_TYPE --repo $repo --env $envName --body $env.EnvironmentType
 
         Write-Host "    Done.`n" -ForegroundColor Green
     }
