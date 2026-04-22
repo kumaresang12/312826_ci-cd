@@ -453,7 +453,6 @@ jobs:
         with:
           eks-cluster-name: ${{ steps.eks-access.outputs.eks-cluster-name }}
           aws-region: ${{ vars.AWS_REGION }}
-          
       # ----------------------------------------
       # Build Helm Value Overrides (SSM + Secrets + Image)
       # ----------------------------------------

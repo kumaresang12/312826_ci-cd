@@ -3,9 +3,8 @@
     Creates GitHub Environments with AWS variables for one or more repositories.
 
 .DESCRIPTION
-    Creates the environments devops11, devops17, dev01, demo01, test01, uat01, and
-    perf01 in the specified GitHub repositories, each configured with the correct
-    AWS_ACCOUNT_ID and AWS_REGION variables for this subset of environments from
+    Creates the environments used by applications in the specified GitHub repositories, each configured with the correct
+    AWS_ACCOUNT_ID, AWS_REGION, and ENVIRONMENT_TYPE variables for this subset of environments from
     CI-CD Environments.md.
 
     When invoked without parameters, processes all repositories in the built-in list.
@@ -71,6 +70,7 @@ $defaultRepos = @(
     "312826_Enterprise-Memory"
     "312826_Integration-Hub"
     "312826_Connectors"
+    "312826_assets"
     "312826_sre-sec-and-gov-control-plane-api"
     "312826_OPA"
     "312826_sre-sec-and-gov-control-plane-audit-consumer"
@@ -95,7 +95,7 @@ $environments = @(
     @{ Name = "demo02";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "uat01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
     @{ Name = "perf01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
-    @{ Name = "sec01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
+    @{ Name = "sec01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
     @{ Name = "dev01";    AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
     @{ Name = "test01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
     @{ Name = "devops11"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
