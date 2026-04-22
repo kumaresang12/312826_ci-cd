@@ -423,7 +423,7 @@ jobs:
         uses: Accenture-NEU/312826_ci-cd/.github/actions/wait-for-eks-api@dev
         with:
           eks-cluster-name: ${{ steps.eks-access.outputs.eks-cluster-name }}
-          aws-region: ${{ vars.AWS_REGION }}          
+          aws-region: ${{ vars.AWS_REGION }}
       # ----------------------------------------
       # SSM Parameter Substitution (Optional)
       # ----------------------------------------
