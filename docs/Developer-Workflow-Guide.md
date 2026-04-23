@@ -132,24 +132,24 @@ Developer                CI/CD Repo                App Repo               AWS (S
 - PR opened from feature branch to `dev`
 - Application build workflow has PR trigger configured
 
-#### Current Process (Manual Trigger)
+#### Auto-Deploy Process (Enabled)
 
-> **Note:** Auto-deploy on PR is planned but requires org-level token configuration. 
-> Until then, use this manual process:
+With `CROSS_REPO_TOKEN` enabled at the organization level, this flow is automatic.
 
-1. **Open PR** → Build runs automatically in app repo
-2. **Get version from build summary** → Look for output like `Version: sha-abc1234`
-3. **Trigger deploy manually:**
-   - Go to `312826_ci-cd` → **Actions** → **Deploy Application**
-   - Fill in parameters:
-   
-   | Parameter | Value |
-   |-----------|-------|
-   | `application` | `golden-fastapi-template` |
-   | `version` | `sha-abc1234` *(from build output)* |
-   | `environment` | `test01` |
-
+1. **Open PR to `dev`** → Build runs automatically in app repo
+2. **Build succeeds** → App repo dispatches an auto-deploy request to `312826_ci-cd`
+3. **CI/CD repo deploys automatically** to `test01` using the built artifact version (`sha-xxxxxxx`)
 4. **Verify at** `https://test01.riai-le.accenture.com`
+
+#### Manual Fallback
+
+If auto-dispatch is temporarily unavailable, use **Deploy Application** manually with:
+
+| Parameter | Value |
+|-----------|-------|
+| `application` | `golden-fastapi-template` |
+| `version` | `sha-abc1234` *(from build output)* |
+| `environment` | `test01` |
 
 #### App Repository Configuration
 
@@ -164,7 +164,7 @@ on:
   # ... rest of build config
 ```
 
-#### Current Flow (Until Auto-Deploy Enabled)
+#### Auto-Deploy Flow
 
 ```
 Developer            GitHub               App Repo CI            CI/CD Repo          test01
@@ -173,16 +173,10 @@ Developer            GitHub               App Repo CI            CI/CD Repo     
     │                   │──trigger────────────▶│                      │                 │
     │                   │                      │──Build image─────────│───────────────▶│
     │                   │                      │──Publish to S3───────│───────────────▶│
-    │◀──Build complete + version───────────────│                      │                 │
-    │                   │                      │                      │                 │
-    │──Manual: Deploy Application─────────────────────────────────────▶│                │
+    │                   │                      │──repository_dispatch─▶│                │
     │                   │                      │                      │──Deploy───────▶│
-    │◀──Deployed to test01────────────────────────────────────────────│                 │
+    │◀──Auto-deployed to test01───────────────────────────────────────│                │
 ```
-
-#### Future: Auto-Deploy (Planned)
-
-Once `CROSS_REPO_TOKEN` is configured at the organization level, PRs will automatically trigger deployment to `test01` after successful build.
 
 ---
 
@@ -194,24 +188,24 @@ Once `CROSS_REPO_TOKEN` is configured at the organization level, PRs will automa
 - PR approved and merged
 - Build completed successfully
 
-#### Current Process (Manual Trigger)
+#### Auto-Deploy Process (Enabled)
 
-> **Note:** Auto-deploy on merge is planned but requires org-level token configuration.
-> Until then, use this manual process:
+With `CROSS_REPO_TOKEN` enabled at the organization level, this flow is automatic.
 
-1. **Merge PR** → Build runs automatically on `dev` branch
-2. **Get version from build summary** → Look for output like `Version: sha-def5678`
-3. **Trigger deploy manually:**
-   - Go to `312826_ci-cd` → **Actions** → **Deploy Application**
-   - Fill in parameters:
-   
-   | Parameter | Value |
-   |-----------|-------|
-   | `application` | `golden-fastapi-template` |
-   | `version` | `sha-def5678` *(from build output)* |
-   | `environment` | `dev01` |
-
+1. **Merge PR to `dev`** → Push event triggers build on `dev`
+2. **Build succeeds** → App repo dispatches an auto-deploy request to `312826_ci-cd`
+3. **CI/CD repo deploys automatically** to `dev01` using the built artifact version (`sha-xxxxxxx`)
 4. **Verify at** `https://dev01.riai-le.accenture.com`
+
+#### Manual Fallback
+
+If auto-dispatch is temporarily unavailable, use **Deploy Application** manually with:
+
+| Parameter | Value |
+|-----------|-------|
+| `application` | `golden-fastapi-template` |
+| `version` | `sha-def5678` *(from build output)* |
+| `environment` | `dev01` |
 
 #### Expected Configuration
 
@@ -229,7 +223,7 @@ on:
 - **Branch builds:** `sha-abc1234`, `branch-dev`, `dev-latest`
 - **Tag builds:** `v1.2.3`
 
-#### Current Flow (Until Auto-Deploy Enabled)
+#### Auto-Deploy Flow
 
 ```
 Developer          GitHub              Build Workflow         CI/CD Repo         dev01
@@ -238,16 +232,10 @@ Developer          GitHub              Build Workflow         CI/CD Repo        
     │                 │──push event─────────▶│                     │               │
     │                 │                      │──Build image────────│──────────────▶│
     │                 │                      │──Publish to S3──────│──────────────▶│
-    │◀──Build complete + version─────────────│                     │               │
-    │                 │                      │                     │               │
-    │──Manual: Deploy Application────────────────────────────────▶│               │
+    │                 │                      │──repository_dispatch▶│              │
     │                 │                      │                     │──Deploy──────▶│
-    │◀──Deployed to dev01─────────────────────────────────────────│               │
+    │◀──Auto-deployed to dev01─────────────────────────────────────│              │
 ```
-
-#### Future: Auto-Deploy (Planned)
-
-Once `CROSS_REPO_TOKEN` is configured at the organization level, merges to `dev` will automatically trigger deployment to `dev01`.
 
 ---
 

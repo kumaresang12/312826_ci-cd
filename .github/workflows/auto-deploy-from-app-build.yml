@@ -1,0 +1,115 @@
+# =============================================================================
+# Workflow: Auto Deploy From Application Build
+# =============================================================================
+# Receives cross-repo dispatch events after a successful app build and deploys
+# the built artifact version to the requested environment.
+# =============================================================================
+
+name: Auto Deploy From App Build
+run-name: "Auto Deploy [${{ inputs.application || github.event.client_payload.application }}: ${{ inputs.version || github.event.client_payload.version }} / ${{ inputs.environment || github.event.client_payload.environment }}]"
+
+on:
+  repository_dispatch:
+    types: [auto-deploy]
+
+  workflow_dispatch:
+    inputs:
+      application:
+        description: 'Application to deploy'
+        required: true
+        type: choice
+        options:
+          - canvas-web
+          - canvas-backend
+          - security-agent
+          - golden-fastapi-template
+      version:
+        description: 'Version to deploy (e.g., sha-abc1234 or v1.2.3)'
+        required: true
+        type: string
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - test01
+          - dev01
+      source-repository:
+        description: 'Source repository (audit only)'
+        required: false
+        type: string
+        default: ''
+      source-sha:
+        description: 'Source SHA (audit only)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+jobs:
+  validate:
+    name: Validate Dispatch Payload
+    runs-on: ubuntu-latest
+    outputs:
+      application: ${{ steps.normalize.outputs.application }}
+      version: ${{ steps.normalize.outputs.version }}
+      environment: ${{ steps.normalize.outputs.environment }}
+
+    steps:
+      - name: Normalize inputs
+        id: normalize
+        shell: bash
+        run: |
+          APPLICATION="${{ inputs.application || github.event.client_payload.application || '' }}"
+          VERSION="${{ inputs.version || github.event.client_payload.version || '' }}"
+          ENVIRONMENT="${{ inputs.environment || github.event.client_payload.environment || '' }}"
+          SOURCE_REPOSITORY="${{ inputs.source-repository || github.event.client_payload.source_repository || 'unknown' }}"
+          SOURCE_SHA="${{ inputs.source-sha || github.event.client_payload.source_sha || 'unknown' }}"
+
+          if [ -z "$APPLICATION" ]; then
+            echo "::error::Missing application in inputs or client_payload"
+            exit 1
+          fi
+
+          if [ -z "$VERSION" ]; then
+            echo "::error::Missing version in inputs or client_payload"
+            exit 1
+          fi
+
+          if [ -z "$ENVIRONMENT" ]; then
+            echo "::error::Missing environment in inputs or client_payload"
+            exit 1
+          fi
+
+          if [ "$ENVIRONMENT" != "test01" ] && [ "$ENVIRONMENT" != "dev01" ]; then
+            echo "::error::Invalid environment '$ENVIRONMENT'. Allowed values: test01, dev01"
+            exit 1
+          fi
+
+          echo "application=$APPLICATION" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
+
+          echo "## Auto-Deploy Request" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Property | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|----------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Application | $APPLICATION |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Version | $VERSION |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Environment | $ENVIRONMENT |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Source Repository | $SOURCE_REPOSITORY |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Source SHA | $SOURCE_SHA |" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy Built Artifact
+    needs: validate
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ needs.validate.outputs.application }}
+      version: ${{ needs.validate.outputs.version }}
+      environment: ${{ needs.validate.outputs.environment }}
+      dry-run: false
+    secrets: inherit
