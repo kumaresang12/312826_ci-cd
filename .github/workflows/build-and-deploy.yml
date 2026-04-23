@@ -30,7 +30,7 @@ on:
           - canvas-web
           - canvas-backend
           - security-agent
-          - golden-fast-api
+          - golden-fastapi-template
       
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'
