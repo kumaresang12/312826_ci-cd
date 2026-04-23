@@ -1057,10 +1057,10 @@ For each application, verify before starting:
 | Working directory | `.` |
 | Reusable workflow | `py-build-publish.yml` |
 | Deployment type | **Helm** |
-| ECR repository | `reinvention-ai/security-agent` |
-| K8s namespace | `security-agent` |
+| ECR repository | Use the repository defined in `312826_ci-cd/deployments/applications/security-agent/config.yaml` |
+| K8s namespace | `marketplace` |
 | Helm release name | `security-agent` |
-| Health endpoint | `/secagent/.well-known/agent.json` |
+| Health endpoint | `/.well-known/agent.json` |
 | Port | 8000 |
 | Dockerfile | `Dockerfile` (at repo root) |
 | Docker context | `.` |
