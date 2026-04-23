@@ -624,12 +624,24 @@ Developer         Main Branch        uat01        prod01
 
 ---
 
+## Rollback Procedures
+
+For emergency rollback operations, use the `rollback.yml` workflow listed in the appendix below.
+
+Recommended rollback steps:
+1. Identify the last known good artifact or release version.
+2. Trigger the `rollback.yml` workflow with the target environment and version.
+3. Verify deployment health checks and smoke tests after rollback completion.
+4. Communicate rollback status and capture follow-up actions for root-cause analysis.
+
+---
+
 ## Related Documentation
 
 - [CI-CD Environments](./CI-CD%20Environments.md) - Full environment details
 - [CI-CD Strategy](./CI-CD%20Strategy.md) - Architecture overview
 - [Build-Once-Deploy-Many Strategy](./Build-Once-Deploy-Many-Strategy.md) - BODM pattern
-- [Rollback Procedures](./rollback-procedures.md) - Emergency rollback guide
+- [Rollback Procedures](#rollback-procedures) - Emergency rollback guide
 
 ---
 
