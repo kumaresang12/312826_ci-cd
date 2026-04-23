@@ -25,7 +25,12 @@ on:
       application:
         description: 'Application name (must match deployments/applications/)'
         required: true
-        type: string
+        type: choice
+        options:
+          - canvas-web
+          - canvas-backend
+          - security-agent
+          - golden-fastapi-template
       
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'

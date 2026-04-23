@@ -1,0 +1,12 @@
+# Production Environment Configuration
+# =====================================
+# Runtime configuration for production environment (prod01).
+# Maps to backend production environment settings.
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: prod
+  # Logging and debug settings
+  LOG_LEVEL: WARN
+  DEBUG: "false"

@@ -1,0 +1,12 @@
+# Test Environment Configuration
+# ================================
+# Runtime configuration for test environment (test01, uat01).
+# Maps to backend staging environment settings.
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: staging
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  DEBUG: "false"
