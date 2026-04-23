@@ -968,7 +968,7 @@ For each application, verify before starting:
 | ECR repository | `reinvention-ai/canvas-backend` |
 | K8s namespace | `canvas` |
 | Deployment name | `canvas-backend` |
-| Health endpoint | `/v1/health/` |
+| Health endpoint | `/healthz` |
 | Port | 8000 |
 | Dockerfile | `Dockerfile` (at `backend/Dockerfile`) |
 | Docker context | `.` (relative to working-dir) |
