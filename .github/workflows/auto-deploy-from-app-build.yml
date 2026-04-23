@@ -90,9 +90,21 @@ jobs:
             exit 1
           fi
 
-          echo "application=$APPLICATION" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
+          {
+            echo "application<<EOF"
+            printf '%s\n' "$APPLICATION"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "version<<EOF"
+            printf '%s\n' "$VERSION"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "environment<<EOF"
+            printf '%s\n' "$ENVIRONMENT"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
           echo "## Auto-Deploy Request" >> "$GITHUB_STEP_SUMMARY"
           echo "| Property | Value |" >> "$GITHUB_STEP_SUMMARY"
