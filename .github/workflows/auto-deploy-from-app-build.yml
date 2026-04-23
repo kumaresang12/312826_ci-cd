@@ -67,8 +67,8 @@ jobs:
           APPLICATION="${{ inputs.application || github.event.client_payload.application || '' }}"
           VERSION="${{ inputs.version || github.event.client_payload.version || '' }}"
           ENVIRONMENT="${{ inputs.environment || github.event.client_payload.environment || '' }}"
-          SOURCE_REPOSITORY="${{ inputs.source-repository || github.event.client_payload.source_repository || 'unknown' }}"
-          SOURCE_SHA="${{ inputs.source-sha || github.event.client_payload.source_sha || 'unknown' }}"
+          SOURCE_REPOSITORY="${{ inputs['source-repository'] || github.event.client_payload.source_repository || 'unknown' }}"
+          SOURCE_SHA="${{ inputs['source-sha'] || github.event.client_payload.source_sha || 'unknown' }}"
 
           if [ -z "$APPLICATION" ]; then
             echo "::error::Missing application in inputs or client_payload"
