@@ -34,7 +34,7 @@ on:
           - canvas-web
           - canvas-backend
           - security-agent
-          - golden-fast-api
+          - golden-fastapi-template
       
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
