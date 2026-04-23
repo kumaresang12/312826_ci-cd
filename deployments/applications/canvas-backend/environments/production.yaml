@@ -1,6 +1,6 @@
 # Production Environment Configuration
 # =====================================
-# Runtime configuration for production environment (prod01, demo01, uat01).
+# Runtime configuration for production environment (prod01).
 # Maps to backend environment settings for production.
 
 # Environment variables for placeholder substitution
