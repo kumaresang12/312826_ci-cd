@@ -23,7 +23,7 @@ source:
 
 # Docker image configuration
 image:
-  repository: reinventionai/security-agent
+  repository: reinvention-ai/security-agent
   # Tag is set during deployment based on version
 
 # Deployment configuration
