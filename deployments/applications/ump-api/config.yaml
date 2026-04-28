@@ -2,7 +2,7 @@
 # =====================================
 # Security Agent - A2A Validator using OpenGrep + MCP
 # This file defines how the application should be deployed.
-# Environment-specific values are in the environments/ subdirectory.
+# Environment-specific deployment settings should be defined through this configuration and the deploy workflow.
 
 apiVersion: riai.accenture.com/v1
 kind: ApplicationConfig
