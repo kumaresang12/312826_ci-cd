@@ -31,6 +31,7 @@ on:
           - canvas-backend
           - security-agent
           - golden-fastapi-template
+          - ump-api
       
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'

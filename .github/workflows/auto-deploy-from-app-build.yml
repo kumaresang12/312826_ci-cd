@@ -23,6 +23,7 @@ on:
           - canvas-backend
           - security-agent
           - golden-fastapi-template
+          - ump-api
       version:
         description: 'Version to deploy (e.g., sha-abc1234 or v1.2.3)'
         required: true
