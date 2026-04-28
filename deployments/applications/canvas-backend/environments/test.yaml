@@ -8,5 +8,5 @@ env:
   # Environment identifier for the application
   ENVIRONMENT: staging
   # Logging and debug settings
-  LOG_LEVEL: INFO
-  DEBUG: "false"
+  LOG_LEVEL: DEBUG
+  DEBUG: "true"

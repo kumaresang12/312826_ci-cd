@@ -716,9 +716,9 @@ values:
   MYWD_KEY: "secret://MYWD_KEY"
 ```
 
-The deploy workflow resolves these and writes them into the Helm values override file under an `env:` key, which the chart templates consume via `global.config.*` / `global.secrets.*` (depending on how you structure the values merging).
+The deploy workflow resolves these and writes them into the Helm values override file under an `env:` key. In the current `deploy-application.yml` implementation, charts should consume these values from `.Values.env` as flat key-value pairs.
 
-> **Note:** Review your Helm templates to ensure `global.config` and `global.secrets` sections are iterated properly in the ConfigMap and Secret templates. The resolved values arrive as flat key-value pairs.
+> **Note:** `global.config.*` and `global.secrets.*` are **not** populated automatically by the deploy workflow. If your chart still expects those structures, add an explicit values-mapping step in the chart/templates (for example, remapping from `.Values.env`) before iterating them in ConfigMap or Secret templates.
 
 ##### 3B.7 Environment-Specific Overrides for Helm
 
@@ -968,7 +968,7 @@ For each application, verify before starting:
 | ECR repository | `reinvention-ai/canvas-backend` |
 | K8s namespace | `canvas` |
 | Deployment name | `canvas-backend` |
-| Health endpoint | `/v1/health/` |
+| Health endpoint | `/healthz` |
 | Port | 8000 |
 | Dockerfile | `Dockerfile` (at `backend/Dockerfile`) |
 | Docker context | `.` (relative to working-dir) |
@@ -1057,10 +1057,10 @@ For each application, verify before starting:
 | Working directory | `.` |
 | Reusable workflow | `py-build-publish.yml` |
 | Deployment type | **Helm** |
-| ECR repository | `reinvention-ai/security-agent` |
-| K8s namespace | `security-agent` |
+| ECR repository | Use the repository defined in `312826_ci-cd/deployments/applications/security-agent/config.yaml` |
+| K8s namespace | `marketplace` |
 | Helm release name | `security-agent` |
-| Health endpoint | `/secagent/.well-known/agent.json` |
+| Health endpoint | `/.well-known/agent.json` |
 | Port | 8000 |
 | Dockerfile | `Dockerfile` (at repo root) |
 | Docker context | `.` |
