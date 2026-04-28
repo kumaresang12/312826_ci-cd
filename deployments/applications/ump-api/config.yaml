@@ -1,6 +1,6 @@
 # Application Deployment Configuration
 # =====================================
-# Security Agent - A2A Validator using OpenGrep + MCP
+# UMP API - Unified Marketing Platform API
 # This file defines how the application should be deployed.
 # Environment-specific deployment settings should be defined through this configuration and the deploy workflow.
 
