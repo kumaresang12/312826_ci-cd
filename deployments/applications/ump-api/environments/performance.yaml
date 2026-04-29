@@ -1,0 +1,13 @@
+# Performance Environment Configuration
+# ======================================
+# Runtime configuration for performance testing environments.
+# Resource limits and scaling are defined in k8s/overlays/performance/
+# Maps to APP_ENVIRONMENT=staging in the application
+
+# Environment variables for placeholder substitution
+env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: staging
+  # Logging and debug settings
+  LOG_LEVEL: INFO
+  APP_DEBUG: "false"
