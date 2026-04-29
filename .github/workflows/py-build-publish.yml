@@ -16,7 +16,7 @@
 # Usage in application repository:
 #   jobs:
 #     build:
-#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@dev
 #       with:
 #         app-name: my-application
 #         ecr-repository: sre-devops/my-application
@@ -284,7 +284,7 @@ jobs:
           echo "Install method: $METHOD"
 
       - name: Test & Lint Python
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@main
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@dev
         with:
           python-version: ${{ inputs.python-version }}
           requirements-file: ${{ inputs.requirements-file }}
@@ -316,7 +316,7 @@ jobs:
 
       - name: Build and Push to ECR
         id: build-push
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/docker-build-push-ecr@main
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/docker-build-push-ecr@dev
         with:
           ecr-repository: ${{ inputs.ecr-repository }}
           aws-region: ${{ env.AWS_REGION }}
