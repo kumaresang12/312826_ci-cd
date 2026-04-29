@@ -364,8 +364,8 @@ jobs:
     needs: [version, test]
     if: always() && needs.version.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped')
     outputs:
-      image-digest: ${{ steps.build.outputs.digest }}
-      image-uri: ${{ steps.vars.outputs.image-uri }}
+      image-digest: ${{ steps.build-push.outputs.image-digest }}
+      image-uri: ${{ steps.build-push.outputs.image-uri }}
     
     steps:
       - uses: actions/checkout@v4
@@ -376,42 +376,20 @@ jobs:
           role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Login to Amazon ECR
-        id: ecr-login
-        uses: aws-actions/amazon-ecr-login@v2
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Prepare build variables
-        id: vars
-        run: |
-          REGISTRY="${{ steps.ecr-login.outputs.registry }}"
-          REPO="${{ inputs.ecr-repository }}"
-          VERSION="${{ needs.version.outputs.version }}"
-          SHA="${{ inputs.caller-sha || github.sha }}"
-          
-          IMAGE_URI="${REGISTRY}/${REPO}:${VERSION}"
-          
-          echo "image-uri=$IMAGE_URI" >> $GITHUB_OUTPUT
-          echo "Image URI: $IMAGE_URI"
-
-      - name: Build and push
-        id: build
-        uses: docker/build-push-action@v5
+      - name: Build and Push to ECR
+        id: build-push
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/docker-build-push-ecr@main
         with:
+          ecr-repository: ${{ inputs.ecr-repository }}
+          aws-region: ${{ env.AWS_REGION }}
+          aws-account-id: ${{ env.AWS_ACCOUNT_ID }}
+          dockerfile: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
           context: ${{ inputs.working-directory }}/${{ inputs.docker-context }}
-          file: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
-          target: ${{ inputs.docker-target || '' }}
           build-args: ${{ inputs.docker-build-args }}
+          target: ${{ inputs.docker-target }}
+          image-tag: ${{ needs.version.outputs.version }}
+          additional-tags: sha-${{ inputs.caller-sha || github.sha }}
           platforms: ${{ inputs.docker-platforms }}
-          push: true
-          tags: |
-            ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecr-repository }}:${{ needs.version.outputs.version }}
-            ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecr-repository }}:sha-${{ inputs.caller-sha || github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: false
 
       - name: Output build info
         run: |
@@ -419,8 +397,8 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Image | \`${{ steps.vars.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Digest | \`${{ steps.build.outputs.digest }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Image | \`${{ steps.build-push.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Digest | \`${{ steps.build-push.outputs.image-digest }}\` |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
   # JOB: PACKAGE ARTIFACTS
