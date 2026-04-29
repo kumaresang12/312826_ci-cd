@@ -16,7 +16,7 @@
 # Usage in application repository:
 #   jobs:
 #     build:
-#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@main
+#       uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@dev
 #       with:
 #         app-name: my-application
 #         ecr-repository: sre-devops/my-application
@@ -101,6 +101,7 @@ on:
         type: string
         default: '0'
       
+      # TODO: Not yet supported by test-lint-python action
       test-command:
         description: 'Custom test command (leave empty for default pytest)'
         required: false
@@ -258,24 +259,13 @@ jobs:
     runs-on: ubuntu-latest
     if: inputs.skip-tests == false
     
-    defaults:
-      run:
-        working-directory: ${{ inputs.working-directory }}
-    
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ inputs.python-version }}
-          cache: 'pip'
-          cache-dependency-path: |
-            ${{ inputs.working-directory }}/requirements*.txt
-            ${{ inputs.working-directory }}/pyproject.toml
-
       - name: Determine install method
         id: install-method
+        working-directory: ${{ inputs.working-directory }}
+        shell: bash
         run: |
           METHOD="${{ inputs.install-method }}"
           
@@ -285,76 +275,31 @@ jobs:
             elif [ -f "${{ inputs.requirements-file }}" ]; then
               METHOD="requirements"
             else
-              echo "::warning::No pyproject.toml or requirements file found"
-              METHOD="none"
+              echo "::warning::No pyproject.toml or requirements file found, defaulting to requirements"
+              METHOD="requirements"
             fi
           fi
           
           echo "method=$METHOD" >> $GITHUB_OUTPUT
           echo "Install method: $METHOD"
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          
-          case "${{ steps.install-method.outputs.method }}" in
-            requirements)
-              pip install -r ${{ inputs.requirements-file }}
-              if [ -f "requirements-dev.txt" ]; then pip install -r requirements-dev.txt; fi
-              ;;
-            editable)
-              pip install -e ".[dev]" 2>/dev/null || pip install -e ".[test]" 2>/dev/null || pip install -e .
-              ;;
-            pep517)
-              pip install .
-              ;;
-          esac
-          
-          # Ensure test dependencies are installed
-          pip install pytest pytest-cov flake8
-
-      - name: Lint with flake8
-        run: |
-          echo "Linting paths: ${{ inputs.lint-paths }}"
-          
-          # Critical errors that should fail the build
-          flake8 ${{ inputs.lint-paths }} --count --select=E9,F63,F7,F82 --show-source --statistics
-          
-          # Warnings (non-blocking)
-          flake8 ${{ inputs.lint-paths }} --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-
-      - name: Run tests
-        run: |
-          COVERAGE_THRESHOLD="${{ inputs.coverage-threshold }}"
-          CUSTOM_CMD="${{ inputs.test-command }}"
-          
-          if [ -n "$CUSTOM_CMD" ]; then
-            # Use custom test command
-            eval "$CUSTOM_CMD"
-          else
-            # Default pytest with coverage (supports src/ layout)
-            # If pyproject.toml has [tool.pytest.ini_options] with coverage config,
-            # this will use those settings. Otherwise, --cov=src handles src/ layout.
-            PYTEST_ARGS="--cov=src --cov-report=xml --cov-report=term-missing"
-            
-            if [ "$COVERAGE_THRESHOLD" != "0" ]; then
-              PYTEST_ARGS="$PYTEST_ARGS --cov-fail-under=$COVERAGE_THRESHOLD"
-            fi
-            
-            pytest $PYTEST_ARGS
-          fi
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v4
-        if: always()
+      - name: Test & Lint Python
+        uses: ./.github/actions/test-lint-python
         with:
-          name: coverage-report
-          path: |
-            ${{ inputs.working-directory }}/coverage.xml
-            ${{ inputs.working-directory }}/htmlcov/
-          if-no-files-found: ignore
-          retention-days: 7
+          python-version: ${{ inputs.python-version }}
+          requirements-file: ${{ inputs.requirements-file }}
+          install-method: ${{ steps.install-method.outputs.method }}
+          lint-paths: ${{ inputs.lint-paths }}
+          coverage-threshold: ${{ inputs.coverage-threshold }}
+          working-directory: ${{ inputs.working-directory }}
 
+      - name: Upload coverage artifact for failed test runs
+        if: ${{ always() && failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-failed-test-run
+          path: ${{ inputs.working-directory }}/coverage.xml
+          if-no-files-found: ignore
   # ============================================
   # JOB: BUILD & PUSH IMAGE
   # ============================================
@@ -364,8 +309,8 @@ jobs:
     needs: [version, test]
     if: always() && needs.version.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped')
     outputs:
-      image-digest: ${{ steps.build.outputs.digest }}
-      image-uri: ${{ steps.vars.outputs.image-uri }}
+      image-digest: ${{ steps.build-push.outputs.image-digest }}
+      image-uri: ${{ steps.build-push.outputs.image-uri }}
     
     steps:
       - uses: actions/checkout@v4
@@ -376,42 +321,20 @@ jobs:
           role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Login to Amazon ECR
-        id: ecr-login
-        uses: aws-actions/amazon-ecr-login@v2
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Prepare build variables
-        id: vars
-        run: |
-          REGISTRY="${{ steps.ecr-login.outputs.registry }}"
-          REPO="${{ inputs.ecr-repository }}"
-          VERSION="${{ needs.version.outputs.version }}"
-          SHA="${{ inputs.caller-sha || github.sha }}"
-          
-          IMAGE_URI="${REGISTRY}/${REPO}:${VERSION}"
-          
-          echo "image-uri=$IMAGE_URI" >> $GITHUB_OUTPUT
-          echo "Image URI: $IMAGE_URI"
-
-      - name: Build and push
-        id: build
-        uses: docker/build-push-action@v5
+      - name: Build and Push to ECR
+        id: build-push
+        uses: ./.github/actions/docker-build-push-ecr
         with:
+          ecr-repository: ${{ inputs.ecr-repository }}
+          aws-region: ${{ env.AWS_REGION }}
+          aws-account-id: ${{ env.AWS_ACCOUNT_ID }}
+          dockerfile: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
           context: ${{ inputs.working-directory }}/${{ inputs.docker-context }}
-          file: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
-          target: ${{ inputs.docker-target || '' }}
           build-args: ${{ inputs.docker-build-args }}
+          target: ${{ inputs.docker-target }}
+          image-tag: ${{ needs.version.outputs.version }}
+          additional-tags: sha-${{ inputs.caller-sha || github.sha }}
           platforms: ${{ inputs.docker-platforms }}
-          push: true
-          tags: |
-            ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecr-repository }}:${{ needs.version.outputs.version }}
-            ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecr-repository }}:sha-${{ inputs.caller-sha || github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: false
 
       - name: Output build info
         run: |
@@ -419,8 +342,8 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Image | \`${{ steps.vars.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Digest | \`${{ steps.build.outputs.digest }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Image | \`${{ steps.build-push.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Digest | \`${{ steps.build-push.outputs.image-digest }}\` |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
   # JOB: PACKAGE ARTIFACTS
