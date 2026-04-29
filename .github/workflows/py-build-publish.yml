@@ -101,6 +101,7 @@ on:
         type: string
         default: '0'
       
+      # TODO: Not yet supported by test-lint-python action
       test-command:
         description: 'Custom test command (leave empty for default pytest)'
         required: false
@@ -258,24 +259,13 @@ jobs:
     runs-on: ubuntu-latest
     if: inputs.skip-tests == false
     
-    defaults:
-      run:
-        working-directory: ${{ inputs.working-directory }}
-    
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ inputs.python-version }}
-          cache: 'pip'
-          cache-dependency-path: |
-            ${{ inputs.working-directory }}/requirements*.txt
-            ${{ inputs.working-directory }}/pyproject.toml
-
       - name: Determine install method
         id: install-method
+        working-directory: ${{ inputs.working-directory }}
+        shell: bash
         run: |
           METHOD="${{ inputs.install-method }}"
           
@@ -285,75 +275,23 @@ jobs:
             elif [ -f "${{ inputs.requirements-file }}" ]; then
               METHOD="requirements"
             else
-              echo "::warning::No pyproject.toml or requirements file found"
-              METHOD="none"
+              echo "::warning::No pyproject.toml or requirements file found, defaulting to requirements"
+              METHOD="requirements"
             fi
           fi
           
           echo "method=$METHOD" >> $GITHUB_OUTPUT
           echo "Install method: $METHOD"
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          
-          case "${{ steps.install-method.outputs.method }}" in
-            requirements)
-              pip install -r ${{ inputs.requirements-file }}
-              if [ -f "requirements-dev.txt" ]; then pip install -r requirements-dev.txt; fi
-              ;;
-            editable)
-              pip install -e ".[dev]" 2>/dev/null || pip install -e ".[test]" 2>/dev/null || pip install -e .
-              ;;
-            pep517)
-              pip install .
-              ;;
-          esac
-          
-          # Ensure test dependencies are installed
-          pip install pytest pytest-cov flake8
-
-      - name: Lint with flake8
-        run: |
-          echo "Linting paths: ${{ inputs.lint-paths }}"
-          
-          # Critical errors that should fail the build
-          flake8 ${{ inputs.lint-paths }} --count --select=E9,F63,F7,F82 --show-source --statistics
-          
-          # Warnings (non-blocking)
-          flake8 ${{ inputs.lint-paths }} --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-
-      - name: Run tests
-        run: |
-          COVERAGE_THRESHOLD="${{ inputs.coverage-threshold }}"
-          CUSTOM_CMD="${{ inputs.test-command }}"
-          
-          if [ -n "$CUSTOM_CMD" ]; then
-            # Use custom test command
-            eval "$CUSTOM_CMD"
-          else
-            # Default pytest with coverage (supports src/ layout)
-            # If pyproject.toml has [tool.pytest.ini_options] with coverage config,
-            # this will use those settings. Otherwise, --cov=src handles src/ layout.
-            PYTEST_ARGS="--cov=src --cov-report=xml --cov-report=term-missing"
-            
-            if [ "$COVERAGE_THRESHOLD" != "0" ]; then
-              PYTEST_ARGS="$PYTEST_ARGS --cov-fail-under=$COVERAGE_THRESHOLD"
-            fi
-            
-            pytest $PYTEST_ARGS
-          fi
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v4
-        if: always()
+      - name: Test & Lint Python
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@main
         with:
-          name: coverage-report
-          path: |
-            ${{ inputs.working-directory }}/coverage.xml
-            ${{ inputs.working-directory }}/htmlcov/
-          if-no-files-found: ignore
-          retention-days: 7
+          python-version: ${{ inputs.python-version }}
+          requirements-file: ${{ inputs.requirements-file }}
+          install-method: ${{ steps.install-method.outputs.method }}
+          lint-paths: ${{ inputs.lint-paths }}
+          coverage-threshold: ${{ inputs.coverage-threshold }}
+          working-directory: ${{ inputs.working-directory }}
 
   # ============================================
   # JOB: BUILD & PUSH IMAGE
