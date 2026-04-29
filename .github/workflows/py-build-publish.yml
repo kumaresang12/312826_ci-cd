@@ -284,7 +284,7 @@ jobs:
           echo "Install method: $METHOD"
 
       - name: Test & Lint Python
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@dev
+        uses: ./.github/actions/test-lint-python
         with:
           python-version: ${{ inputs.python-version }}
           requirements-file: ${{ inputs.requirements-file }}
@@ -323,7 +323,7 @@ jobs:
 
       - name: Build and Push to ECR
         id: build-push
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/docker-build-push-ecr@dev
+        uses: ./.github/actions/docker-build-push-ecr
         with:
           ecr-repository: ${{ inputs.ecr-repository }}
           aws-region: ${{ env.AWS_REGION }}
