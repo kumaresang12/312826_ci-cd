@@ -293,6 +293,13 @@ jobs:
           coverage-threshold: ${{ inputs.coverage-threshold }}
           working-directory: ${{ inputs.working-directory }}
 
+      - name: Upload coverage artifact for failed test runs
+        if: ${{ always() && failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-failed-test-run
+          path: ${{ inputs.working-directory }}/coverage.xml
+          if-no-files-found: ignore
   # ============================================
   # JOB: BUILD & PUSH IMAGE
   # ============================================
