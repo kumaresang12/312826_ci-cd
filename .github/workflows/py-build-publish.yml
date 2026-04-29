@@ -365,16 +365,16 @@ jobs:
       - name: Package K8s manifests
         if: inputs.deployment-type == 'kustomize' || inputs.deployment-type == 'raw'
         run: |
-          MANIFESTS_PATH="${{ inputs.working-directory }}/${{ inputs.manifests-path }}"
+          WORKING_DIR="${{ inputs.working-directory }}"
+          MANIFESTS_PATH="${WORKING_DIR}/${{ inputs.manifests-path }}"
           
           if [ ! -d "$MANIFESTS_PATH" ]; then
             echo "::error::Manifests path not found: $MANIFESTS_PATH"
             exit 1
           fi
           
-          cd "${{ inputs.working-directory }}"
-          tar -czvf k8s-manifests.tar.gz "${{ inputs.manifests-path }}"
-          mv k8s-manifests.tar.gz ../
+          # Create tar from repo root to keep paths consistent
+          tar -czvf k8s-manifests.tar.gz -C "$WORKING_DIR" "${{ inputs.manifests-path }}"
           
           echo "✅ Packaged K8s manifests from: $MANIFESTS_PATH"
 
