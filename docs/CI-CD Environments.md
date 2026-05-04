@@ -51,6 +51,8 @@ This document provides a detailed view of all deployment environments, their cur
 | `devops17`  | Sandbox     | Marketplace Sandbox             | https://devops17.riai-le.accenture.com | 🟢 Available                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops18`  | Sandbox     | Automation Sandbox             | https://devops18.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops19`  | Sandbox     | IaC Test Sandbox             | https://devops19.riai-le.accenture.com | 🟢 In Use                      | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `umpsbx01`  | Sandbox     | Sandbox environment for UMP             | https://umpsbx01.riai-le.accenture.com |  🟡 In Setup                       | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `umpdev01`     | Development | QA and test environment for UMP | https://umpdev01.riai-le.accenture.com |  🟡 In Setup                      | `development` | `952787156724` | `DEV&TEST` | ✅           | ❌                 |
 
 > The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
 
