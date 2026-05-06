@@ -1,0 +1,100 @@
+# =============================================================================
+# Dispatch Auto Deploy - Composite Action
+# =============================================================================
+# Sends a `repository_dispatch` event to 312826_ci-cd to trigger an
+# auto-deploy after a successful application build.
+#
+# This action only handles the dispatch + token validation. The decision
+# of whether to dispatch (event/branch gating) and which environment to
+# target should be made by the caller and passed in via inputs.
+#
+# Usage from a reusable workflow:
+#   - uses: Accenture-NEU/312826_ci-cd/.github/actions/dispatch-auto-deploy@dev
+#     with:
+#       cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+#       application: my-app
+#       version: ${{ needs.version.outputs.version }}
+#       environment: dev01
+#       source-event: ${{ github.event_name }}
+#       source-reason: push-to-dev
+# =============================================================================
+
+name: 'Dispatch Auto Deploy'
+description: 'Dispatch an auto-deploy repository_dispatch event to 312826_ci-cd'
+
+inputs:
+  cross-repo-token:
+    description: 'PAT/token with repo scope on the target repository (required)'
+    required: true
+
+  application:
+    description: 'Application name (must match deployments/applications/<name>)'
+    required: true
+
+  version:
+    description: 'Built artifact version to deploy'
+    required: true
+
+  environment:
+    description: 'Target deployment environment (e.g. test01, dev01)'
+    required: true
+
+  target-repository:
+    description: 'Repository that receives the dispatch event'
+    required: false
+    default: 'Accenture-NEU/312826_ci-cd'
+
+  event-type:
+    description: 'repository_dispatch event-type'
+    required: false
+    default: 'auto-deploy'
+
+  source-repository:
+    description: 'Source repository (audit only)'
+    required: false
+    default: ''
+
+  source-sha:
+    description: 'Source commit SHA (audit only)'
+    required: false
+    default: ''
+
+  source-event:
+    description: 'GitHub event that produced the build (audit only)'
+    required: false
+    default: ''
+
+  source-reason:
+    description: 'Free-form reason for the auto-deploy (audit only)'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Validate cross-repo token
+      shell: bash
+      env:
+        CROSS_REPO_TOKEN: ${{ inputs.cross-repo-token }}
+      run: |
+        if [ -z "$CROSS_REPO_TOKEN" ]; then
+          echo "::error::cross-repo-token is required for auto-deploy dispatch."
+          exit 1
+        fi
+
+    - name: Dispatch auto-deploy request
+      uses: peter-evans/repository-dispatch@v3
+      with:
+        token: ${{ inputs.cross-repo-token }}
+        repository: ${{ inputs.target-repository }}
+        event-type: ${{ inputs.event-type }}
+        client-payload: |
+          {
+            "application": "${{ inputs.application }}",
+            "version": "${{ inputs.version }}",
+            "environment": "${{ inputs.environment }}",
+            "source_repository": "${{ inputs.source-repository }}",
+            "source_sha": "${{ inputs.source-sha }}",
+            "source_event": "${{ inputs.source-event }}",
+            "source_reason": "${{ inputs.source-reason }}"
+          }

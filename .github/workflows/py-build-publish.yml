@@ -163,6 +163,19 @@ on:
         default: 'deploy/'
 
       # =======================================================================
+      # AUTO-DEPLOY (opt-in)
+      # =======================================================================
+      # When true, dispatches an auto-deploy event to 312826_ci-cd after a
+      # successful publish. Triggers on push to `dev` (-> dev01) and on
+      # PRs targeting `dev` from non-fork branches (-> test01).
+      # Requires the CROSS_REPO_TOKEN secret to be available via secrets: inherit.
+      auto-deploy:
+        description: 'Dispatch auto-deploy to 312826_ci-cd after a successful build'
+        required: false
+        type: boolean
+        default: false
+
+      # =======================================================================
       # CALLER CONTEXT (pass through from caller workflow)
       # =======================================================================
       caller-ref:
@@ -544,12 +557,52 @@ jobs:
           echo "✅ Updated LATEST marker to $VERSION"
 
   # ============================================
+  # JOB: AUTO DEPLOY (opt-in)
+  # ============================================
+  auto-deploy:
+    name: Trigger Auto Deploy
+    runs-on: ubuntu-latest
+    needs: [version, publish]
+    if: |
+      inputs.auto-deploy == true &&
+      needs.publish.result == 'success' &&
+      (
+        (github.event_name == 'pull_request' && github.base_ref == 'dev' && (github.event.action == 'opened' || github.event.action == 'reopened' || github.event.action == 'synchronize') && github.event.pull_request.head.repo.fork == false) ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+      )
+
+    steps:
+      - name: Resolve target environment
+        id: target
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "environment=test01" >> "$GITHUB_OUTPUT"
+            echo "reason=pr-to-dev" >> "$GITHUB_OUTPUT"
+          else
+            echo "environment=dev01" >> "$GITHUB_OUTPUT"
+            echo "reason=push-to-dev" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Dispatch auto-deploy
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/dispatch-auto-deploy@dev
+        with:
+          cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          application: ${{ inputs.app-name }}
+          version: ${{ needs.version.outputs.version }}
+          environment: ${{ steps.target.outputs.environment }}
+          source-repository: ${{ github.repository }}
+          source-sha: ${{ inputs.caller-sha || github.sha }}
+          source-event: ${{ github.event_name }}
+          source-reason: ${{ steps.target.outputs.reason }}
+
+  # ============================================
   # JOB: SUMMARY
   # ============================================
   summary:
     name: Build Summary
     runs-on: ubuntu-latest
-    needs: [version, build, package, publish]
+    needs: [version, build, package, publish, auto-deploy]
     if: always()
     
     steps:
