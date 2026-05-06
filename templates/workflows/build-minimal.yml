@@ -9,10 +9,10 @@ name: Build
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, release]
     tags: ['v*']
   pull_request:
-    branches: [main, dev]
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
