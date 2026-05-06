@@ -184,6 +184,12 @@ on:
         type: boolean
         default: false
 
+      create-namespace:
+        description: 'Create Kubernetes namespace if it does not exist. Set to false when the namespace is managed externally (e.g., via OpenTofu/Terraform), so the pipeline fails fast if the namespace is missing.'
+        required: false
+        type: boolean
+        default: true
+
       # SSM Parameter configuration
       ssm-parameters:
         description: |
@@ -584,6 +590,7 @@ jobs:
           use-kustomize: ${{ inputs.use-kustomize }}
           kustomize-overlay: ${{ inputs.kustomize-overlay }}
           dry-run: ${{ inputs.dry-run }}
+          create-namespace: ${{ inputs.create-namespace }}
 
       - name: Remove Runner IP from EKS whitelist
         if: always()
