@@ -22,12 +22,12 @@ name: Build
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, release]
     tags: ['v*']
     paths-ignore: ['**.md', 'docs/**']
   
   pull_request:
-    branches: [main, dev]
+    branches: [dev]
     paths-ignore: ['**.md', 'docs/**']
 
   workflow_dispatch:
@@ -61,6 +61,7 @@ jobs:
       # deployment-type: kustomize          # kustomize, helm, or raw
       # manifests-path: 'k8s/'              # Path to K8s manifests
       # dockerfile: 'Dockerfile'            # Path to Dockerfile
+      # auto-deploy: true                   # Dispatch auto-deploy after publish (push dev->dev01, PR to dev->test01); requires CROSS_REPO_TOKEN secret
       
       # ════════════════════════════════════════════════════════════════════════
       # PASS-THROUGH - Required for correct version detection
