@@ -11,7 +11,7 @@
 # Usage from a reusable workflow:
 #   - uses: Accenture-NEU/312826_ci-cd/.github/actions/dispatch-auto-deploy@dev
 #     with:
-#       cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+#       cross-repo-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
 #       application: my-app
 #       version: ${{ needs.version.outputs.version }}
 #       environment: dev01
