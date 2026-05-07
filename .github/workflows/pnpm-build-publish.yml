@@ -213,7 +213,7 @@ on:
       # When true, dispatches an auto-deploy event to 312826_ci-cd after a
       # successful publish. Triggers on push to `dev` (-> dev01) and on
       # PRs targeting `dev` from non-fork branches (-> test01).
-      # Requires the CROSS_REPO_TOKEN secret to be available via secrets: inherit.
+      # Requires the RIAI_CICD_CROSS_REPO_TOKEN_312826 secret to be available via secrets: inherit.
       auto-deploy:
         description: 'Dispatch auto-deploy to 312826_ci-cd after a successful build'
         required: false
@@ -876,7 +876,7 @@ jobs:
       - name: Dispatch auto-deploy
         uses: Accenture-NEU/312826_ci-cd/.github/actions/dispatch-auto-deploy@dev
         with:
-          cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          cross-repo-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
           application: ${{ inputs.app-name }}
           version: ${{ needs.version.outputs.version }}
           environment: ${{ steps.target.outputs.environment }}
