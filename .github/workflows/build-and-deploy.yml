@@ -14,7 +14,7 @@
 # Prerequisites:
 # - GitHub Environment configured with AWS_ACCOUNT_ID, AWS_REGION, ENVIRONMENT_TYPE
 # - Repository variables: AWS_MASTER_ACCOUNT_ID, AWS_MASTER_REGION
-# - CROSS_REPO_TOKEN secret for triggering builds in other repos
+# - RIAI_CICD_CROSS_REPO_TOKEN_312826 secret for triggering builds in other repos
 # =============================================================================
 
 name: Build and Deploy
@@ -175,7 +175,7 @@ jobs:
     steps:
       - name: Validate cross-repo token
         env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+          CROSS_REPO_TOKEN: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
         run: |
           if [ -z "$CROSS_REPO_TOKEN" ]; then
             echo "::error::CROSS_REPO_TOKEN secret is required to trigger builds in other repositories."
@@ -193,7 +193,7 @@ jobs:
         id: trigger
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
           script: |
             const owner = '${{ env.GITHUB_ORG }}';
             const repo = '${{ needs.validate.outputs.source-repository }}';
@@ -272,7 +272,7 @@ jobs:
         id: wait-build
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
           script: |
             const owner = '${{ env.GITHUB_ORG }}';
             const repo = '${{ needs.validate.outputs.source-repository }}';
