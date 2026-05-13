@@ -129,7 +129,101 @@ if [[ "$LISTENER" != "shared" ]]; then
 fi
 
 # -----------------------------------------------------------------------------
-# Rule 8: env values
+# Rule 8: image.* — keep Docker build inputs inside the assets/ checkout
+#   - .image.dockerfile and .image.context must be RELATIVE paths
+#     (no leading "/", no "..", no "~", no newlines)
+#   - .image.platforms entries must match os/arch[/variant]
+#   - .image.build_args keys must look like env-var names; values must not
+#     contain newlines (would break the KEY=VALUE list parsed by
+#     docker/build-push-action's build-args input)
+# -----------------------------------------------------------------------------
+IMAGE_TYPE=$(printf '%s' "$CONFIG" | jq -r '.image | type')
+if [[ "$IMAGE_TYPE" != "null" && "$IMAGE_TYPE" != "object" ]]; then
+  fail ".image: must be object (got type: ${IMAGE_TYPE})"
+fi
+
+validate_relative_path() {
+  local field="$1" value="$2"
+  if [[ -z "$value" ]]; then
+    fail ".image.${field}: must be non-empty (got: empty string)"
+  fi
+  if [[ "$value" == /* ]]; then
+    fail ".image.${field}: must be relative — no leading / (got: ${value})"
+  fi
+  if [[ "$value" == *..* ]]; then
+    fail ".image.${field}: must not contain .. (got: ${value})"
+  fi
+  if [[ "$value" == *"~"* ]]; then
+    fail ".image.${field}: must not contain ~ (got: ${value})"
+  fi
+  if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+    fail ".image.${field}: must not contain newlines (got: a value with newline char(s))"
+  fi
+}
+
+# dockerfile (only validate if explicitly supplied; default "Dockerfile" is safe)
+DOCKERFILE_RAW=$(printf '%s' "$CONFIG" | jq -r '.image.dockerfile // empty')
+if [[ -n "$DOCKERFILE_RAW" ]]; then
+  DOCKERFILE_TYPE=$(printf '%s' "$CONFIG" | jq -r '.image.dockerfile | type')
+  if [[ "$DOCKERFILE_TYPE" != "string" ]]; then
+    fail ".image.dockerfile: must be string (got type: ${DOCKERFILE_TYPE})"
+  fi
+  validate_relative_path dockerfile "$DOCKERFILE_RAW"
+fi
+
+# context (default "." is safe; only validate if explicitly supplied)
+CONTEXT_RAW=$(printf '%s' "$CONFIG" | jq -r '.image.context // empty')
+if [[ -n "$CONTEXT_RAW" ]]; then
+  CONTEXT_TYPE=$(printf '%s' "$CONFIG" | jq -r '.image.context | type')
+  if [[ "$CONTEXT_TYPE" != "string" ]]; then
+    fail ".image.context: must be string (got type: ${CONTEXT_TYPE})"
+  fi
+  validate_relative_path context "$CONTEXT_RAW"
+fi
+
+# platforms (array of os/arch[/variant])
+PLATFORMS_TYPE=$(printf '%s' "$CONFIG" | jq -r '.image.platforms | type')
+if [[ "$PLATFORMS_TYPE" != "null" ]]; then
+  if [[ "$PLATFORMS_TYPE" != "array" ]]; then
+    fail ".image.platforms: must be array (got type: ${PLATFORMS_TYPE})"
+  fi
+  PLATFORM_RE='^[a-z0-9]+/[a-z0-9]+(/[a-z0-9._-]+)?$'
+  while IFS= read -r p; do
+    [[ -z "$p" ]] && continue
+    if ! [[ "$p" =~ $PLATFORM_RE ]]; then
+      fail ".image.platforms[]: must match ${PLATFORM_RE} (got: ${p})"
+    fi
+  done < <(printf '%s' "$CONFIG" | jq -r '.image.platforms[]?')
+fi
+
+# build_args (map of name -> string; names look like env var names; values
+# must not contain newlines because the downstream consumer parses
+# build-args as one KEY=VALUE per line)
+BUILD_ARGS_TYPE=$(printf '%s' "$CONFIG" | jq -r '.image.build_args | type')
+if [[ "$BUILD_ARGS_TYPE" != "null" ]]; then
+  if [[ "$BUILD_ARGS_TYPE" != "object" ]]; then
+    fail ".image.build_args: must be object (got type: ${BUILD_ARGS_TYPE})"
+  fi
+  ARG_KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
+  BA_KEYS=$(printf '%s' "$CONFIG" | jq -r '(.image.build_args // {}) | keys[]' 2>/dev/null || true)
+  while IFS= read -r argkey; do
+    [[ -z "$argkey" ]] && continue
+    if ! [[ "$argkey" =~ $ARG_KEY_RE ]]; then
+      fail ".image.build_args.${argkey}: key must match ${ARG_KEY_RE} (got: ${argkey})"
+    fi
+    argval_type=$(printf '%s' "$CONFIG" | jq -r --arg k "$argkey" '.image.build_args[$k] | type')
+    if [[ "$argval_type" != "string" ]]; then
+      fail ".image.build_args.${argkey}: value must be string (got type: ${argval_type})"
+    fi
+    argval=$(printf '%s' "$CONFIG" | jq -r --arg k "$argkey" '.image.build_args[$k]')
+    if [[ "$argval" == *$'\n'* || "$argval" == *$'\r'* ]]; then
+      fail ".image.build_args.${argkey}: value must not contain newlines (would break KEY=VALUE parsing in docker/build-push-action)"
+    fi
+  done <<< "$BA_KEYS"
+fi
+
+# -----------------------------------------------------------------------------
+# Rule 9: env values
 #   - must be strings
 #   - if value starts with "ssm:", the suffix must be relative
 #     (no leading "/", no "..", no "~", non-empty)
@@ -160,7 +254,7 @@ while IFS= read -r key; do
 done <<< "$ENV_KEYS"
 
 # -----------------------------------------------------------------------------
-# Rule 9: forbidden top-level blocks
+# Rule 10: forbidden top-level blocks
 # -----------------------------------------------------------------------------
 if [[ "$(printf '%s' "$CONFIG" | jq 'has("iam")')" == "true" ]]; then
   fail ".iam: per-app IAM block is not supported (D10 — single shared task role widening is a manual all-apps change)"
