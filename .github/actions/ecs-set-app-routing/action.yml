@@ -53,11 +53,11 @@ runs:
           exit 1
         fi
 
-        slug_regex='^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+        slug_regex='^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$'
         for input_name in APPLICATION USER_SLUG; do
           input_value="${!input_name}"
           if [[ ! "$input_value" =~ $slug_regex ]]; then
-            echo "::error::${input_name} must be a lowercase DNS-label slug (matching ${slug_regex}); got: ${input_value}"
+            echo "::error::${input_name} must be a lowercase DNS-label slug up to 32 characters (matching ${slug_regex}); got: ${input_value}"
             exit 1
           fi
         done

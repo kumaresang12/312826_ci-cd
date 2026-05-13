@@ -50,6 +50,12 @@ for v in APPLICATION USER_SLUG ENVIRONMENT CONFIG IMAGE_URI IMAGE_DIGEST AWS_REG
   fi
 done
 
+EXPECTED_ECR_PREFIX="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION_INPUT}.amazonaws.com/"
+if [[ "$IMAGE_URI" != "${EXPECTED_ECR_PREFIX}"* ]]; then
+  echo "::error::IMAGE_URI must point to the expected ECR registry (${EXPECTED_ECR_PREFIX}); got: ${IMAGE_URI}" >&2
+  exit 2
+fi
+
 : "${ECS_TASK_EXECUTION_ROLE_ARN:?ECS_TASK_EXECUTION_ROLE_ARN must be set (run setup-ecs-access first)}"
 : "${ECS_TASK_ROLE_ARN:?ECS_TASK_ROLE_ARN must be set (run setup-ecs-access first)}"
 : "${ECS_LOG_GROUP_NAME:?ECS_LOG_GROUP_NAME must be set (run setup-ecs-access first)}"

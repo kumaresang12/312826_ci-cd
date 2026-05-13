@@ -53,6 +53,11 @@ if ! printf '%s' "$CONFIG" | jq -e . >/dev/null 2>&1; then
   fail ".config: invalid JSON (got: ${GOT_VALUE})"
 fi
 
+CONFIG_TYPE=$(printf '%s' "$CONFIG" | jq -r 'type')
+if [[ "$CONFIG_TYPE" != "object" ]]; then
+  fail ".config: must be a JSON object (got: ${CONFIG_TYPE})"
+fi
+
 # -----------------------------------------------------------------------------
 # Rule 2 & 3: application + user slug regex
 # -----------------------------------------------------------------------------
@@ -136,7 +141,33 @@ if [[ "$LISTENER" != "shared" ]]; then
 fi
 
 # -----------------------------------------------------------------------------
-# Rule 8: image.* — keep Docker build inputs inside the assets/ checkout
+# Rule 8: service.health_check_path, when present, must be a non-empty path
+#   - string type
+#   - non-empty
+#   - begins with "/"
+#   - contains no CR/LF
+# -----------------------------------------------------------------------------
+HEALTH_CHECK_PATH_TYPE=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path | type')
+if [[ "$HEALTH_CHECK_PATH_TYPE" != "null" ]]; then
+  HEALTH_CHECK_PATH_RAW=$(printf '%s' "$CONFIG" | jq -c '.service.health_check_path')
+  if [[ "$HEALTH_CHECK_PATH_TYPE" != "string" ]]; then
+    fail ".service.health_check_path: must be string when present (got: ${HEALTH_CHECK_PATH_RAW})"
+  fi
+
+  HEALTH_CHECK_PATH=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path')
+  if [[ -z "$HEALTH_CHECK_PATH" ]]; then
+    fail ".service.health_check_path: must be non-empty when present (got: ${HEALTH_CHECK_PATH_RAW})"
+  fi
+  if [[ "$HEALTH_CHECK_PATH" != /* ]]; then
+    fail ".service.health_check_path: must start with '/' (got: ${HEALTH_CHECK_PATH_RAW})"
+  fi
+  if [[ "$HEALTH_CHECK_PATH" == *$'\n'* || "$HEALTH_CHECK_PATH" == *$'\r'* ]]; then
+    fail ".service.health_check_path: must not contain CR/LF (got: ${HEALTH_CHECK_PATH_RAW})"
+  fi
+fi
+
+# -----------------------------------------------------------------------------
+# Rule 9: image.* — keep Docker build inputs inside the assets/ checkout
 #   - .image.dockerfile and .image.context must be RELATIVE paths
 #     (no leading "/", no "..", no "~", no newlines)
 #   - .image.platforms entries must match os/arch[/variant]
