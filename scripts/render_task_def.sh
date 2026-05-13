@@ -64,7 +64,6 @@ STREAM_PREFIX="${USER_SLUG}/${APPLICATION}"
 CONTAINER_PORT=$(printf '%s' "$CONFIG" | jq -r '.service.container_port')
 CPU=$(printf '%s' "$CONFIG" | jq -r '.service.cpu // 1024')
 MEMORY=$(printf '%s' "$CONFIG" | jq -r '.service.memory // 2048')
-HEALTH_PATH=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path // "/"')
 
 # -----------------------------------------------------------------------------
 # Resolve env values; ssm: markers go through SSM
@@ -110,7 +109,15 @@ fi
 # -----------------------------------------------------------------------------
 # Build container def + task def
 # -----------------------------------------------------------------------------
-HEALTH_CMD="curl -f http://localhost:${CONTAINER_PORT}${HEALTH_PATH} || exit 1"
+# No container-level healthCheck is emitted. ECS treats the task's RUNNING
+# state as service-stability for `aws ecs wait services-stable`, and the
+# ALB target group's HTTP health check (configured by ecs-deploy-service
+# on .service.health_check_path) is the authoritative readiness gate
+# before traffic is routed. Hard-coding `curl` here would break distroless,
+# scratch, and minimal-Alpine base images that do not ship curl. If a
+# future codegen-app needs a container-level probe, add an opt-in
+# .service.container_health_check block to the config schema and render
+# it conditionally here.
 
 CONTAINER_DEF=$(jq -n \
   --arg name "$CONTAINER_NAME" \
@@ -120,7 +127,6 @@ CONTAINER_DEF=$(jq -n \
   --arg log_group "$ECS_LOG_GROUP_NAME" \
   --arg log_region "$AWS_REGION_INPUT" \
   --arg log_prefix "$STREAM_PREFIX" \
-  --arg health_cmd "$HEALTH_CMD" \
   '{
     name: $name,
     image: $image,
@@ -137,13 +143,6 @@ CONTAINER_DEF=$(jq -n \
         "awslogs-stream-prefix": $log_prefix,
         "awslogs-create-group": "false"
       }
-    },
-    healthCheck: {
-      command: ["CMD-SHELL", $health_cmd],
-      interval: 30,
-      timeout: 5,
-      retries: 3,
-      startPeriod: 60
     }
   }')
 
