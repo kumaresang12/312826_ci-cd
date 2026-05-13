@@ -1,0 +1,42 @@
+meta {
+  name: 31 List statuses for a deployment
+  type: http
+  seq: 31
+}
+
+get {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/deployments/{{deployment_id}}/statuses
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+vars:pre-request {
+  deployment_id: 0
+}
+
+assert {
+  res.status: neq 404
+}
+
+docs {
+  Reads the status transitions of one deployment.
+
+  Expected sequence for a deploy:
+    1. (created via createDeployment — no initial status yet)
+    2. state: success     description: "Deploy completed (routing still inactive ...)"
+    OR
+       state: failure     description: "Deploy failed ..."
+
+  For dry-run deploys: state: inactive.
+
+  Find deployment_id via 30-List-Deployments.
+}

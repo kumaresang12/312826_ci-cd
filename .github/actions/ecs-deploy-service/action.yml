@@ -1,0 +1,318 @@
+# =============================================================================
+# Deploy ECS Service for codegen-app — Composite Action
+# =============================================================================
+# Register task def → create/update target group → create/update service →
+# ensure listener rule (created INACTIVE state: fixed-response 503) →
+# optionally wait for steady state.
+#
+# Idempotent:
+#   * Existing target group is reused (found by tag).
+#   * Existing service is updated, not recreated.
+#   * Existing listener rule is preserved as-is — its action is NOT touched,
+#     so deploy never silently reactivates a deactivated app.
+#
+# Prereqs:
+#   - AWS credentials (aws-oidc-auth)
+#   - ECS_* env vars (setup-ecs-access)
+#   - task-def JSON file produced by ecs-render-task-def
+# =============================================================================
+
+name: 'Deploy ECS Service (codegen-apps)'
+description: 'Register task def, create/update service, ensure inactive listener rule'
+
+inputs:
+  application: { required: true }
+  user: { required: true }
+  environment: { required: true }
+  task-def-path:
+    description: 'Path to the task-def JSON file (output of ecs-render-task-def)'
+    required: true
+  image-uri:
+    description: 'Pushed image URI (informational, for the summary)'
+    required: true
+  container-port:
+    description: 'Container port the ALB forwards to'
+    required: true
+  health-check-path:
+    description: 'ALB target-group health check path'
+    required: false
+    default: '/'
+  desired-count:
+    description: 'Number of tasks for the service'
+    required: false
+    default: '1'
+  wait-for-steady-state:
+    required: false
+    default: 'true'
+  aws-region:
+    required: true
+
+outputs:
+  service-name:
+    value: ${{ steps.deploy.outputs.service-name }}
+  task-def-arn:
+    value: ${{ steps.deploy.outputs.task-def-arn }}
+  target-group-arn:
+    value: ${{ steps.deploy.outputs.target-group-arn }}
+  listener-rule-arn:
+    value: ${{ steps.deploy.outputs.listener-rule-arn }}
+  host:
+    value: ${{ steps.deploy.outputs.host }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: deploy
+      shell: bash
+      env:
+        APPLICATION: ${{ inputs.application }}
+        USER_SLUG: ${{ inputs.user }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        TASK_DEF_PATH: ${{ inputs.task-def-path }}
+        IMAGE_URI: ${{ inputs.image-uri }}
+        CONTAINER_PORT: ${{ inputs.container-port }}
+        HEALTH_CHECK_PATH: ${{ inputs.health-check-path }}
+        DESIRED_COUNT: ${{ inputs.desired-count }}
+        WAIT: ${{ inputs.wait-for-steady-state }}
+        AWS_REGION_INPUT: ${{ inputs.aws-region }}
+      run: |
+        set -euo pipefail
+
+        : "${ECS_CLUSTER_NAME:?setup-ecs-access must run first}"
+        : "${ECS_PRIVATE_SUBNET_IDS:?missing}"
+        : "${ECS_TASK_SECURITY_GROUP_ID:?missing}"
+        : "${ECS_ALB_ARN:?missing}"
+        : "${ECS_ALB_HTTPS_LISTENER_ARN:?missing}"
+        : "${ECS_BASE_DOMAIN:?missing}"
+
+        SERVICE_NAME="${ENVIRONMENT}-canvas-codegen-apps-${USER_SLUG}-${APPLICATION}"
+        SERVICE_NAME="${SERVICE_NAME:0:255}"
+        HOST="${APPLICATION}-${USER_SLUG}.${ECS_BASE_DOMAIN}"
+
+        echo "🔧 Deploy target:"
+        echo "   Service:  $SERVICE_NAME"
+        echo "   Cluster:  $ECS_CLUSTER_NAME"
+        echo "   Host:     $HOST"
+        echo "   Image:    $IMAGE_URI"
+
+        # ===== 1. Register task definition =====
+        echo "📝 Registering task definition..."
+        TASK_DEF_ARN=$(aws ecs register-task-definition \
+          --cli-input-json "file://${TASK_DEF_PATH}" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'taskDefinition.taskDefinitionArn' \
+          --output text)
+        echo "   $TASK_DEF_ARN"
+
+        CONTAINER_NAME=$(jq -r '.containerDefinitions[0].name' "$TASK_DEF_PATH")
+
+        # ===== 2. Resolve VPC =====
+        VPC_ID=$(aws elbv2 describe-load-balancers \
+          --load-balancer-arns "$ECS_ALB_ARN" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'LoadBalancers[0].VpcId' \
+          --output text)
+
+        # Helper: find a TG/rule ARN by tag match for (User, Application, Environment, Managed-By)
+        find_by_tags() {
+          local resource_type="$1"  # tg | rule
+          local arns
+          if [[ "$resource_type" == "tg" ]]; then
+            arns=$(aws elbv2 describe-target-groups \
+              --region "$AWS_REGION_INPUT" \
+              --query 'TargetGroups[].TargetGroupArn' \
+              --output text)
+          else
+            arns=$(aws elbv2 describe-rules \
+              --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
+              --region "$AWS_REGION_INPUT" \
+              --query 'Rules[?IsDefault==`false`].RuleArn' \
+              --output text)
+          fi
+
+          for arn in $arns; do
+            [[ -z "$arn" || "$arn" == "None" ]] && continue
+            tags=$(aws elbv2 describe-tags \
+              --resource-arns "$arn" \
+              --region "$AWS_REGION_INPUT" \
+              --query 'TagDescriptions[0].Tags' \
+              --output json 2>/dev/null || echo "[]")
+            if echo "$tags" | jq -e \
+                --arg u "$USER_SLUG" \
+                --arg a "$APPLICATION" \
+                --arg e "$ENVIRONMENT" '
+              (any(.[]; .Key=="User"        and .Value==$u)) and
+              (any(.[]; .Key=="Application" and .Value==$a)) and
+              (any(.[]; .Key=="Environment" and .Value==$e)) and
+              (any(.[]; .Key=="Managed-By"  and .Value=="canvas-codegen"))
+            ' >/dev/null 2>&1; then
+              echo "$arn"
+              return 0
+            fi
+          done
+          return 1
+        }
+
+        # ===== 3. Target group =====
+        TG_ARN=$(find_by_tags tg || true)
+        if [[ -z "$TG_ARN" ]]; then
+          # Name must be <=32 chars: cg-<hash8>-<env-short>
+          HASH=$(printf '%s' "${USER_SLUG}-${APPLICATION}" | md5sum | cut -c1-8)
+          ENV_SHORT="${ENVIRONMENT:0:18}"
+          TG_NAME="cg-${HASH}-${ENV_SHORT}"
+          TG_NAME="${TG_NAME:0:32}"
+          # Strip trailing hyphens (illegal in TG names)
+          TG_NAME="${TG_NAME%-}"
+
+          echo "🎯 Creating target group: $TG_NAME"
+          TG_ARN=$(aws elbv2 create-target-group \
+            --name "$TG_NAME" \
+            --protocol HTTP \
+            --port "$CONTAINER_PORT" \
+            --vpc-id "$VPC_ID" \
+            --target-type ip \
+            --health-check-protocol HTTP \
+            --health-check-path "$HEALTH_CHECK_PATH" \
+            --health-check-interval-seconds 30 \
+            --health-check-timeout-seconds 5 \
+            --healthy-threshold-count 2 \
+            --unhealthy-threshold-count 3 \
+            --matcher 'HttpCode=200-399' \
+            --region "$AWS_REGION_INPUT" \
+            --query 'TargetGroups[0].TargetGroupArn' \
+            --output text)
+          aws elbv2 add-tags \
+            --resource-arns "$TG_ARN" \
+            --tags \
+              "Key=User,Value=${USER_SLUG}" \
+              "Key=Application,Value=${APPLICATION}" \
+              "Key=Environment,Value=${ENVIRONMENT}" \
+              "Key=Managed-By,Value=canvas-codegen" \
+            --region "$AWS_REGION_INPUT" >/dev/null
+          echo "   $TG_ARN"
+        else
+          echo "✅ Reusing target group: $TG_ARN"
+        fi
+
+        # ===== 4. Service =====
+        SVC_STATUS=$(aws ecs describe-services \
+          --cluster "$ECS_CLUSTER_NAME" \
+          --services "$SERVICE_NAME" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'services[0].status' \
+          --output text 2>/dev/null || echo "MISSING")
+
+        NETWORK_CFG="awsvpcConfiguration={subnets=[${ECS_PRIVATE_SUBNET_IDS}],securityGroups=[${ECS_TASK_SECURITY_GROUP_ID}],assignPublicIp=DISABLED}"
+        LB_CFG="targetGroupArn=${TG_ARN},containerName=${CONTAINER_NAME},containerPort=${CONTAINER_PORT}"
+
+        if [[ "$SVC_STATUS" == "ACTIVE" ]]; then
+          echo "🔄 Updating service (new task-def revision): $SERVICE_NAME"
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --service "$SERVICE_NAME" \
+            --task-definition "$TASK_DEF_ARN" \
+            --desired-count "$DESIRED_COUNT" \
+            --region "$AWS_REGION_INPUT" >/dev/null
+        else
+          # Either MISSING or INACTIVE (deleted) — create fresh
+          if [[ "$SVC_STATUS" == "INACTIVE" ]]; then
+            echo "ℹ Previous service is INACTIVE (deleted); creating new one"
+          fi
+          echo "🚀 Creating service: $SERVICE_NAME"
+          aws ecs create-service \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --service-name "$SERVICE_NAME" \
+            --task-definition "$TASK_DEF_ARN" \
+            --launch-type FARGATE \
+            --desired-count "$DESIRED_COUNT" \
+            --network-configuration "$NETWORK_CFG" \
+            --load-balancers "$LB_CFG" \
+            --tags \
+              "key=user,value=${USER_SLUG}" \
+              "key=application,value=${APPLICATION}" \
+              "key=environment,value=${ENVIRONMENT}" \
+              "key=Managed-By,value=canvas-codegen" \
+            --propagate-tags SERVICE \
+            --region "$AWS_REGION_INPUT" >/dev/null
+        fi
+
+        # ===== 5. Listener rule (created INACTIVE; preserved if exists) =====
+        RULE_ARN=$(find_by_tags rule || true)
+        if [[ -z "$RULE_ARN" ]]; then
+          # Pick next free priority (Q4 option a — race acceptable for v1)
+          MAX_PRIO=$(aws elbv2 describe-rules \
+            --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'Rules[?Priority!=`default`].Priority' \
+            --output text \
+            | tr '\t' '\n' | grep -E '^[0-9]+$' | sort -n | tail -1 || echo "999")
+          MAX_PRIO=${MAX_PRIO:-999}
+          NEXT_PRIO=$((MAX_PRIO + 1))
+          (( NEXT_PRIO < 1000 )) && NEXT_PRIO=1000
+
+          echo "🆕 Creating listener rule (INACTIVE state, priority=$NEXT_PRIO, host=$HOST)"
+          RULE_ARN=$(aws elbv2 create-rule \
+            --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
+            --priority "$NEXT_PRIO" \
+            --conditions "Field=host-header,Values=${HOST}" \
+            --actions "[{\"Type\":\"fixed-response\",\"FixedResponseConfig\":{\"MessageBody\":\"${USER_SLUG}/${APPLICATION} is deployed but not activated\",\"StatusCode\":\"503\",\"ContentType\":\"text/plain\"}}]" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'Rules[0].RuleArn' \
+            --output text)
+          aws elbv2 add-tags \
+            --resource-arns "$RULE_ARN" \
+            --tags \
+              "Key=User,Value=${USER_SLUG}" \
+              "Key=Application,Value=${APPLICATION}" \
+              "Key=Environment,Value=${ENVIRONMENT}" \
+              "Key=Managed-By,Value=canvas-codegen" \
+              "Key=TargetGroupArn,Value=${TG_ARN}" \
+            --region "$AWS_REGION_INPUT" >/dev/null
+        else
+          echo "✅ Listener rule exists; preserving current action state: $RULE_ARN"
+          # Refresh the TargetGroupArn tag in case the TG was re-created
+          aws elbv2 add-tags \
+            --resource-arns "$RULE_ARN" \
+            --tags "Key=TargetGroupArn,Value=${TG_ARN}" \
+            --region "$AWS_REGION_INPUT" >/dev/null
+        fi
+
+        # ===== 6. Wait for steady state =====
+        if [[ "$WAIT" == "true" ]]; then
+          echo "⏳ Waiting for service to reach steady state..."
+          if ! aws ecs wait services-stable \
+                --cluster "$ECS_CLUSTER_NAME" \
+                --services "$SERVICE_NAME" \
+                --region "$AWS_REGION_INPUT"; then
+            echo "::warning::Service did not reach steady state within the AWS default timeout (~10 minutes)."
+            aws ecs describe-services \
+              --cluster "$ECS_CLUSTER_NAME" \
+              --services "$SERVICE_NAME" \
+              --region "$AWS_REGION_INPUT" \
+              --query 'services[0].events[:8]' \
+              --output table || true
+          fi
+        fi
+
+        # ===== 7. Outputs + summary =====
+        {
+          echo "service-name=${SERVICE_NAME}"
+          echo "task-def-arn=${TASK_DEF_ARN}"
+          echo "target-group-arn=${TG_ARN}"
+          echo "listener-rule-arn=${RULE_ARN}"
+          echo "host=${HOST}"
+        } >> "$GITHUB_OUTPUT"
+
+        {
+          echo "## ✅ Deploy completed"
+          echo ""
+          echo "| Item | Value |"
+          echo "|---|---|"
+          echo "| Service        | \`${SERVICE_NAME}\` |"
+          echo "| Task def       | \`${TASK_DEF_ARN}\` |"
+          echo "| Image          | \`${IMAGE_URI}\` |"
+          echo "| Target group   | \`${TG_ARN}\` |"
+          echo "| Listener rule  | \`${RULE_ARN}\` |"
+          echo "| Host           | \`https://${HOST}\` |"
+          echo "| Routing state  | **inactive** (returns 503; dispatch \`ecs-activate.yml\` to expose) |"
+        } >> "$GITHUB_STEP_SUMMARY"

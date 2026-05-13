@@ -1,0 +1,104 @@
+# =============================================================================
+# Codegen-apps — Decommission
+# =============================================================================
+# Tear down the per-app AWS footprint. Each step is idempotent — running this
+# against an already-decommissioned app is a clean no-op.
+#
+# Belt-and-braces guard: the `confirm` input MUST equal
+# "<user>/<application>/<environment>" literally, or the workflow fails before
+# any AWS call. Protects against accidental dispatches.
+# =============================================================================
+
+name: Codegen-apps — Decommission
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: string
+      application:
+        description: 'Application slug'
+        required: true
+        type: string
+      user:
+        description: 'Tenant/user slug (default: default)'
+        required: false
+        type: string
+        default: 'default'
+      delete_ecr:
+        description: 'Also delete the ECR repository (irreversible!)'
+        required: false
+        type: boolean
+        default: false
+      confirm:
+        description: 'Must equal "{user}/{application}/{environment}" exactly'
+        required: true
+        type: string
+
+concurrency:
+  group: decommission-${{ inputs.environment }}-${{ inputs.user }}-${{ inputs.application }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  decommission:
+    name: Decommission
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Checkout 312826_ci-cd
+        uses: actions/checkout@v4
+
+      - name: Guard check (confirm input)
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          USER_SLUG: ${{ inputs.user }}
+          APPLICATION: ${{ inputs.application }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          EXPECTED="${USER_SLUG}/${APPLICATION}/${ENVIRONMENT}"
+          if [[ "$CONFIRM" != "$EXPECTED" ]]; then
+            echo "::error::confirm input does not match"
+            echo "  expected: ${EXPECTED}"
+            echo "  got:      ${CONFIRM}"
+            echo ""
+            echo "Pass exactly '${EXPECTED}' as the confirm input to proceed."
+            exit 1
+          fi
+          echo "✅ Confirm guard passed: ${EXPECTED}"
+
+      - name: Validate environment
+        uses: ./.github/actions/validate-environment
+        with:
+          environment: ${{ inputs.environment }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          module-name: 'canvas-codegen-apps'
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-name: github-actions-deploy-canvas-codegen
+          environment: ${{ inputs.environment }}
+
+      - name: Setup ECS access
+        uses: ./.github/actions/setup-ecs-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Decommission codegen-app
+        uses: ./.github/actions/ecs-decommission-service
+        with:
+          application: ${{ inputs.application }}
+          user: ${{ inputs.user }}
+          environment: ${{ inputs.environment }}
+          delete-ecr: ${{ inputs.delete_ecr }}
+          aws-region: ${{ vars.AWS_REGION }}

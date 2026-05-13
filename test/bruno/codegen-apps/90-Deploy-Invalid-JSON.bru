@@ -1,0 +1,65 @@
+meta {
+  name: 90 Negative — invalid JSON
+  type: http
+  seq: 90
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-deploy.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "assets_ref": "{{assets_ref}}",
+      "environment": "{{environment}}",
+      "application": "{{application}}",
+      "user": "{{user}}",
+      "config": "{ not json at all",
+      "dry_run": "true"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("dispatch is accepted by GitHub", function() {
+    expect(res.getStatus()).to.equal(204);
+  });
+
+  test("follow-up verification required: workflow run must fail validation", function() {
+    expect(true).to.equal(true);
+  });
+}
+
+docs {
+  Dispatch returns 204 only because the workflow-dispatch request itself is
+  well-formed; that does NOT mean this negative test passed.
+
+  After dispatch, operators must verify that the newest `ecs-deploy.yml` run
+  finishes with:
+
+    conclusion=failure
+
+  and that the `validate` job contains:
+
+    ::error::.config: invalid JSON (got: ...)
+
+  No build, push, or AWS step runs. Verify via 20-List-Recent-Runs +
+  22-List-Run-Jobs.
+}

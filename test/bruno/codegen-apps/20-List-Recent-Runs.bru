@@ -1,0 +1,36 @@
+meta {
+  name: 20 List recent workflow runs
+  type: http
+  seq: 20
+}
+
+get {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/runs?per_page=10&event=workflow_dispatch
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+docs {
+  Lists the 10 most recent workflow_dispatch runs across all workflows in
+  the ci-cd repo. Use the response's workflow_runs[].id to pinpoint the
+  run you just dispatched.
+
+  Useful fields per run:
+    - id, name, display_title
+    - status: queued | in_progress | completed
+    - conclusion: success | failure | cancelled | ...
+    - html_url (open in browser)
+    - workflow_id, head_branch, created_at, updated_at
+
+  Filter further by name in the response if you dispatched multiple in
+  quick succession.
+}

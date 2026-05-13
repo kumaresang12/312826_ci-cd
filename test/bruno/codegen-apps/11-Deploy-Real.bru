@@ -1,0 +1,48 @@
+meta {
+  name: 11 Deploy (real)
+  type: http
+  seq: 11
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-deploy.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "assets_ref": "{{assets_ref}}",
+      "environment": "{{environment}}",
+      "application": "{{application}}",
+      "user": "{{user}}",
+      "config": "{\"image\":{\"dockerfile\":\"Dockerfile\",\"context\":\".\"},\"service\":{\"container_port\":46059,\"cpu\":1024,\"memory\":2048,\"desired_count\":1,\"health_check_path\":\"/\"},\"env\":{\"LOG_LEVEL\":\"INFO\"}}",
+      "dry_run": "false"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Dispatches a real deploy. After the workflow completes:
+    - Service should be running 1/1 in $ENVIRONMENT-canvas-codegen-apps cluster.
+    - Listener rule exists in INACTIVE state (fixed-response 503).
+    - https://<application>-<user>.<base-domain> returns 503 with the
+      "deployed but not activated" message.
+
+  Activate with request 12.
+}

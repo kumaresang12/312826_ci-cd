@@ -1,0 +1,45 @@
+meta {
+  name: 12 Activate
+  type: http
+  seq: 12
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-activate.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "environment": "{{environment}}",
+      "application": "{{application}}",
+      "user": "{{user}}"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Flips the listener rule to forward → target group.
+
+  After the workflow completes:
+    - https://<application>-<user>.<base-domain> returns the app's HTTP
+      response (200, redirect, etc. — whatever the container serves).
+
+  Idempotent: re-running against an already-active app is a no-op.
+}

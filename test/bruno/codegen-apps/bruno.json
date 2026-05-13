@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Canvas Codegen-Apps CI/CD",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

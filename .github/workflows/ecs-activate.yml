@@ -1,0 +1,126 @@
+# =============================================================================
+# Codegen-apps — Activate
+# =============================================================================
+# Flip the per-app listener rule from inactive (fixed-response 503) to active
+# (forward → target group). No source-tree access needed.
+# =============================================================================
+
+name: Codegen-apps — Activate
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: string
+      application:
+        description: 'Application slug'
+        required: true
+        type: string
+      user:
+        description: 'Tenant/user slug (default: default)'
+        required: false
+        type: string
+        default: 'default'
+
+concurrency:
+  group: routing-${{ inputs.environment }}-${{ inputs.user }}-${{ inputs.application }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+  deployments: write
+
+jobs:
+  activate:
+    name: Activate routing
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Checkout 312826_ci-cd
+        uses: actions/checkout@v4
+
+      - name: Validate environment
+        uses: ./.github/actions/validate-environment
+        with:
+          environment: ${{ inputs.environment }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          module-name: 'canvas-codegen-apps'
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-name: github-actions-deploy-canvas-codegen
+          environment: ${{ inputs.environment }}
+
+      - name: Setup ECS access
+        uses: ./.github/actions/setup-ecs-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Create GitHub deployment
+        id: deployment
+        uses: actions/github-script@v7
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          USER_SLUG: ${{ inputs.user }}
+          APPLICATION: ${{ inputs.application }}
+        with:
+          script: |
+            const r = await github.rest.repos.createDeployment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: context.sha,
+              environment: process.env.ENVIRONMENT,
+              description: `activate ${process.env.USER_SLUG}/${process.env.APPLICATION}`,
+              auto_merge: false,
+              required_contexts: [],
+              transient_environment: false,
+              production_environment: false
+            });
+            if (r.data.id) core.setOutput('id', r.data.id);
+
+      - name: Flip routing to active
+        uses: ./.github/actions/ecs-set-app-routing
+        with:
+          application: ${{ inputs.application }}
+          user: ${{ inputs.user }}
+          environment: ${{ inputs.environment }}
+          state: active
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deployment status (success)
+        if: success() && steps.deployment.outputs.id
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
+        with:
+          script: |
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              deployment_id: Number(process.env.DEPLOYMENT_ID),
+              state: 'success',
+              description: 'Routing flipped to active',
+              log_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            });
+
+      - name: Deployment status (failure)
+        if: failure() && steps.deployment.outputs.id
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
+        with:
+          script: |
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              deployment_id: Number(process.env.DEPLOYMENT_ID),
+              state: 'failure',
+              description: 'Activate failed'
+            });

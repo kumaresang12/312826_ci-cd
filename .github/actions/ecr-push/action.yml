@@ -1,0 +1,221 @@
+# =============================================================================
+# ECR Push (load-tar variant) — Composite Action
+# =============================================================================
+# Push an already-built Docker image (saved as a tar in a previous, creds-free
+# job) to ECR. Companion to docker-build-push-ecr — same ECR-login + repo-
+# create-with-lifecycle plumbing, but no Buildx and no source build.
+#
+# Used by codegen-apps to keep the build job isolated from AWS credentials
+# (T2 plan §6.1 / D11 / C5).
+#
+# Prereq: AWS creds already configured (caller runs aws-oidc-auth first).
+# =============================================================================
+
+name: 'ECR Push (from local image tar)'
+description: 'Load a docker image tar and push it to ECR with one or more tags'
+
+inputs:
+  ecr-repository:
+    description: 'ECR repository name (e.g. canvas-codegen-apps/<user>/<app>)'
+    required: true
+  aws-region:
+    required: true
+  aws-account-id:
+    description: 'AWS account ID; derived from STS if empty'
+    required: false
+    default: ''
+  image-tar-path:
+    description: 'Path to the docker image tar (from docker save / build-push-action outputs)'
+    required: true
+  tags:
+    description: 'Comma-separated list of tag names (e.g. "sha-abc1234,branch-dev")'
+    required: true
+  create-repository:
+    description: 'Create the ECR repo (with lifecycle policy) if it does not exist'
+    required: false
+    default: 'true'
+
+outputs:
+  image-uri:
+    description: 'Full digest-pinned URI (registry/repo@sha256:...)'
+    value: ${{ steps.push.outputs.image-uri }}
+  image-digest:
+    description: 'sha256:... of the manifest pushed to ECR'
+    value: ${{ steps.push.outputs.image-digest }}
+  ecr-registry:
+    description: 'ECR registry URL'
+    value: ${{ steps.ecr-login.outputs.registry }}
+  primary-tag:
+    description: 'The first tag in the list (typically sha-<short>)'
+    value: ${{ steps.push.outputs.primary-tag }}
+
+runs:
+  using: 'composite'
+  steps:
+    # -------------------------------------------------------------------------
+    # Resolve AWS account ID (caller may pass it, else use STS)
+    # -------------------------------------------------------------------------
+    - id: aws-account
+      shell: bash
+      env:
+        INPUT_ACCOUNT_ID: ${{ inputs.aws-account-id }}
+      run: |
+        if [[ -n "$INPUT_ACCOUNT_ID" ]]; then
+          echo "account_id=$INPUT_ACCOUNT_ID" >> "$GITHUB_OUTPUT"
+        else
+          echo "account_id=$(aws sts get-caller-identity --query Account --output text)" >> "$GITHUB_OUTPUT"
+        fi
+
+    # -------------------------------------------------------------------------
+    # ECR login (sets up docker creds for the registry)
+    # -------------------------------------------------------------------------
+    - id: ecr-login
+      uses: aws-actions/amazon-ecr-login@v2
+      with:
+        registries: ${{ steps.aws-account.outputs.account_id }}
+
+    # -------------------------------------------------------------------------
+    # Ensure the repository exists (with lifecycle policy)
+    # -------------------------------------------------------------------------
+    - name: Ensure ECR repository exists
+      if: inputs.create-repository == 'true'
+      shell: bash
+      env:
+        REPO: ${{ inputs.ecr-repository }}
+        REGION: ${{ inputs.aws-region }}
+      run: |
+        set -euo pipefail
+        if aws ecr describe-repositories --repository-names "$REPO" --region "$REGION" >/dev/null 2>&1; then
+          echo "✅ ECR repository already exists: $REPO"
+        else
+          echo "📦 Creating ECR repository: $REPO"
+          aws ecr create-repository \
+            --repository-name "$REPO" \
+            --region "$REGION" \
+            --image-scanning-configuration scanOnPush=true \
+            --encryption-configuration encryptionType=AES256 \
+            --tags Key=Managed-By,Value=canvas-codegen >/dev/null
+          aws ecr put-lifecycle-policy \
+            --repository-name "$REPO" \
+            --region "$REGION" \
+            --lifecycle-policy-text '{
+              "rules": [
+                {
+                  "rulePriority": 1,
+                  "description": "Expire untagged after 7 days",
+                  "selection": {
+                    "tagStatus": "untagged",
+                    "countType": "sinceImagePushed",
+                    "countUnit": "days",
+                    "countNumber": 7
+                  },
+                  "action": {"type": "expire"}
+                },
+                {
+                  "rulePriority": 2,
+                  "description": "Keep last 50 sha- tags",
+                  "selection": {
+                    "tagStatus": "tagged",
+                    "tagPrefixList": ["sha-"],
+                    "countType": "imageCountMoreThan",
+                    "countNumber": 50
+                  },
+                  "action": {"type": "expire"}
+                }
+              ]
+            }' >/dev/null
+          echo "✅ ECR repository created with lifecycle policy"
+        fi
+
+    # -------------------------------------------------------------------------
+    # Load + tag + push
+    # -------------------------------------------------------------------------
+    - id: push
+      shell: bash
+      env:
+        TAR: ${{ inputs.image-tar-path }}
+        REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+        REPO: ${{ inputs.ecr-repository }}
+        REGION: ${{ inputs.aws-region }}
+        TAGS_CSV: ${{ inputs.tags }}
+      run: |
+        set -euo pipefail
+
+        if [[ ! -f "$TAR" ]]; then
+          echo "::error::Image tar not found at: $TAR"
+          exit 1
+        fi
+
+        echo "📥 Loading image from $TAR ..."
+        LOAD_OUT=$(docker load -i "$TAR")
+        echo "$LOAD_OUT"
+
+        # This action supports loading exactly one image reference from the tar.
+        # Accommodate both "Loaded image: name:tag" and
+        # "Loaded image ID: sha256:..." outputs, but fail if docker load reports
+        # multiple images to avoid silently tagging/pushing the wrong one.
+        mapfile -t LOADED_REFS < <(
+          printf '%s\n' "$LOAD_OUT" \
+            | grep -E '^Loaded image( ID)?: ' \
+            | sed -E 's/^Loaded image( ID)?: //'
+        )
+
+        if [[ ${#LOADED_REFS[@]} -eq 0 ]]; then
+          echo "::error::Could not parse loaded image reference from docker load"
+          exit 1
+        fi
+
+        if [[ ${#LOADED_REFS[@]} -ne 1 ]]; then
+          echo "::error::docker load returned multiple image references (${#LOADED_REFS[@]}). This action requires a tar containing exactly one image."
+          printf 'Loaded references:\n%s\n' "${LOADED_REFS[*]}"
+          exit 1
+        fi
+
+        SRC="${LOADED_REFS[0]}"
+        echo "Source ref: $SRC"
+
+        # Split tags (csv → array, trim whitespace)
+        IFS=',' read -r -a TAG_ARR <<< "$TAGS_CSV"
+        PRIMARY=""
+        PRIMARY_TAG=""
+        for raw in "${TAG_ARR[@]}"; do
+          tag=$(echo "$raw" | xargs)
+          [[ -z "$tag" ]] && continue
+          dest="${REGISTRY}/${REPO}:${tag}"
+          echo "🏷  docker tag -> $dest"
+          docker tag "$SRC" "$dest"
+          echo "⬆  docker push $dest"
+          docker push "$dest" >/dev/null
+          if [[ -z "$PRIMARY" ]]; then
+            PRIMARY="$dest"
+            PRIMARY_TAG="$tag"
+          fi
+        done
+
+        if [[ -z "$PRIMARY" ]]; then
+          echo "::error::No valid tags supplied (got: $TAGS_CSV)"
+          exit 1
+        fi
+
+        # Resolve the digest authoritatively via ECR (more reliable than
+        # docker inspect RepoDigests across runner versions).
+        DIGEST=$(aws ecr describe-images \
+          --repository-name "$REPO" \
+          --image-ids imageTag="$PRIMARY_TAG" \
+          --region "$REGION" \
+          --query 'imageDetails[0].imageDigest' \
+          --output text)
+
+        if [[ -z "$DIGEST" || "$DIGEST" == "None" ]]; then
+          echo "::error::Could not resolve digest for ${REPO}:${PRIMARY_TAG}"
+          exit 1
+        fi
+
+        IMAGE_URI="${REGISTRY}/${REPO}@${DIGEST}"
+        {
+          echo "image-uri=${IMAGE_URI}"
+          echo "image-digest=${DIGEST}"
+          echo "primary-tag=${PRIMARY_TAG}"
+        } >> "$GITHUB_OUTPUT"
+
+        echo "✅ Pushed: ${IMAGE_URI}"
