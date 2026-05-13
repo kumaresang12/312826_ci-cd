@@ -231,7 +231,11 @@ fi
 #   - if value starts with "ssm:", the suffix must be relative
 #     (no leading "/", no "..", no "~", non-empty)
 # -----------------------------------------------------------------------------
-ENV_KEYS=$(printf '%s' "$CONFIG" | jq -r '(.env // {}) | keys[]' 2>/dev/null || true)
+ENV_TYPE=$(printf '%s' "$CONFIG" | jq -r 'if .env == null then "null" else (.env | type) end')
+if [[ "$ENV_TYPE" != "null" && "$ENV_TYPE" != "object" ]]; then
+  fail ".env: must be object"
+fi
+ENV_KEYS=$(printf '%s' "$CONFIG" | jq -r '(.env // {}) | keys[]')
 while IFS= read -r key; do
   [[ -z "$key" ]] && continue
   vtype=$(printf '%s' "$CONFIG" | jq -r --arg k "$key" '.env[$k] | type')
