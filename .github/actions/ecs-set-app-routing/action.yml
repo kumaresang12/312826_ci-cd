@@ -132,10 +132,24 @@ runs:
             --region "$AWS_REGION_INPUT" >/dev/null
         else
           echo "🔴 Deactivating: fixed-response 503"
+          ACTIONS_FILE="$(mktemp)"
+          cat >"$ACTIONS_FILE" <<EOF
+        [
+          {
+            "Type": "fixed-response",
+            "FixedResponseConfig": {
+              "MessageBody": "${USER_SLUG}/${APPLICATION} is deactivated",
+              "StatusCode": "503",
+              "ContentType": "text/plain"
+            }
+          }
+        ]
+        EOF
           aws elbv2 modify-rule \
             --rule-arn "$RULE_ARN" \
-            --actions "Type=fixed-response,FixedResponseConfig={MessageBody=${USER_SLUG}/${APPLICATION} is deactivated,StatusCode=503,ContentType=text/plain}" \
+            --actions "file://${ACTIONS_FILE}" \
             --region "$AWS_REGION_INPUT" >/dev/null
+          rm -f "$ACTIONS_FILE"
         fi
 
         echo "current-state=${STATE}" >> "$GITHUB_OUTPUT"

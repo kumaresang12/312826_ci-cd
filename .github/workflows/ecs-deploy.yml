@@ -376,9 +376,9 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         with:
           script: |
-            const dryRun = process.env.DRY_RUN === 'true';
-            const state = dryRun ? 'inactive' : 'success';
-            const description = dryRun
+            const isDryRun = process.env.DRY_RUN === 'true';
+            const state = isDryRun ? 'inactive' : 'success';
+            const description = isDryRun
               ? 'Dry-run: task-def rendered + registered'
               : 'Deploy completed (routing still inactive — dispatch ecs-activate.yml to expose)';
             await github.rest.repos.createDeploymentStatus({

@@ -23,6 +23,10 @@ vars:pre-request {
   deployment_id: 0
 }
 
+assert {
+  res.status: neq 404
+}
+
 docs {
   Reads the status transitions of one deployment.
 

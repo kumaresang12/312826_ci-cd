@@ -46,7 +46,7 @@ DNS_RE='^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$'
 # Rule 1: JSON parses
 # -----------------------------------------------------------------------------
 if ! printf '%s' "$CONFIG" | jq -e . >/dev/null 2>&1; then
-  PARSE_ERR=$(printf '%s' "$CONFIG" | jq . 2>&1 || true)
+  PARSE_ERR=$(printf '%s' "$CONFIG" | jq . 2>&1 >/dev/null | head -n 1 || true)
   fail ".config: invalid JSON (got: ${PARSE_ERR})"
 fi
 
