@@ -362,10 +362,13 @@ jobs:
       - name: Update deployment status (success)
         if: success() && steps.deployment.outputs.id
         uses: actions/github-script@v7
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         with:
           script: |
-            const state = ${{ inputs.dry_run }} ? 'inactive' : 'success';
-            const description = ${{ inputs.dry_run }}
+            const isDryRun = process.env.DRY_RUN === 'true';
+            const state = isDryRun ? 'inactive' : 'success';
+            const description = isDryRun
               ? 'Dry-run: task-def rendered + registered'
               : 'Deploy completed (routing still inactive — dispatch ecs-activate.yml to expose)';
             await github.rest.repos.createDeploymentStatus({
