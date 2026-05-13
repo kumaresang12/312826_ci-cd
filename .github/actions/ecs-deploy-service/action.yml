@@ -255,7 +255,7 @@ runs:
             --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
             --priority "$NEXT_PRIO" \
             --conditions "Field=host-header,Values=${HOST}" \
-            --actions "Type=fixed-response,FixedResponseConfig={MessageBody=${USER_SLUG}/${APPLICATION} is deployed but not activated,StatusCode=503,ContentType=text/plain}" \
+            --actions "[{\"Type\":\"fixed-response\",\"FixedResponseConfig\":{\"MessageBody\":\"${USER_SLUG}/${APPLICATION} is deployed but not activated\",\"StatusCode\":\"503\",\"ContentType\":\"text/plain\"}}]" \
             --region "$AWS_REGION_INPUT" \
             --query 'Rules[0].RuleArn' \
             --output text)
