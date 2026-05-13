@@ -1,0 +1,47 @@
+meta {
+  name: 95 Negative — nonexistent environment
+  type: http
+  seq: 95
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-deploy.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "assets_ref": "{{assets_ref}}",
+      "environment": "this-env-does-not-exist",
+      "application": "{{application}}",
+      "user": "{{user}}",
+      "config": "{\"service\":{\"container_port\":46059}}",
+      "dry_run": "true"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Dispatching against an environment that isn't configured on the ci-cd
+  repo. The validate-environment action fails fast with a guidance message
+  pointing at Settings → Environments.
+
+  Validate that nothing in AWS was touched (no ECR repo created, no task-
+  def registered, etc.).
+}

@@ -1,0 +1,137 @@
+# =============================================================================
+# Setup ECS Access — Composite Action
+# =============================================================================
+# Reads the codegen-apps SSM keys published by the canvas-codegen-apps T1
+# substrate and exports them as ECS_* job-level env vars + step outputs.
+#
+# Prereq: AWS credentials already configured (caller runs aws-oidc-auth first).
+#
+# SSM keys consumed under /${environment}/riai/canvas/codegen-apps/:
+#   cluster_arn, cluster_name, task_execution_role_arn, task_role_arn,
+#   private_subnet_ids, task_security_group_id, alb_arn, alb_dns_name,
+#   alb_https_listener_arn, log_group_name, base_domain
+# =============================================================================
+
+name: 'Setup ECS Access (codegen-apps)'
+description: 'Fetch codegen-apps SSM keys into ECS_* env vars'
+
+inputs:
+  environment:
+    description: 'Target environment name (e.g. dev01)'
+    required: true
+  aws-region:
+    description: 'AWS region where the SSM keys live'
+    required: true
+    default: 'us-east-1'
+
+outputs:
+  cluster_name:
+    value: ${{ steps.fetch.outputs.cluster_name }}
+  cluster_arn:
+    value: ${{ steps.fetch.outputs.cluster_arn }}
+  task_execution_role_arn:
+    value: ${{ steps.fetch.outputs.task_execution_role_arn }}
+  task_role_arn:
+    value: ${{ steps.fetch.outputs.task_role_arn }}
+  private_subnet_ids:
+    value: ${{ steps.fetch.outputs.private_subnet_ids }}
+  task_security_group_id:
+    value: ${{ steps.fetch.outputs.task_security_group_id }}
+  alb_arn:
+    value: ${{ steps.fetch.outputs.alb_arn }}
+  alb_dns_name:
+    value: ${{ steps.fetch.outputs.alb_dns_name }}
+  alb_https_listener_arn:
+    value: ${{ steps.fetch.outputs.alb_https_listener_arn }}
+  log_group_name:
+    value: ${{ steps.fetch.outputs.log_group_name }}
+  base_domain:
+    value: ${{ steps.fetch.outputs.base_domain }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: fetch
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        AWS_REGION_INPUT: ${{ inputs.aws-region }}
+      run: |
+        set -euo pipefail
+
+        PREFIX="/${ENVIRONMENT}/riai/canvas/codegen-apps"
+
+        echo "📡 Fetching SSM parameters under ${PREFIX}"
+
+        # One call fetches every key under the prefix. Tab-separated for parsing.
+        if ! RAW=$(aws ssm get-parameters-by-path \
+              --path "$PREFIX" \
+              --recursive \
+              --region "$AWS_REGION_INPUT" \
+              --query 'Parameters[].[Name,Value]' \
+              --output text 2>&1); then
+          echo "::error::Failed to read SSM under ${PREFIX}: ${RAW}"
+          echo ""
+          echo "If this is a new environment, ensure the canvas-codegen-apps"
+          echo "T1 substrate has been applied for: ${ENVIRONMENT}"
+          exit 1
+        fi
+
+        if [[ -z "$RAW" ]]; then
+          echo "::error::No SSM parameters found under ${PREFIX}"
+          echo "Canvas-codegen-apps substrate is not deployed in this env."
+          exit 1
+        fi
+
+        declare -A P
+        while IFS=$'\t' read -r name value; do
+          [[ -z "$name" ]] && continue
+          key="${name#${PREFIX}/}"
+          P[$key]="$value"
+        done <<< "$RAW"
+
+        REQUIRED=(
+          cluster_name cluster_arn
+          task_execution_role_arn task_role_arn
+          private_subnet_ids task_security_group_id
+          alb_arn alb_dns_name alb_https_listener_arn
+          log_group_name base_domain
+        )
+
+        MISSING=()
+        for k in "${REQUIRED[@]}"; do
+          if [[ -z "${P[$k]:-}" ]]; then
+            MISSING+=("${PREFIX}/${k}")
+          fi
+        done
+
+        if (( ${#MISSING[@]} > 0 )); then
+          echo "::error::Missing required SSM keys for env '${ENVIRONMENT}':"
+          for m in "${MISSING[@]}"; do echo "  - ${m}"; done
+          exit 1
+        fi
+
+        # Step outputs (kebab-style names) and ECS_* env vars (job-wide)
+        {
+          for k in "${REQUIRED[@]}"; do
+            printf '%s=%s\n' "$k" "${P[$k]}"
+          done
+        } >> "$GITHUB_OUTPUT"
+
+        {
+          echo "ECS_CLUSTER_NAME=${P[cluster_name]}"
+          echo "ECS_CLUSTER_ARN=${P[cluster_arn]}"
+          echo "ECS_TASK_EXECUTION_ROLE_ARN=${P[task_execution_role_arn]}"
+          echo "ECS_TASK_ROLE_ARN=${P[task_role_arn]}"
+          echo "ECS_PRIVATE_SUBNET_IDS=${P[private_subnet_ids]}"
+          echo "ECS_TASK_SECURITY_GROUP_ID=${P[task_security_group_id]}"
+          echo "ECS_ALB_ARN=${P[alb_arn]}"
+          echo "ECS_ALB_DNS_NAME=${P[alb_dns_name]}"
+          echo "ECS_ALB_HTTPS_LISTENER_ARN=${P[alb_https_listener_arn]}"
+          echo "ECS_LOG_GROUP_NAME=${P[log_group_name]}"
+          echo "ECS_BASE_DOMAIN=${P[base_domain]}"
+        } >> "$GITHUB_ENV"
+
+        echo "✅ ECS access configured for environment: ${ENVIRONMENT}"
+        echo "   Cluster: ${P[cluster_name]}"
+        echo "   Base domain: ${P[base_domain]}"

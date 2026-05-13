@@ -1,0 +1,74 @@
+# =============================================================================
+# Render ECS Task Definition — Composite Action
+# =============================================================================
+# Wraps scripts/render_task_def.sh.
+#
+# Prereqs:
+#   - AWS credentials configured (aws-oidc-auth)
+#   - ECS_* env vars set (setup-ecs-access)
+#   - `config` JSON already validated (validate-deploy-config)
+# =============================================================================
+
+name: 'Render ECS Task Definition (codegen-apps)'
+description: 'Build the task-def JSON from dispatch inputs + config; resolves ssm: markers'
+
+inputs:
+  application:
+    required: true
+  user:
+    required: true
+  environment:
+    required: true
+  config:
+    description: 'Validated JSON config string'
+    required: true
+  image-uri:
+    description: 'Digest-pinned image URI (registry/repo@sha256:...)'
+    required: true
+  image-digest:
+    description: 'sha256:... (informational, for logging)'
+    required: true
+  aws-region:
+    required: true
+  aws-account-id:
+    required: true
+  output-path:
+    description: 'Where to write the rendered JSON (default: $RUNNER_TEMP/task-def.json)'
+    required: false
+    default: ''
+
+outputs:
+  task-def-path:
+    description: 'Path to the rendered task-def JSON'
+    value: ${{ steps.render.outputs.task-def-path }}
+  family:
+    description: 'Computed task-def family name'
+    value: ${{ steps.render.outputs.family }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: render
+      shell: bash
+      env:
+        APPLICATION: ${{ inputs.application }}
+        USER_SLUG: ${{ inputs.user }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        CONFIG: ${{ inputs.config }}
+        IMAGE_URI: ${{ inputs.image-uri }}
+        IMAGE_DIGEST: ${{ inputs.image-digest }}
+        AWS_REGION_INPUT: ${{ inputs.aws-region }}
+        AWS_ACCOUNT_ID_INPUT: ${{ inputs.aws-account-id }}
+        OUTPUT_PATH_INPUT: ${{ inputs.output-path }}
+      run: |
+        OUT="${OUTPUT_PATH_INPUT:-${RUNNER_TEMP}/task-def.json}"
+        bash "${GITHUB_ACTION_PATH}/../../../scripts/render_task_def.sh" \
+          --application "$APPLICATION" \
+          --user "$USER_SLUG" \
+          --environment "$ENVIRONMENT" \
+          --config "$CONFIG" \
+          --image-uri "$IMAGE_URI" \
+          --image-digest "$IMAGE_DIGEST" \
+          --aws-region "$AWS_REGION_INPUT" \
+          --aws-account-id "$AWS_ACCOUNT_ID_INPUT" \
+          --output-path "$OUT"

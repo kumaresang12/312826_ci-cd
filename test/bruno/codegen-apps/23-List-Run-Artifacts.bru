@@ -1,0 +1,33 @@
+meta {
+  name: 23 List run artifacts
+  type: http
+  seq: 23
+}
+
+get {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/runs/{{run_id}}/artifacts
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+vars:pre-request {
+  run_id: 0
+}
+
+docs {
+  Lists the artifacts produced by a run. For ecs-deploy.yml you should see:
+    - image-tar-<run_id>     (1-day retention; the image tar before push)
+    - task-def-dry-run       (only on dry_run=true runs)
+
+  Click the archive_download_url in the response to grab the artifact zip
+  (the URL requires the same auth).
+}

@@ -1,0 +1,48 @@
+meta {
+  name: 90 Negative — invalid JSON
+  type: http
+  seq: 90
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-deploy.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "assets_ref": "{{assets_ref}}",
+      "environment": "{{environment}}",
+      "application": "{{application}}",
+      "user": "{{user}}",
+      "config": "{ not json at all",
+      "dry_run": "true"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Dispatch will return 204 (the request is well-formed), but the run will
+  FAIL in the `validate` job with:
+
+    ::error::.config: invalid JSON (got: ...)
+
+  No build, push, or AWS step runs. Verify via 20-List-Recent-Runs +
+  22-List-Run-Jobs.
+}

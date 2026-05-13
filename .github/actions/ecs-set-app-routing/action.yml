@@ -1,0 +1,154 @@
+# =============================================================================
+# Set App Routing — Composite Action
+# =============================================================================
+# Flip the listener rule for a codegen-app between:
+#   active   → action: forward → <target group from TargetGroupArn tag>
+#   inactive → action: fixed-response 503
+#
+# Idempotent: if the rule is already in the requested state, this is a no-op.
+#
+# Prereqs:
+#   - AWS credentials (aws-oidc-auth)
+#   - ECS_* env vars (setup-ecs-access)
+#   - Rule must already exist (created by ecs-deploy-service)
+# =============================================================================
+
+name: 'Set App Routing (codegen-apps)'
+description: 'Toggle listener rule between forward (active) and fixed-response 503 (inactive)'
+
+inputs:
+  application: { required: true }
+  user: { required: true }
+  environment: { required: true }
+  state:
+    description: 'Either "active" or "inactive"'
+    required: true
+  aws-region:
+    required: true
+
+outputs:
+  previous-state:
+    value: ${{ steps.routing.outputs.previous-state }}
+  current-state:
+    value: ${{ steps.routing.outputs.current-state }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: routing
+      shell: bash
+      env:
+        APPLICATION: ${{ inputs.application }}
+        USER_SLUG: ${{ inputs.user }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        STATE: ${{ inputs.state }}
+        AWS_REGION_INPUT: ${{ inputs.aws-region }}
+      run: |
+        set -euo pipefail
+
+        : "${ECS_ALB_HTTPS_LISTENER_ARN:?setup-ecs-access must run first}"
+
+        if [[ "$STATE" != "active" && "$STATE" != "inactive" ]]; then
+          echo "::error::state must be 'active' or 'inactive' (got: ${STATE})"
+          exit 1
+        fi
+
+        # Find the rule by tag
+        RULE_ARN=""
+        TG_ARN=""
+        ALL_RULES=$(aws elbv2 describe-rules \
+          --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'Rules[?IsDefault==`false`].RuleArn' \
+          --output text)
+
+        for arn in $ALL_RULES; do
+          [[ -z "$arn" || "$arn" == "None" ]] && continue
+          tags=$(aws elbv2 describe-tags \
+            --resource-arns "$arn" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'TagDescriptions[0].Tags' \
+            --output json 2>/dev/null || echo "[]")
+          if echo "$tags" | jq -e \
+              --arg u "$USER_SLUG" \
+              --arg a "$APPLICATION" \
+              --arg e "$ENVIRONMENT" '
+            (any(.[]; .Key=="User"        and .Value==$u)) and
+            (any(.[]; .Key=="Application" and .Value==$a)) and
+            (any(.[]; .Key=="Environment" and .Value==$e))
+          ' >/dev/null 2>&1; then
+            RULE_ARN="$arn"
+            TG_ARN=$(echo "$tags" | jq -r '
+              (.[] | select(.Key=="TargetGroupArn") | .Value) // ""
+            ')
+            break
+          fi
+        done
+
+        if [[ -z "$RULE_ARN" ]]; then
+          echo "::error::No listener rule found for ${USER_SLUG}/${APPLICATION} in ${ENVIRONMENT}"
+          echo "Dispatch ecs-deploy.yml first to create the rule."
+          exit 1
+        fi
+
+        # Determine current state from the rule's first action type
+        CUR_TYPE=$(aws elbv2 describe-rules \
+          --rule-arns "$RULE_ARN" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'Rules[0].Actions[0].Type' \
+          --output text)
+
+        case "$CUR_TYPE" in
+          forward)        PREV="active"   ;;
+          fixed-response) PREV="inactive" ;;
+          *)              PREV="unknown"  ;;
+        esac
+        echo "previous-state=${PREV}" >> "$GITHUB_OUTPUT"
+
+        if [[ "$STATE" == "$PREV" ]]; then
+          echo "✅ Already ${STATE}; no-op"
+          echo "current-state=${STATE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## 🟰 Routing unchanged"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Rule  | \`${RULE_ARN}\` |"
+            echo "| State | \`${STATE}\` (was already ${PREV}) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+
+        if [[ "$STATE" == "active" ]]; then
+          if [[ -z "$TG_ARN" ]]; then
+            echo "::error::TargetGroupArn tag missing on rule ${RULE_ARN}; cannot determine target group to forward to"
+            echo "Re-run ecs-deploy.yml to refresh the tag."
+            exit 1
+          fi
+          echo "🟢 Activating: forward → ${TG_ARN}"
+          aws elbv2 modify-rule \
+            --rule-arn "$RULE_ARN" \
+            --actions "Type=forward,TargetGroupArn=${TG_ARN}" \
+            --region "$AWS_REGION_INPUT" >/dev/null
+        else
+          echo "🔴 Deactivating: fixed-response 503"
+          aws elbv2 modify-rule \
+            --rule-arn "$RULE_ARN" \
+            --actions "Type=fixed-response,FixedResponseConfig={MessageBody=${USER_SLUG}/${APPLICATION} is deactivated,StatusCode=503,ContentType=text/plain}" \
+            --region "$AWS_REGION_INPUT" >/dev/null
+        fi
+
+        echo "current-state=${STATE}" >> "$GITHUB_OUTPUT"
+
+        ICON=$([[ "$STATE" == "active" ]] && echo "🟢" || echo "🔴")
+        VERB=$([[ "$STATE" == "active" ]] && echo "Activated" || echo "Deactivated")
+        {
+          echo "## ${ICON} ${VERB}"
+          echo ""
+          echo "| Item | Value |"
+          echo "|---|---|"
+          echo "| Rule       | \`${RULE_ARN}\` |"
+          echo "| Previous   | \`${PREV}\` |"
+          echo "| Current    | \`${STATE}\` |"
+          [[ "$STATE" == "active" ]] && echo "| Target Group | \`${TG_ARN}\` |"
+        } >> "$GITHUB_STEP_SUMMARY"

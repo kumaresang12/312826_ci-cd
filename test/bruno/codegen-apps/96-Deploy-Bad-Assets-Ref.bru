@@ -1,0 +1,47 @@
+meta {
+  name: 96 Negative — nonexistent assets_ref
+  type: http
+  seq: 96
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-deploy.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "assets_ref": "this-branch-does-not-exist",
+      "environment": "{{environment}}",
+      "application": "{{application}}",
+      "user": "{{user}}",
+      "config": "{\"service\":{\"container_port\":46059}}",
+      "dry_run": "true"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Dispatches a deploy whose assets_ref points at a branch/SHA that does not
+  exist in 312826_assets. The validate job passes (config is fine), but
+  the `build` job's actions/checkout step fails with the GitHub API's
+  "ref not found" error.
+
+  Verify no image was built and no AWS step ran.
+}

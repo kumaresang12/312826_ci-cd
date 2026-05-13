@@ -1,0 +1,45 @@
+meta {
+  name: 15 Decommission (keep ECR)
+  type: http
+  seq: 15
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-decommission.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "environment": "{{environment}}",
+      "application": "{{application}}",
+      "user": "{{user}}",
+      "delete_ecr": "false",
+      "confirm": "{{user}}/{{application}}/{{environment}}"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Tears down: service, task-defs, listener rule, target group, log streams,
+  per-app SSM. Keeps the ECR repository.
+
+  The `confirm` input is the safety guard — must equal "<user>/<app>/<env>"
+  exactly or the workflow fails before any AWS call.
+}

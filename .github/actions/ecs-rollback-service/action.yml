@@ -1,0 +1,157 @@
+# =============================================================================
+# Rollback ECS Service — Composite Action
+# =============================================================================
+# Point the service at a previous task-def revision. No rule mutation, no
+# image build, no TG changes — image-only rollback.
+#
+# Prereqs:
+#   - AWS credentials (aws-oidc-auth)
+#   - ECS_* env vars (setup-ecs-access)
+#   - The target task-def revision must still exist (decommission deregisters them).
+# =============================================================================
+
+name: 'Rollback codegen-app service'
+description: 'Update the ECS service to a previous task-def revision'
+
+inputs:
+  application: { required: true }
+  user: { required: true }
+  environment: { required: true }
+  task-def-revision:
+    description: 'Numeric task-def revision to roll back to'
+    required: true
+  wait-for-steady-state:
+    required: false
+    default: 'true'
+  aws-region:
+    required: true
+
+outputs:
+  previous-task-def-arn:
+    value: ${{ steps.rollback.outputs.previous-task-def-arn }}
+  new-task-def-arn:
+    value: ${{ steps.rollback.outputs.new-task-def-arn }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: rollback
+      shell: bash
+      env:
+        APPLICATION: ${{ inputs.application }}
+        USER_SLUG: ${{ inputs.user }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        REVISION: ${{ inputs.task-def-revision }}
+        WAIT: ${{ inputs.wait-for-steady-state }}
+        AWS_REGION_INPUT: ${{ inputs.aws-region }}
+      run: |
+        set -euo pipefail
+
+        : "${ECS_CLUSTER_NAME:?setup-ecs-access must run first}"
+
+        if ! [[ "$REVISION" =~ ^[0-9]+$ ]]; then
+          echo "::error::task-def-revision must be a positive integer (got: ${REVISION})"
+          exit 1
+        fi
+
+        SERVICE_NAME="${ENVIRONMENT}-canvas-codegen-apps-${USER_SLUG}-${APPLICATION}"
+        SERVICE_NAME="${SERVICE_NAME:0:255}"
+        FAMILY="$SERVICE_NAME"
+        TARGET="${FAMILY}:${REVISION}"
+
+        # Confirm the target revision exists
+        if ! TARGET_ARN=$(aws ecs describe-task-definition \
+              --task-definition "$TARGET" \
+              --region "$AWS_REGION_INPUT" \
+              --query 'taskDefinition.taskDefinitionArn' \
+              --output text 2>/dev/null); then
+          echo "::error::Task definition not found: ${TARGET}"
+          echo ""
+          echo "Available active revisions for family ${FAMILY}:"
+          aws ecs list-task-definitions \
+            --family-prefix "$FAMILY" \
+            --status ACTIVE \
+            --sort DESC \
+            --max-items 20 \
+            --region "$AWS_REGION_INPUT" \
+            --query 'taskDefinitionArns' \
+            --output table || true
+          exit 1
+        fi
+
+        # Capture current
+        SVC_STATUS=$(aws ecs describe-services \
+          --cluster "$ECS_CLUSTER_NAME" \
+          --services "$SERVICE_NAME" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'services[0].status' \
+          --output text 2>/dev/null || echo "MISSING")
+
+        if [[ "$SVC_STATUS" != "ACTIVE" ]]; then
+          echo "::error::Service ${SERVICE_NAME} is not ACTIVE (status=${SVC_STATUS}); cannot roll back"
+          echo "If the service was decommissioned, run ecs-deploy.yml to recreate it."
+          exit 1
+        fi
+
+        PREV_ARN=$(aws ecs describe-services \
+          --cluster "$ECS_CLUSTER_NAME" \
+          --services "$SERVICE_NAME" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'services[0].taskDefinition' \
+          --output text)
+
+        echo "Current revision: $PREV_ARN"
+        echo "Target revision:  $TARGET_ARN"
+
+        if [[ "$PREV_ARN" == "$TARGET_ARN" ]]; then
+          echo "✅ Service already running revision ${REVISION}; no-op"
+          {
+            echo "previous-task-def-arn=${PREV_ARN}"
+            echo "new-task-def-arn=${PREV_ARN}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## 🟰 Rollback no-op"
+            echo ""
+            echo "Service is already running task-def revision \`${REVISION}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+
+        aws ecs update-service \
+          --cluster "$ECS_CLUSTER_NAME" \
+          --service "$SERVICE_NAME" \
+          --task-definition "$TARGET_ARN" \
+          --region "$AWS_REGION_INPUT" >/dev/null
+
+        {
+          echo "previous-task-def-arn=${PREV_ARN}"
+          echo "new-task-def-arn=${TARGET_ARN}"
+        } >> "$GITHUB_OUTPUT"
+
+        if [[ "$WAIT" == "true" ]]; then
+          echo "⏳ Waiting for service to reach steady state..."
+          if ! aws ecs wait services-stable \
+                --cluster "$ECS_CLUSTER_NAME" \
+                --services "$SERVICE_NAME" \
+                --region "$AWS_REGION_INPUT"; then
+            echo "::warning::Service did not reach steady state within the AWS default timeout."
+            aws ecs describe-services \
+              --cluster "$ECS_CLUSTER_NAME" \
+              --services "$SERVICE_NAME" \
+              --region "$AWS_REGION_INPUT" \
+              --query 'services[0].events[:8]' \
+              --output table || true
+          fi
+        fi
+
+        {
+          echo "## 🔄 Rollback completed"
+          echo ""
+          echo "| Item | Value |"
+          echo "|---|---|"
+          echo "| Service   | \`${SERVICE_NAME}\` |"
+          echo "| Previous  | \`${PREV_ARN}\` |"
+          echo "| New       | \`${TARGET_ARN}\` |"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        echo "✅ Rollback completed: ${PREV_ARN} → ${TARGET_ARN}"

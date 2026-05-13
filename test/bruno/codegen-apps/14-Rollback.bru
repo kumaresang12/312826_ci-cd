@@ -1,0 +1,46 @@
+meta {
+  name: 14 Rollback
+  type: http
+  seq: 14
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-rollback.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "environment": "{{environment}}",
+      "application": "{{application}}",
+      "user": "{{user}}",
+      "task_def_revision": "1"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Rolls back the service to task-def revision 1 (adjust as needed).
+
+  No image build, no rule changes, no target-group changes. Routing state
+  is preserved across rollback.
+
+  If the requested revision doesn't exist, the workflow fails with the
+  list of available revisions for the family.
+}

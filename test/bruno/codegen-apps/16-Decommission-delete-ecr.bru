@@ -1,0 +1,42 @@
+meta {
+  name: 16 Decommission (also delete ECR)
+  type: http
+  seq: 16
+}
+
+post {
+  url: https://api.github.com/repos/{{owner}}/{{ci_cd_repo}}/actions/workflows/ecs-decommission.yml/dispatches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{github_token}}
+}
+
+headers {
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: 2022-11-28
+}
+
+body:json {
+  {
+    "ref": "{{ci_cd_ref}}",
+    "inputs": {
+      "environment": "{{environment}}",
+      "application": "{{application}}",
+      "user": "{{user}}",
+      "delete_ecr": "true",
+      "confirm": "{{user}}/{{application}}/{{environment}}"
+    }
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Full decommission INCLUDING the ECR repository (and all its images).
+  Irreversible — only use when you're done with the app entirely.
+}

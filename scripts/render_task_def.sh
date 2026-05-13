@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Render ECS Task Definition — canvas-codegen-apps
+# =============================================================================
+# Consumes the validated dispatch inputs + the `config` JSON + the resolved
+# image URI, and emits a JSON file suitable for
+#   aws ecs register-task-definition --cli-input-json file://<path>
+#
+# `ssm:`-marked env values are resolved at this point via aws ssm get-parameter
+# (--with-decryption). The resolved literals are baked into the task-def's
+# environment[] block. Resolved values are NEVER logged — only their keys.
+#
+# Expects these env vars to be set (by setup-ecs-access in the same job):
+#   ECS_TASK_EXECUTION_ROLE_ARN
+#   ECS_TASK_ROLE_ARN
+#   ECS_LOG_GROUP_NAME
+# =============================================================================
+
+set -euo pipefail
+
+APPLICATION=""
+USER_SLUG=""
+ENVIRONMENT=""
+CONFIG=""
+IMAGE_URI=""
+IMAGE_DIGEST=""
+AWS_REGION_INPUT=""
+AWS_ACCOUNT_ID=""
+OUTPUT_PATH=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --application)     APPLICATION="$2"; shift 2 ;;
+    --user)            USER_SLUG="$2"; shift 2 ;;
+    --environment)     ENVIRONMENT="$2"; shift 2 ;;
+    --config)          CONFIG="$2"; shift 2 ;;
+    --image-uri)       IMAGE_URI="$2"; shift 2 ;;
+    --image-digest)    IMAGE_DIGEST="$2"; shift 2 ;;
+    --aws-region)      AWS_REGION_INPUT="$2"; shift 2 ;;
+    --aws-account-id)  AWS_ACCOUNT_ID="$2"; shift 2 ;;
+    --output-path)     OUTPUT_PATH="$2"; shift 2 ;;
+    *) echo "::error::unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+for v in APPLICATION USER_SLUG ENVIRONMENT CONFIG IMAGE_URI IMAGE_DIGEST AWS_REGION_INPUT AWS_ACCOUNT_ID; do
+  if [[ -z "${!v}" ]]; then
+    echo "::error::missing required arg: $v" >&2
+    exit 2
+  fi
+done
+
+: "${ECS_TASK_EXECUTION_ROLE_ARN:?ECS_TASK_EXECUTION_ROLE_ARN must be set (run setup-ecs-access first)}"
+: "${ECS_TASK_ROLE_ARN:?ECS_TASK_ROLE_ARN must be set (run setup-ecs-access first)}"
+: "${ECS_LOG_GROUP_NAME:?ECS_LOG_GROUP_NAME must be set (run setup-ecs-access first)}"
+
+# Naming / paths
+FAMILY="${ENVIRONMENT}-canvas-codegen-apps-${USER_SLUG}-${APPLICATION}"
+FAMILY="${FAMILY:0:255}"
+CONTAINER_NAME="$APPLICATION"
+STREAM_PREFIX="${USER_SLUG}/${APPLICATION}"
+
+# Extract from config (validation already done by validate_deploy_config.sh)
+CONTAINER_PORT=$(printf '%s' "$CONFIG" | jq -r '.service.container_port')
+CPU=$(printf '%s' "$CONFIG" | jq -r '.service.cpu // 1024')
+MEMORY=$(printf '%s' "$CONFIG" | jq -r '.service.memory // 2048')
+HEALTH_PATH=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path // "/"')
+
+# -----------------------------------------------------------------------------
+# Resolve env values; ssm: markers go through SSM
+# -----------------------------------------------------------------------------
+SSM_BASE="/${ENVIRONMENT}/riai/canvas/codegen-apps/userapps/${USER_SLUG}/${APPLICATION}"
+
+declare -A SSM_CACHE
+resolve_ssm() {
+  local suffix="$1" path="${SSM_BASE}/$1"
+  if [[ -n "${SSM_CACHE[$path]+set}" ]]; then
+    printf '%s' "${SSM_CACHE[$path]}"
+    return 0
+  fi
+  local val
+  if ! val=$(aws ssm get-parameter \
+        --name "$path" \
+        --with-decryption \
+        --region "$AWS_REGION_INPUT" \
+        --query 'Parameter.Value' \
+        --output text 2>/dev/null); then
+    echo "::error::Failed to resolve SSM parameter: ${path}" >&2
+    return 1
+  fi
+  SSM_CACHE[$path]="$val"
+  printf '%s' "$val"
+}
+
+ENV_JSON='[]'
+RESOLVED_COUNT=0
+ENV_KEYS=$(printf '%s' "$CONFIG" | jq -r '(.env // {}) | keys[]' 2>/dev/null || true)
+while IFS= read -r key; do
+  [[ -z "$key" ]] && continue
+  raw=$(printf '%s' "$CONFIG" | jq -r --arg k "$key" '.env[$k]')
+  if [[ "$raw" == ssm:* ]]; then
+    suffix="${raw#ssm:}"
+    value=$(resolve_ssm "$suffix") || exit 1
+    RESOLVED_COUNT=$((RESOLVED_COUNT + 1))
+    echo "  + env.${key} <- ssm:${suffix} (value redacted)"
+  else
+    value="$raw"
+  fi
+  ENV_JSON=$(printf '%s' "$ENV_JSON" | jq --arg k "$key" --arg v "$value" '. + [{"name":$k,"value":$v}]')
+done <<< "$ENV_KEYS"
+
+if (( RESOLVED_COUNT > 0 )); then
+  echo "🔐 Resolved ${RESOLVED_COUNT} ssm: marker(s) from ${SSM_BASE}/"
+fi
+
+# -----------------------------------------------------------------------------
+# Build container def + task def
+# -----------------------------------------------------------------------------
+HEALTH_CMD="curl -f http://localhost:${CONTAINER_PORT}${HEALTH_PATH} || exit 1"
+
+CONTAINER_DEF=$(jq -n \
+  --arg name "$CONTAINER_NAME" \
+  --arg image "$IMAGE_URI" \
+  --argjson port "$CONTAINER_PORT" \
+  --argjson env "$ENV_JSON" \
+  --arg log_group "$ECS_LOG_GROUP_NAME" \
+  --arg log_region "$AWS_REGION_INPUT" \
+  --arg log_prefix "$STREAM_PREFIX" \
+  --arg health_cmd "$HEALTH_CMD" \
+  '{
+    name: $name,
+    image: $image,
+    essential: true,
+    portMappings: [
+      { containerPort: $port, protocol: "tcp" }
+    ],
+    environment: $env,
+    logConfiguration: {
+      logDriver: "awslogs",
+      options: {
+        "awslogs-group": $log_group,
+        "awslogs-region": $log_region,
+        "awslogs-stream-prefix": $log_prefix,
+        "awslogs-create-group": "false"
+      }
+    },
+    healthCheck: {
+      command: ["CMD-SHELL", $health_cmd],
+      interval: 30,
+      timeout: 5,
+      retries: 3,
+      startPeriod: 60
+    }
+  }')
+
+TASK_DEF=$(jq -n \
+  --arg family "$FAMILY" \
+  --arg exec_role "$ECS_TASK_EXECUTION_ROLE_ARN" \
+  --arg task_role "$ECS_TASK_ROLE_ARN" \
+  --arg cpu "$CPU" \
+  --arg memory "$MEMORY" \
+  --argjson container "$CONTAINER_DEF" \
+  --arg user "$USER_SLUG" \
+  --arg app "$APPLICATION" \
+  --arg env "$ENVIRONMENT" \
+  '{
+    family: $family,
+    taskRoleArn: $task_role,
+    executionRoleArn: $exec_role,
+    networkMode: "awsvpc",
+    requiresCompatibilities: ["FARGATE"],
+    cpu: $cpu,
+    memory: $memory,
+    containerDefinitions: [$container],
+    tags: [
+      { key: "user",        value: $user },
+      { key: "application", value: $app  },
+      { key: "environment", value: $env  },
+      { key: "Managed-By",  value: "canvas-codegen" }
+    ]
+  }')
+
+OUT="${OUTPUT_PATH:-${RUNNER_TEMP:-/tmp}/task-def.json}"
+printf '%s\n' "$TASK_DEF" > "$OUT"
+
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  {
+    echo "family=${FAMILY}"
+    echo "task-def-path=${OUT}"
+  } >> "$GITHUB_OUTPUT"
+fi
+
+echo "✅ Task definition rendered: ${OUT}"
+echo "   family=${FAMILY}"
+echo "   image=${IMAGE_URI}"
+echo "   cpu=${CPU} memory=${MEMORY} port=${CONTAINER_PORT}"

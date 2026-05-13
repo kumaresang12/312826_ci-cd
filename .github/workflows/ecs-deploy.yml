@@ -1,0 +1,392 @@
+# =============================================================================
+# Codegen-apps — Deploy
+# =============================================================================
+# Top-level workflow_dispatch entry point. The external system targets this
+# file directly via the GitHub API; nothing in 312826_assets calls it.
+#
+# Pipeline:
+#   validate (no AWS, no checkout)
+#     → build (no AWS; cross-repo checkout of 312826_assets; save image tar)
+#     → push (OIDC; ECR push from tar)
+#     → deploy (OIDC; render task-def → register → service → inactive rule)
+#
+# Identity contract (T2 plan §8):
+#   - The workflow file itself is the trust anchor (lives in ci-cd).
+#   - assets_ref names what to check out from 312826_assets.
+#   - application + user + environment + config come from dispatch inputs.
+#   - No file in the assets repo is read other than the Dockerfile.
+# =============================================================================
+
+name: Codegen-apps — Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      assets_ref:
+        description: 'Branch name or SHA in 312826_assets to check out and build'
+        required: true
+        type: string
+      environment:
+        description: 'Target environment (must exist as a GH Environment in this repo)'
+        required: true
+        type: string
+      application:
+        description: 'Application slug (lowercase DNS label, 1-32 chars)'
+        required: true
+        type: string
+      user:
+        description: 'Tenant/user slug (lowercase DNS label, default: default)'
+        required: false
+        type: string
+        default: 'default'
+      config:
+        description: 'JSON config (image/service/ingress/env blocks; see T2 plan §4.2)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Render task-def only; skip service/rule mutation'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-${{ inputs.environment }}-${{ inputs.user }}-${{ inputs.application }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+  deployments: write
+
+jobs:
+
+  # ---------------------------------------------------------------------------
+  # 1. Validate — local, no AWS, no assets checkout. Fails fast on bad config.
+  # ---------------------------------------------------------------------------
+  validate:
+    name: Validate config
+    runs-on: ubuntu-latest
+    outputs:
+      container_port: ${{ steps.validate.outputs.container_port }}
+      cpu: ${{ steps.validate.outputs.cpu }}
+      memory: ${{ steps.validate.outputs.memory }}
+      desired_count: ${{ steps.validate.outputs.desired_count }}
+      health_check_path: ${{ steps.extract.outputs.health_check_path }}
+    steps:
+      - name: Checkout ci-cd
+        uses: actions/checkout@v4
+
+      - name: Validate deploy config
+        id: validate
+        uses: ./.github/actions/validate-deploy-config
+        with:
+          application: ${{ inputs.application }}
+          user: ${{ inputs.user }}
+          environment: ${{ inputs.environment }}
+          config: ${{ inputs.config }}
+
+      - name: Extract additional config fields
+        id: extract
+        shell: bash
+        env:
+          CONFIG: ${{ inputs.config }}
+        run: |
+          HP=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path // "/"')
+          echo "health_check_path=$HP" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # 2. Build — cross-repo checkout of 312826_assets, build Dockerfile,
+  #            save as tar artifact. NO AWS CREDENTIALS in this job.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build image (no AWS creds)
+    runs-on: ubuntu-latest
+    needs: validate
+    outputs:
+      tags: ${{ steps.tags.outputs.tags }}
+      primary_tag: ${{ steps.tags.outputs.primary_tag }}
+      assets_sha: ${{ steps.assets-info.outputs.sha }}
+    steps:
+      - name: Checkout 312826_assets @ ${{ inputs.assets_ref }}
+        uses: actions/checkout@v4
+        with:
+          repository: Accenture-NEU/312826_assets
+          ref: ${{ inputs.assets_ref }}
+          token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          path: assets
+
+      - name: Resolve assets SHA
+        id: assets-info
+        shell: bash
+        run: |
+          SHA=$(git -C assets rev-parse HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Resolved assets SHA: $SHA"
+
+      - name: Checkout 312826_ci-cd (for composite actions)
+        uses: actions/checkout@v4
+        with:
+          path: ci-cd
+
+      - name: Determine image tags
+        id: tags
+        uses: ./ci-cd/.github/actions/determine-image-tags
+        with:
+          sha: ${{ steps.assets-info.outputs.sha }}
+          ref: refs/heads/${{ inputs.assets_ref }}
+          ref-name: ${{ inputs.assets_ref }}
+          environment: ${{ inputs.environment }}
+          include-env-latest-tag: 'false'
+          include-latest-tag: 'false'
+          include-pr-tag: 'false'
+
+      - name: Extract image build config
+        id: image
+        shell: bash
+        env:
+          CONFIG: ${{ inputs.config }}
+        run: |
+          DF=$(printf '%s' "$CONFIG" | jq -r '.image.dockerfile // "Dockerfile"')
+          CTX=$(printf '%s' "$CONFIG" | jq -r '.image.context // "."')
+          PLATFORMS=$(printf '%s' "$CONFIG" | jq -r '
+            (.image.platforms // ["linux/amd64"]) | join(",")
+          ')
+          BUILD_ARGS=$(printf '%s' "$CONFIG" | jq -r '
+            (.image.build_args // {})
+            | to_entries
+            | map("\(.key)=\(.value)")
+            | join("\n")
+          ')
+          echo "dockerfile=$DF" >> "$GITHUB_OUTPUT"
+          echo "context=$CTX" >> "$GITHUB_OUTPUT"
+          echo "platforms=$PLATFORMS" >> "$GITHUB_OUTPUT"
+          {
+            echo 'build_args<<EOF'
+            echo "$BUILD_ARGS"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (save to tar, no push)
+        uses: docker/build-push-action@v5
+        with:
+          context: assets/${{ steps.image.outputs.context }}
+          file: assets/${{ steps.image.outputs.dockerfile }}
+          outputs: type=docker,dest=${{ runner.temp }}/image.tar
+          push: false
+          tags: codegen-app:local
+          platforms: ${{ steps.image.outputs.platforms }}
+          build-args: ${{ steps.image.outputs.build_args }}
+          provenance: false
+
+      - name: Upload image tar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-tar-${{ github.run_id }}
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------
+  # 3. Push — OIDC creds, scoped to ECR. Loads tar, pushes to per-app repo.
+  # ---------------------------------------------------------------------------
+  push:
+    name: Push to ECR
+    runs-on: ubuntu-latest
+    needs: build
+    environment: ${{ inputs.environment }}
+    outputs:
+      image-uri: ${{ steps.push.outputs.image-uri }}
+      image-digest: ${{ steps.push.outputs.image-digest }}
+    steps:
+      - name: Checkout 312826_ci-cd
+        uses: actions/checkout@v4
+
+      - name: Download image tar artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: image-tar-${{ github.run_id }}
+          path: ${{ runner.temp }}
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-name: github-actions-deploy-canvas-codegen
+          environment: ${{ inputs.environment }}
+
+      - name: Push image to ECR
+        id: push
+        uses: ./.github/actions/ecr-push
+        with:
+          ecr-repository: canvas-codegen-apps/${{ inputs.user }}/${{ inputs.application }}
+          aws-region: ${{ vars.AWS_REGION }}
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          image-tar-path: ${{ runner.temp }}/image.tar
+          tags: ${{ needs.build.outputs.tags }}
+          create-repository: 'true'
+
+  # ---------------------------------------------------------------------------
+  # 4. Deploy — OIDC creds, render task-def, register, create/update service,
+  #             create listener rule INACTIVE. dry_run=true stops after render.
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy to ECS
+    runs-on: ubuntu-latest
+    needs: [validate, build, push]
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Checkout 312826_ci-cd
+        uses: actions/checkout@v4
+
+      - name: Validate environment (GH Environment + SSM smoke check)
+        uses: ./.github/actions/validate-environment
+        with:
+          environment: ${{ inputs.environment }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          module-name: 'canvas-codegen-apps'
+          required-ssm-parameters: |
+            /${{ inputs.environment }}/riai/canvas/codegen-apps/cluster_name
+            /${{ inputs.environment }}/riai/canvas/codegen-apps/alb_https_listener_arn
+            /${{ inputs.environment }}/riai/canvas/codegen-apps/task_role_arn
+            /${{ inputs.environment }}/riai/canvas/codegen-apps/log_group_name
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-name: github-actions-deploy-canvas-codegen
+          environment: ${{ inputs.environment }}
+
+      - name: Setup ECS access (read SSM into ECS_* env vars)
+        uses: ./.github/actions/setup-ecs-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Create GitHub deployment
+        id: deployment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const r = await github.rest.repos.createDeployment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: context.sha,
+              environment: '${{ inputs.environment }}',
+              description: `codegen-app ${{ inputs.user }}/${{ inputs.application }} from ${{ inputs.assets_ref }}@${{ needs.build.outputs.assets_sha }}`,
+              auto_merge: false,
+              required_contexts: [],
+              transient_environment: false,
+              production_environment: false
+            });
+            if (!r.data.id) {
+              core.warning(`Could not create deployment: ${JSON.stringify(r.data)}`);
+              return;
+            }
+            core.setOutput('id', r.data.id);
+
+      - name: Render task definition
+        id: render
+        uses: ./.github/actions/ecs-render-task-def
+        with:
+          application: ${{ inputs.application }}
+          user: ${{ inputs.user }}
+          environment: ${{ inputs.environment }}
+          config: ${{ inputs.config }}
+          image-uri: ${{ needs.push.outputs.image-uri }}
+          image-digest: ${{ needs.push.outputs.image-digest }}
+          aws-region: ${{ vars.AWS_REGION }}
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Dry-run summary
+        if: inputs.dry_run == true
+        shell: bash
+        env:
+          IMAGE_URI: ${{ needs.push.outputs.image-uri }}
+          FAMILY: ${{ steps.render.outputs.family }}
+          TASK_DEF_PATH: ${{ steps.render.outputs.task-def-path }}
+        run: |
+          {
+            echo "## 🔍 Dry-run completed"
+            echo ""
+            echo "Task definition was **rendered**, **registered**, and uploaded as an artifact."
+            echo "**No service or listener rule was created or modified.**"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Task-def family | \`${FAMILY}\` |"
+            echo "| Image URI       | \`${IMAGE_URI}\` |"
+            echo "| Task-def JSON   | uploaded as artifact \`task-def-dry-run\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Register task def only (dry-run)
+        if: inputs.dry_run == true
+        shell: bash
+        env:
+          TASK_DEF_PATH: ${{ steps.render.outputs.task-def-path }}
+          AWS_REGION_INPUT: ${{ vars.AWS_REGION }}
+        run: |
+          aws ecs register-task-definition \
+            --cli-input-json "file://${TASK_DEF_PATH}" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text
+
+      - name: Upload task-def artifact (dry-run)
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-def-dry-run
+          path: ${{ steps.render.outputs.task-def-path }}
+
+      - name: Deploy service (real run)
+        id: deploy
+        if: inputs.dry_run != true
+        uses: ./.github/actions/ecs-deploy-service
+        with:
+          application: ${{ inputs.application }}
+          user: ${{ inputs.user }}
+          environment: ${{ inputs.environment }}
+          task-def-path: ${{ steps.render.outputs.task-def-path }}
+          image-uri: ${{ needs.push.outputs.image-uri }}
+          container-port: ${{ needs.validate.outputs.container_port }}
+          health-check-path: ${{ needs.validate.outputs.health_check_path }}
+          desired-count: ${{ needs.validate.outputs.desired_count }}
+          wait-for-steady-state: 'true'
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Update deployment status (success)
+        if: success() && steps.deployment.outputs.id
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const state = ${{ inputs.dry_run }} ? 'inactive' : 'success';
+            const description = ${{ inputs.dry_run }}
+              ? 'Dry-run: task-def rendered + registered'
+              : 'Deploy completed (routing still inactive — dispatch ecs-activate.yml to expose)';
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              deployment_id: ${{ steps.deployment.outputs.id }},
+              state,
+              description,
+              log_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            });
+
+      - name: Update deployment status (failure)
+        if: failure() && steps.deployment.outputs.id
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              deployment_id: ${{ steps.deployment.outputs.id }},
+              state: 'failure',
+              description: 'Deploy failed — see the run logs',
+              log_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            });

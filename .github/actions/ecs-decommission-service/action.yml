@@ -1,0 +1,289 @@
+# =============================================================================
+# Decommission codegen-app — Composite Action
+# =============================================================================
+# Idempotent teardown of the per-app AWS footprint in one environment.
+# Each step treats "already absent" as a clean win.
+#
+# Order:
+#   1. ECS service: scale to 0 → delete (force)
+#   2. Task-def revisions for the family: deregister all
+#   3. ALB listener rule (by tag): delete
+#   4. ALB target group (by tag): delete
+#   5. CloudWatch log streams under ${user}/${application}/: delete (NOT group)
+#   6. SSM params under .../userapps/${user}/${application}/: delete
+#   7. ECR repository (only if delete-ecr=true): force-delete
+#
+# Prereqs:
+#   - AWS credentials (aws-oidc-auth)
+#   - ECS_* env vars (setup-ecs-access)
+# =============================================================================
+
+name: 'Decommission codegen-app'
+description: 'Tear down per-app ECS service, task-defs, ALB rule + TG, logs, SSM (and optionally ECR)'
+
+inputs:
+  application: { required: true }
+  user: { required: true }
+  environment: { required: true }
+  delete-ecr:
+    description: 'Set "true" to also delete the ECR repository (and all its images)'
+    required: false
+    default: 'false'
+  aws-region:
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - id: decommission
+      shell: bash
+      env:
+        APPLICATION: ${{ inputs.application }}
+        USER_SLUG: ${{ inputs.user }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        DELETE_ECR: ${{ inputs.delete-ecr }}
+        AWS_REGION_INPUT: ${{ inputs.aws-region }}
+      run: |
+        set -uo pipefail
+        # NOTE: not using `set -e` — every step is best-effort and idempotent.
+
+        : "${ECS_CLUSTER_NAME:?setup-ecs-access must run first}"
+        : "${ECS_ALB_HTTPS_LISTENER_ARN:?missing}"
+        : "${ECS_LOG_GROUP_NAME:?missing}"
+
+        SERVICE_NAME="${ENVIRONMENT}-canvas-codegen-apps-${USER_SLUG}-${APPLICATION}"
+        SERVICE_NAME="${SERVICE_NAME:0:255}"
+        FAMILY="$SERVICE_NAME"
+        SSM_NS="/${ENVIRONMENT}/riai/canvas/codegen-apps/userapps/${USER_SLUG}/${APPLICATION}"
+        STREAM_PREFIX="${USER_SLUG}/${APPLICATION}/"
+        ECR_REPO="canvas-codegen-apps/${USER_SLUG}/${APPLICATION}"
+
+        declare -a DELETED MISSING
+
+        # ===== 1. Service =====
+        SVC_STATUS=$(aws ecs describe-services \
+          --cluster "$ECS_CLUSTER_NAME" \
+          --services "$SERVICE_NAME" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'services[0].status' \
+          --output text 2>/dev/null || echo "MISSING")
+
+        if [[ "$SVC_STATUS" == "ACTIVE" ]]; then
+          echo "🛑 Scaling service to 0: $SERVICE_NAME"
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --service "$SERVICE_NAME" \
+            --desired-count 0 \
+            --region "$AWS_REGION_INPUT" >/dev/null
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --services "$SERVICE_NAME" \
+            --region "$AWS_REGION_INPUT" || true
+          echo "🗑 Deleting service: $SERVICE_NAME"
+          aws ecs delete-service \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --service "$SERVICE_NAME" \
+            --force \
+            --region "$AWS_REGION_INPUT" >/dev/null
+          DELETED+=("service: $SERVICE_NAME")
+        else
+          MISSING+=("service: $SERVICE_NAME (status=$SVC_STATUS)")
+        fi
+
+        # ===== 2. Task-def revisions =====
+        REVS=$(aws ecs list-task-definitions \
+          --family-prefix "$FAMILY" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'taskDefinitionArns' \
+          --output text 2>/dev/null || true)
+        if [[ -n "$REVS" && "$REVS" != "None" ]]; then
+          COUNT=0
+          for arn in $REVS; do
+            [[ -z "$arn" ]] && continue
+            if aws ecs deregister-task-definition \
+                --task-definition "$arn" \
+                --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
+              COUNT=$((COUNT+1))
+            fi
+          done
+          DELETED+=("task-def revisions: $COUNT (family=$FAMILY)")
+        else
+          MISSING+=("task-def family: $FAMILY")
+        fi
+
+        # ===== 3. Listener rule (by tag) =====
+        TG_ARN_FROM_RULE=""
+        RULE_ARN=""
+        ALL_RULES=$(aws elbv2 describe-rules \
+          --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'Rules[?IsDefault==`false`].RuleArn' \
+          --output text 2>/dev/null || true)
+
+        for arn in $ALL_RULES; do
+          [[ -z "$arn" || "$arn" == "None" ]] && continue
+          tags=$(aws elbv2 describe-tags \
+            --resource-arns "$arn" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'TagDescriptions[0].Tags' \
+            --output json 2>/dev/null || echo "[]")
+          if echo "$tags" | jq -e \
+              --arg u "$USER_SLUG" \
+              --arg a "$APPLICATION" \
+              --arg e "$ENVIRONMENT" '
+            (any(.[]; .Key=="User"        and .Value==$u)) and
+            (any(.[]; .Key=="Application" and .Value==$a)) and
+            (any(.[]; .Key=="Environment" and .Value==$e))
+          ' >/dev/null 2>&1; then
+            RULE_ARN="$arn"
+            TG_ARN_FROM_RULE=$(echo "$tags" | jq -r '
+              (.[] | select(.Key=="TargetGroupArn") | .Value) // ""
+            ')
+            break
+          fi
+        done
+
+        if [[ -n "$RULE_ARN" ]]; then
+          aws elbv2 delete-rule \
+            --rule-arn "$RULE_ARN" \
+            --region "$AWS_REGION_INPUT" >/dev/null 2>&1 && \
+            DELETED+=("listener rule: $RULE_ARN") || \
+            MISSING+=("listener rule: $RULE_ARN (delete failed)")
+        else
+          MISSING+=("listener rule (no tag match)")
+        fi
+
+        # ===== 4. Target group =====
+        TG_ARN="$TG_ARN_FROM_RULE"
+        if [[ -z "$TG_ARN" ]]; then
+          ALL_TGS=$(aws elbv2 describe-target-groups \
+            --region "$AWS_REGION_INPUT" \
+            --query 'TargetGroups[].TargetGroupArn' \
+            --output text 2>/dev/null || true)
+          for arn in $ALL_TGS; do
+            [[ -z "$arn" || "$arn" == "None" ]] && continue
+            tags=$(aws elbv2 describe-tags \
+              --resource-arns "$arn" \
+              --region "$AWS_REGION_INPUT" \
+              --query 'TagDescriptions[0].Tags' \
+              --output json 2>/dev/null || echo "[]")
+            if echo "$tags" | jq -e \
+                --arg u "$USER_SLUG" \
+                --arg a "$APPLICATION" \
+                --arg e "$ENVIRONMENT" '
+              (any(.[]; .Key=="User"        and .Value==$u)) and
+              (any(.[]; .Key=="Application" and .Value==$a)) and
+              (any(.[]; .Key=="Environment" and .Value==$e))
+            ' >/dev/null 2>&1; then
+              TG_ARN="$arn"
+              break
+            fi
+          done
+        fi
+
+        if [[ -n "$TG_ARN" ]]; then
+          # Brief retry: TG delete can race the rule delete
+          for i in 1 2 3; do
+            if aws elbv2 delete-target-group \
+                --target-group-arn "$TG_ARN" \
+                --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
+              DELETED+=("target group: $TG_ARN")
+              TG_ARN=""
+              break
+            fi
+            sleep 5
+          done
+          [[ -n "$TG_ARN" ]] && MISSING+=("target group: $TG_ARN (delete failed after retries)")
+        else
+          MISSING+=("target group (no tag match)")
+        fi
+
+        # ===== 5. Log streams =====
+        STREAMS=$(aws logs describe-log-streams \
+          --log-group-name "$ECS_LOG_GROUP_NAME" \
+          --log-stream-name-prefix "$STREAM_PREFIX" \
+          --region "$AWS_REGION_INPUT" \
+          --query 'logStreams[].logStreamName' \
+          --output text 2>/dev/null || true)
+
+        if [[ -n "$STREAMS" && "$STREAMS" != "None" ]]; then
+          SCOUNT=0
+          for s in $STREAMS; do
+            [[ -z "$s" ]] && continue
+            aws logs delete-log-stream \
+              --log-group-name "$ECS_LOG_GROUP_NAME" \
+              --log-stream-name "$s" \
+              --region "$AWS_REGION_INPUT" 2>/dev/null && SCOUNT=$((SCOUNT+1)) || true
+          done
+          DELETED+=("log streams: $SCOUNT under $STREAM_PREFIX")
+        else
+          MISSING+=("log streams under $STREAM_PREFIX")
+        fi
+
+        # ===== 6. SSM parameters =====
+        SSM_PARAMS=$(aws ssm get-parameters-by-path \
+          --path "$SSM_NS" \
+          --recursive \
+          --region "$AWS_REGION_INPUT" \
+          --query 'Parameters[].Name' \
+          --output text 2>/dev/null || true)
+
+        if [[ -n "$SSM_PARAMS" && "$SSM_PARAMS" != "None" ]]; then
+          # shellcheck disable=SC2206
+          PARAMS_ARR=($SSM_PARAMS)
+          TOTAL=${#PARAMS_ARR[@]}
+          for ((i=0; i<TOTAL; i+=10)); do
+            BATCH=("${PARAMS_ARR[@]:i:10}")
+            aws ssm delete-parameters \
+              --names "${BATCH[@]}" \
+              --region "$AWS_REGION_INPUT" >/dev/null 2>&1 || true
+          done
+          DELETED+=("SSM parameters: $TOTAL under $SSM_NS/")
+        else
+          MISSING+=("SSM parameters under $SSM_NS/")
+        fi
+
+        # ===== 7. ECR (optional) =====
+        if [[ "$DELETE_ECR" == "true" ]]; then
+          if aws ecr describe-repositories \
+              --repository-names "$ECR_REPO" \
+              --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
+            aws ecr delete-repository \
+              --repository-name "$ECR_REPO" \
+              --force \
+              --region "$AWS_REGION_INPUT" >/dev/null 2>&1 && \
+              DELETED+=("ECR repo: $ECR_REPO") || \
+              MISSING+=("ECR repo: $ECR_REPO (delete failed)")
+          else
+            MISSING+=("ECR repo: $ECR_REPO")
+          fi
+        else
+          echo "ℹ ECR repo retained (delete-ecr=false): $ECR_REPO"
+        fi
+
+        # ===== Summary =====
+        {
+          echo "## 🗑 Decommission summary"
+          echo ""
+          echo "**Target:** \`${USER_SLUG}/${APPLICATION}\` in \`${ENVIRONMENT}\`"
+          echo ""
+          echo "### Deleted"
+          if (( ${#DELETED[@]} == 0 )); then
+            echo "_(nothing deleted)_"
+          else
+            for d in "${DELETED[@]}"; do echo "- ${d}"; done
+          fi
+          echo ""
+          echo "### Not present (clean win)"
+          if (( ${#MISSING[@]} == 0 )); then
+            echo "_(none)_"
+          else
+            for m in "${MISSING[@]}"; do echo "- ${m}"; done
+          fi
+          echo ""
+          if [[ "$DELETE_ECR" != "true" ]]; then
+            echo "> ECR repository \`${ECR_REPO}\` was **retained** (pass \`delete_ecr: true\` to remove)."
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        echo "✅ Decommission completed for ${USER_SLUG}/${APPLICATION} in ${ENVIRONMENT}"
