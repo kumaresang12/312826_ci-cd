@@ -267,10 +267,10 @@ done <<< "$ENV_KEYS"
 # -----------------------------------------------------------------------------
 # Rule 10: forbidden top-level blocks
 # -----------------------------------------------------------------------------
-if [[ "$(printf '%s' "$CONFIG" | jq 'has("iam")')" == "true" ]]; then
+if [[ "$(printf '%s' "$CONFIG" | jq 'if type == "object" then has("iam") else false end')" == "true" ]]; then
   fail ".iam: per-app IAM block is not supported (D10 — single shared task role widening is a manual all-apps change)"
 fi
-if [[ "$(printf '%s' "$CONFIG" | jq 'has("secrets")')" == "true" ]]; then
+if [[ "$(printf '%s' "$CONFIG" | jq 'if type == "object" then has("secrets") else false end')" == "true" ]]; then
   fail ".secrets: ECS-native secrets block is not supported in v1 (use .env with ssm: markers)"
 fi
 
