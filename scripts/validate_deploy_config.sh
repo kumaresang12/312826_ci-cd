@@ -116,11 +116,15 @@ if ! check_fargate_combo "$CPU" "$MEMORY"; then
 fi
 
 # -----------------------------------------------------------------------------
-# Rule 6: desired_count integer >= 0
+# Rule 6: desired_count integer between 0 and MAX_DESIRED_COUNT (v1 safety cap)
 # -----------------------------------------------------------------------------
+MAX_DESIRED_COUNT=20
 DESIRED=$(printf '%s' "$CONFIG" | jq -r '.service.desired_count // 1')
 if ! [[ "$DESIRED" =~ ^[0-9]+$ ]]; then
-  fail ".service.desired_count: must be integer >= 0 (got: ${DESIRED})"
+  fail ".service.desired_count: must be integer between 0 and ${MAX_DESIRED_COUNT} (got: ${DESIRED})"
+fi
+if (( DESIRED > MAX_DESIRED_COUNT )); then
+  fail ".service.desired_count: must be <= ${MAX_DESIRED_COUNT} in v1 (got: ${DESIRED})"
 fi
 
 # -----------------------------------------------------------------------------
