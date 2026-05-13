@@ -53,6 +53,11 @@ if ! printf '%s' "$CONFIG" | jq -e . >/dev/null 2>&1; then
   fail ".config: invalid JSON (got: ${GOT_VALUE})"
 fi
 
+CONFIG_TYPE=$(printf '%s' "$CONFIG" | jq -r 'type')
+if [[ "$CONFIG_TYPE" != "object" ]]; then
+  fail ".config: must be a JSON object (got: ${CONFIG_TYPE})"
+fi
+
 # -----------------------------------------------------------------------------
 # Rule 2 & 3: application + user slug regex
 # -----------------------------------------------------------------------------
@@ -116,11 +121,15 @@ if ! check_fargate_combo "$CPU" "$MEMORY"; then
 fi
 
 # -----------------------------------------------------------------------------
-# Rule 6: desired_count integer >= 0
+# Rule 6: desired_count integer between 0 and MAX_DESIRED_COUNT (v1 safety cap)
 # -----------------------------------------------------------------------------
+MAX_DESIRED_COUNT=20
 DESIRED=$(printf '%s' "$CONFIG" | jq -r '.service.desired_count // 1')
 if ! [[ "$DESIRED" =~ ^[0-9]+$ ]]; then
-  fail ".service.desired_count: must be integer >= 0 (got: ${DESIRED})"
+  fail ".service.desired_count: must be integer between 0 and ${MAX_DESIRED_COUNT} (got: ${DESIRED})"
+fi
+if (( DESIRED > MAX_DESIRED_COUNT )); then
+  fail ".service.desired_count: must be <= ${MAX_DESIRED_COUNT} in v1 (got: ${DESIRED})"
 fi
 
 # -----------------------------------------------------------------------------
@@ -132,7 +141,33 @@ if [[ "$LISTENER" != "shared" ]]; then
 fi
 
 # -----------------------------------------------------------------------------
-# Rule 8: image.* — keep Docker build inputs inside the assets/ checkout
+# Rule 8: service.health_check_path, when present, must be a non-empty path
+#   - string type
+#   - non-empty
+#   - begins with "/"
+#   - contains no CR/LF
+# -----------------------------------------------------------------------------
+HEALTH_CHECK_PATH_TYPE=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path | type')
+if [[ "$HEALTH_CHECK_PATH_TYPE" != "null" ]]; then
+  HEALTH_CHECK_PATH_RAW=$(printf '%s' "$CONFIG" | jq -c '.service.health_check_path')
+  if [[ "$HEALTH_CHECK_PATH_TYPE" != "string" ]]; then
+    fail ".service.health_check_path: must be string when present (got: ${HEALTH_CHECK_PATH_RAW})"
+  fi
+
+  HEALTH_CHECK_PATH=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path')
+  if [[ -z "$HEALTH_CHECK_PATH" ]]; then
+    fail ".service.health_check_path: must be non-empty when present (got: ${HEALTH_CHECK_PATH_RAW})"
+  fi
+  if [[ "$HEALTH_CHECK_PATH" != /* ]]; then
+    fail ".service.health_check_path: must start with '/' (got: ${HEALTH_CHECK_PATH_RAW})"
+  fi
+  if [[ "$HEALTH_CHECK_PATH" == *$'\n'* || "$HEALTH_CHECK_PATH" == *$'\r'* ]]; then
+    fail ".service.health_check_path: must not contain CR/LF (got: ${HEALTH_CHECK_PATH_RAW})"
+  fi
+fi
+
+# -----------------------------------------------------------------------------
+# Rule 9: image.* — keep Docker build inputs inside the assets/ checkout
 #   - .image.dockerfile and .image.context must be RELATIVE paths
 #     (no leading "/", no "..", no "~", no newlines)
 #   - .image.platforms entries must match os/arch[/variant]
@@ -263,10 +298,10 @@ done <<< "$ENV_KEYS"
 # -----------------------------------------------------------------------------
 # Rule 10: forbidden top-level blocks
 # -----------------------------------------------------------------------------
-if [[ "$(printf '%s' "$CONFIG" | jq 'has("iam")')" == "true" ]]; then
+if [[ "$(printf '%s' "$CONFIG" | jq 'if type == "object" then has("iam") else false end')" == "true" ]]; then
   fail ".iam: per-app IAM block is not supported (D10 — single shared task role widening is a manual all-apps change)"
 fi
-if [[ "$(printf '%s' "$CONFIG" | jq 'has("secrets")')" == "true" ]]; then
+if [[ "$(printf '%s' "$CONFIG" | jq 'if type == "object" then has("secrets") else false end')" == "true" ]]; then
   fail ".secrets: ECS-native secrets block is not supported in v1 (use .env with ssm: markers)"
 fi
 
