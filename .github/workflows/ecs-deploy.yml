@@ -95,7 +95,9 @@ jobs:
           # The rendered task definition remains the single source of truth
           # for applying the default health check path.
           HP=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path // empty')
-          echo "health_check_path=$HP" >> "$GITHUB_OUTPUT"
+          if [ -n "$HP" ]; then
+            echo "health_check_path=$HP" >> "$GITHUB_OUTPUT"
+          fi
 
   # ---------------------------------------------------------------------------
   # 2. Build — cross-repo checkout of 312826_assets, build Dockerfile,
