@@ -144,11 +144,13 @@ runs:
         done
 
         if [[ -n "$RULE_ARN" ]]; then
-          aws elbv2 delete-rule \
+          if aws elbv2 delete-rule \
             --rule-arn "$RULE_ARN" \
-            --region "$AWS_REGION_INPUT" >/dev/null 2>&1 && \
-            DELETED+=("listener rule: $RULE_ARN") || \
+            --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
+            DELETED+=("listener rule: $RULE_ARN")
+          else
             MISSING+=("listener rule: $RULE_ARN (delete failed)")
+          fi
         else
           MISSING+=("listener rule (no tag match)")
         fi
