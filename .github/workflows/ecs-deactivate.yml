@@ -67,14 +67,18 @@ jobs:
       - name: Create GitHub deployment
         id: deployment
         uses: actions/github-script@v7
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          USER_SLUG: ${{ inputs.user }}
+          APPLICATION: ${{ inputs.application }}
         with:
           script: |
             const r = await github.rest.repos.createDeployment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               ref: context.sha,
-              environment: '${{ inputs.environment }}',
-              description: `deactivate ${{ inputs.user }}/${{ inputs.application }}`,
+              environment: process.env.ENVIRONMENT,
+              description: `deactivate ${process.env.USER_SLUG}/${process.env.APPLICATION}`,
               auto_merge: false,
               required_contexts: [],
               transient_environment: false,
@@ -94,12 +98,14 @@ jobs:
       - name: Deployment status (success)
         if: success() && steps.deployment.outputs.id
         uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
         with:
           script: |
             await github.rest.repos.createDeploymentStatus({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              deployment_id: ${{ steps.deployment.outputs.id }},
+              deployment_id: Number(process.env.DEPLOYMENT_ID),
               state: 'inactive',
               description: 'Routing flipped to inactive',
               log_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
@@ -108,12 +114,14 @@ jobs:
       - name: Deployment status (failure)
         if: failure() && steps.deployment.outputs.id
         uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
         with:
           script: |
             await github.rest.repos.createDeploymentStatus({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              deployment_id: ${{ steps.deployment.outputs.id }},
+              deployment_id: Number(process.env.DEPLOYMENT_ID),
               state: 'failure',
               description: 'Deactivate failed'
             });

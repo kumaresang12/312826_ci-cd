@@ -71,13 +71,8 @@ HEALTH_PATH=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path // "/"')
 # -----------------------------------------------------------------------------
 SSM_BASE="/${ENVIRONMENT}/riai/canvas/codegen-apps/userapps/${USER_SLUG}/${APPLICATION}"
 
-declare -A SSM_CACHE
 resolve_ssm() {
   local suffix="$1" path="${SSM_BASE}/$1"
-  if [[ -n "${SSM_CACHE[$path]+set}" ]]; then
-    printf '%s' "${SSM_CACHE[$path]}"
-    return 0
-  fi
   local val
   if ! val=$(aws ssm get-parameter \
         --name "$path" \
@@ -88,7 +83,6 @@ resolve_ssm() {
     echo "::error::Failed to resolve SSM parameter: ${path}" >&2
     return 1
   fi
-  SSM_CACHE[$path]="$val"
   printf '%s' "$val"
 }
 
@@ -190,7 +184,23 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   } >> "$GITHUB_OUTPUT"
 fi
 
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  {
+    echo "## 📝 Task definition rendered"
+    echo ""
+    echo "| Item | Value |"
+    echo "|---|---|"
+    echo "| Family         | \`${FAMILY}\` |"
+    echo "| Image URI      | \`${IMAGE_URI}\` |"
+    echo "| Image digest   | \`${IMAGE_DIGEST}\` |"
+    echo "| CPU / memory   | \`${CPU}\` / \`${MEMORY}\` |"
+    echo "| Container port | \`${CONTAINER_PORT}\` |"
+    echo "| SSM markers resolved | \`${RESOLVED_COUNT}\` |"
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
+
 echo "✅ Task definition rendered: ${OUT}"
 echo "   family=${FAMILY}"
 echo "   image=${IMAGE_URI}"
+echo "   digest=${IMAGE_DIGEST}"
 echo "   cpu=${CPU} memory=${MEMORY} port=${CONTAINER_PORT}"

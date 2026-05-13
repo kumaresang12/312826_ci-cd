@@ -8,7 +8,7 @@ to AWS directly.
 
 1. **Install [Bruno](https://www.usebruno.com/)** (CLI: `npm i -g @usebruno/cli`).
 2. **Open this folder** in Bruno: `File → Open Collection → test/bruno/codegen-apps/`.
-3. **Pick the `dev01` environment** (top-right of the Bruno UI).
+3. **Pick the `devops18` environment** (top-right of the Bruno UI).
 4. **Set the secret `github_token`** in the env panel — a PAT (or GitHub App
    token) with at minimum:
    - `actions: write` on `Accenture-NEU/312826_ci-cd` (to dispatch workflows)
@@ -32,11 +32,11 @@ to AWS directly.
 
 ```
 10-Deploy-Dry-Run    →    20-List-Recent-Runs  →  (wait, re-poll)
-10-Deploy-Real       →    20-List-Recent-Runs  →  (wait)
-11-Activate          →    20-List-Recent-Runs
-12-Deactivate        →    20-List-Recent-Runs
-13-Rollback          →    20-List-Recent-Runs
-14-Decommission      →    20-List-Recent-Runs
+11-Deploy-Real       →    20-List-Recent-Runs  →  (wait)
+12-Activate          →    20-List-Recent-Runs
+13-Deactivate        →    20-List-Recent-Runs
+14-Rollback          →    20-List-Recent-Runs
+15-Decommission      →    20-List-Recent-Runs
 ```
 
 Adjust the env vars (`application`, `user`, `assets_ref`) between runs to

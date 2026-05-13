@@ -33,7 +33,7 @@ on:
         type: boolean
         default: false
       confirm:
-        description: 'Must equal "<user>/<application>/<environment>" exactly'
+        description: 'Must equal "{user}/{application}/{environment}" exactly'
         required: true
         type: string
 

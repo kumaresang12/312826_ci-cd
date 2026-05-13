@@ -270,14 +270,23 @@ jobs:
       - name: Create GitHub deployment
         id: deployment
         uses: actions/github-script@v7
+        # Pass dispatch inputs via env so untrusted values (notably the
+        # free-form assets_ref) never become part of the JS source — they
+        # arrive at runtime as strings via process.env.
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          USER_SLUG: ${{ inputs.user }}
+          APPLICATION: ${{ inputs.application }}
+          ASSETS_REF: ${{ inputs.assets_ref }}
+          ASSETS_SHA: ${{ needs.build.outputs.assets_sha }}
         with:
           script: |
             const r = await github.rest.repos.createDeployment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               ref: context.sha,
-              environment: '${{ inputs.environment }}',
-              description: `codegen-app ${{ inputs.user }}/${{ inputs.application }} from ${{ inputs.assets_ref }}@${{ needs.build.outputs.assets_sha }}`,
+              environment: process.env.ENVIRONMENT,
+              description: `codegen-app ${process.env.USER_SLUG}/${process.env.APPLICATION} from ${process.env.ASSETS_REF}@${process.env.ASSETS_SHA}`,
               auto_merge: false,
               required_contexts: [],
               transient_environment: false,
@@ -362,16 +371,20 @@ jobs:
       - name: Update deployment status (success)
         if: success() && steps.deployment.outputs.id
         uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
+          DRY_RUN: ${{ inputs.dry_run }}
         with:
           script: |
-            const state = ${{ inputs.dry_run }} ? 'inactive' : 'success';
-            const description = ${{ inputs.dry_run }}
+            const dryRun = process.env.DRY_RUN === 'true';
+            const state = dryRun ? 'inactive' : 'success';
+            const description = dryRun
               ? 'Dry-run: task-def rendered + registered'
               : 'Deploy completed (routing still inactive — dispatch ecs-activate.yml to expose)';
             await github.rest.repos.createDeploymentStatus({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              deployment_id: ${{ steps.deployment.outputs.id }},
+              deployment_id: Number(process.env.DEPLOYMENT_ID),
               state,
               description,
               log_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
@@ -380,12 +393,14 @@ jobs:
       - name: Update deployment status (failure)
         if: failure() && steps.deployment.outputs.id
         uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
         with:
           script: |
             await github.rest.repos.createDeploymentStatus({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              deployment_id: ${{ steps.deployment.outputs.id }},
+              deployment_id: Number(process.env.DEPLOYMENT_ID),
               state: 'failure',
               description: 'Deploy failed — see the run logs',
               log_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
