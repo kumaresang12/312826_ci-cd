@@ -150,18 +150,28 @@ runs:
         LOAD_OUT=$(docker load -i "$TAR")
         echo "$LOAD_OUT"
 
-        # The image was built with a known local tag (the workflow uses
-        # codegen-app:local). Find the loaded ref, accommodating both
-        # "Loaded image: name:tag" and "Loaded image ID: sha256:..." outputs.
-        SRC=$(printf '%s\n' "$LOAD_OUT" \
-          | grep -E '^Loaded image' \
-          | head -1 \
-          | sed -E 's/^Loaded image( ID)?: //')
+        # This action supports loading exactly one image reference from the tar.
+        # Accommodate both "Loaded image: name:tag" and
+        # "Loaded image ID: sha256:..." outputs, but fail if docker load reports
+        # multiple images to avoid silently tagging/pushing the wrong one.
+        mapfile -t LOADED_REFS < <(
+          printf '%s\n' "$LOAD_OUT" \
+            | grep -E '^Loaded image( ID)?: ' \
+            | sed -E 's/^Loaded image( ID)?: //'
+        )
 
-        if [[ -z "$SRC" ]]; then
+        if [[ ${#LOADED_REFS[@]} -eq 0 ]]; then
           echo "::error::Could not parse loaded image reference from docker load"
           exit 1
         fi
+
+        if [[ ${#LOADED_REFS[@]} -ne 1 ]]; then
+          echo "::error::docker load returned multiple image references (${#LOADED_REFS[@]}). This action requires a tar containing exactly one image."
+          printf 'Loaded references:\n%s\n' "${LOADED_REFS[*]}"
+          exit 1
+        fi
+
+        SRC="${LOADED_REFS[0]}"
         echo "Source ref: $SRC"
 
         # Split tags (csv → array, trim whitespace)
