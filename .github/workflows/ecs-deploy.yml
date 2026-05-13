@@ -217,7 +217,7 @@ jobs:
         with:
           aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_REGION }}
-          role-name: github-actions-deploy-canvas-codegen
+          role-name: github-actions-deploy
           environment: ${{ inputs.environment }}
 
       - name: Push image to ECR
@@ -261,7 +261,7 @@ jobs:
         with:
           aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_REGION }}
-          role-name: github-actions-deploy-canvas-codegen
+          role-name: github-actions-deploy
           environment: ${{ inputs.environment }}
 
       - name: Setup ECS access (read SSM into ECS_* env vars)
