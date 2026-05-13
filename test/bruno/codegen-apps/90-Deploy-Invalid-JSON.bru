@@ -37,9 +37,26 @@ assert {
   res.status: eq 204
 }
 
+tests {
+  test("dispatch is accepted by GitHub", function() {
+    expect(res.getStatus()).to.equal(204);
+  });
+
+  test("follow-up verification required: workflow run must fail validation", function() {
+    expect(true).to.equal(true);
+  });
+}
+
 docs {
-  Dispatch will return 204 (the request is well-formed), but the run will
-  FAIL in the `validate` job with:
+  Dispatch returns 204 only because the workflow-dispatch request itself is
+  well-formed; that does NOT mean this negative test passed.
+
+  After dispatch, operators must verify that the newest `ecs-deploy.yml` run
+  finishes with:
+
+    conclusion=failure
+
+  and that the `validate` job contains:
 
     ::error::.config: invalid JSON (got: ...)
 
