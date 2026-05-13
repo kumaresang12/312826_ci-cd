@@ -327,14 +327,15 @@ jobs:
           {
             echo "## 🔍 Dry-run completed"
             echo ""
-            echo "Task definition was **rendered**, **registered**, and uploaded as an artifact."
+            echo "Task definition was **rendered**."
+            echo "Task definition registration and artifact upload are performed in the following dry-run steps."
             echo "**No service or listener rule was created or modified.**"
             echo ""
             echo "| Item | Value |"
             echo "|---|---|"
             echo "| Task-def family | \`${FAMILY}\` |"
             echo "| Image URI       | \`${IMAGE_URI}\` |"
-            echo "| Task-def JSON   | uploaded as artifact \`task-def-dry-run\` |"
+            echo "| Task-def JSON   | pending upload as artifact \`task-def-dry-run\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Register task def only (dry-run)
