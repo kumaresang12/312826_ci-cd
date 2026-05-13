@@ -91,7 +91,10 @@ jobs:
         env:
           CONFIG: ${{ inputs.config }}
         run: |
-          HP=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path // "/"')
+          # Pass through only the explicitly configured value here.
+          # The rendered task definition remains the single source of truth
+          # for applying the default health check path.
+          HP=$(printf '%s' "$CONFIG" | jq -r '.service.health_check_path // empty')
           echo "health_check_path=$HP" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
