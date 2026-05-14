@@ -210,9 +210,21 @@ runs:
           NEXT_PRIO=$((MAX_PRIO + 1))
           (( NEXT_PRIO < 1000 )) && NEXT_PRIO=1000
 
+          cleanup_new_listener_rule() {
+            if [[ "$RULE_IS_NEW" == "true" && -n "${RULE_ARN:-}" ]]; then
+              echo "⚠️ Deployment failed after creating listener rule; reverting rule to fixed-response 503"
+              aws elbv2 modify-rule \
+                --rule-arn "$RULE_ARN" \
+                --actions '[{"Type":"fixed-response","FixedResponseConfig":{"StatusCode":"503","ContentType":"text/plain","MessageBody":"Service inactive"}}]' \
+                --region "$AWS_REGION_INPUT" >/dev/null || true
+            fi
+          }
+          trap cleanup_new_listener_rule ERR
+
           # Create rule with FORWARD action first — this associates the TG with the ALB,
           # which is required before ECS can reference the TG in --load-balancers.
           echo "🆕 Creating listener rule (priority=$NEXT_PRIO, host=$HOST)"
+          RULE_ARN=""
           RULE_ARN=$(aws elbv2 create-rule \
             --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
             --priority "$NEXT_PRIO" \
