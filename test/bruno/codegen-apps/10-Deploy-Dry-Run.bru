@@ -27,7 +27,7 @@ body:json {
       "environment": "{{environment}}",
       "application": "{{application}}",
       "user": "{{user}}",
-      "config": "{\"service\":{\"container_port\":46059,\"cpu\":1024,\"memory\":2048,\"desired_count\":1,\"health_check_path\":\"/\"}}",
+      "config": "{\"service\":{\"container_port\":8001,\"cpu\":1024,\"memory\":2048,\"desired_count\":1,\"health_check_path\":\"/health\",\"command\":[\"python\",\"server.py\"]}}",
       "dry_run": "true"
     }
   }
