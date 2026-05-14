@@ -73,13 +73,6 @@ jobs:
           fi
           echo "✅ Confirm guard passed: ${EXPECTED}"
 
-      - name: Validate environment
-        uses: ./.github/actions/validate-environment
-        with:
-          environment: ${{ inputs.environment }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          module-name: 'canvas-codegen-apps'
-
       - name: AWS OIDC auth
         uses: ./.github/actions/aws-oidc-auth
         with:

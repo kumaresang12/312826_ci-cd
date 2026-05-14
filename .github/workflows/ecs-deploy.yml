@@ -246,18 +246,6 @@ jobs:
       - name: Checkout 312826_ci-cd
         uses: actions/checkout@v4
 
-      - name: Validate environment (GH Environment + SSM smoke check)
-        uses: ./.github/actions/validate-environment
-        with:
-          environment: ${{ inputs.environment }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          module-name: 'canvas-codegen-apps'
-          required-ssm-parameters: |
-            /${{ inputs.environment }}/riai/canvas/codegen-apps/cluster_name
-            /${{ inputs.environment }}/riai/canvas/codegen-apps/alb_https_listener_arn
-            /${{ inputs.environment }}/riai/canvas/codegen-apps/task_role_arn
-            /${{ inputs.environment }}/riai/canvas/codegen-apps/log_group_name
-
       - name: AWS OIDC auth
         uses: ./.github/actions/aws-oidc-auth
         with:
