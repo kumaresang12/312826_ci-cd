@@ -381,8 +381,9 @@ jobs:
       - name: Run linting
         working-directory: ${{ inputs.working-directory }}
         run: |
-          if [ -n "${{ inputs.lint-command }}" ]; then
-            ${{ inputs.lint-command }}
+          CUSTOM_CMD="${{ inputs.lint-command }}"
+          if [ -n "$CUSTOM_CMD" ]; then
+            $CUSTOM_CMD
           else
             # Check if lint script exists
             if pnpm run --silent lint --help 2>/dev/null; then
@@ -427,8 +428,9 @@ jobs:
       - name: Run type checking
         working-directory: ${{ inputs.working-directory }}
         run: |
-          if [ -n "${{ inputs.typecheck-command }}" ]; then
-            ${{ inputs.typecheck-command }}
+          CUSTOM_CMD="${{ inputs.typecheck-command }}"
+          if [ -n "$CUSTOM_CMD" ]; then
+            $CUSTOM_CMD
           else
             # Check if typecheck script exists
             if pnpm run --silent typecheck --help 2>/dev/null; then
@@ -476,9 +478,10 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
         run: |
           COVERAGE_THRESHOLD="${{ inputs.coverage-threshold }}"
+          CUSTOM_CMD="${{ inputs.test-command }}"
           
-          if [ -n "${{ inputs.test-command }}" ]; then
-            ${{ inputs.test-command }}
+          if [ -n "$CUSTOM_CMD" ]; then
+            $CUSTOM_CMD
           else
             # Check which test runner is available
             if pnpm run --silent test --help 2>/dev/null; then
