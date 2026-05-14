@@ -6,6 +6,7 @@
 # =============================================================================
 
 name: Codegen-apps — Rollback
+run-name: "Codegen-apps — Rollback [${{ inputs.application  }}: ${{ inputs.user }} / ${{ inputs.environment }}]"
 
 on:
   workflow_dispatch:
