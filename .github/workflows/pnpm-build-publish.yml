@@ -295,10 +295,11 @@ jobs:
           # Use caller context if provided, otherwise use current context
           REF="${{ inputs.caller-ref || github.ref }}"
           SHA="${{ inputs.caller-sha || github.sha }}"
+          VERSION_OVERRIDE="${{ inputs.version-override }}"
           
           # Determine version
-          if [ -n "${{ inputs.version-override }}" ]; then
-            VERSION="${{ inputs.version-override }}"
+          if [ -n "$VERSION_OVERRIDE" ]; then
+            VERSION="$VERSION_OVERRIDE"
             IS_RELEASE="true"
           elif [[ "$REF" == refs/tags/v* ]]; then
             VERSION="${REF#refs/tags/}"
@@ -561,8 +562,9 @@ jobs:
           NEXT_PUBLIC_APP_VERSION: ${{ needs.version.outputs.version }}
           REACT_APP_VERSION: ${{ needs.version.outputs.version }}
         run: |
-          if [ -n "${{ inputs.build-command }}" ]; then
-            ${{ inputs.build-command }}
+          CUSTOM_CMD="${{ inputs.build-command }}"
+          if [ -n "$CUSTOM_CMD" ]; then
+            $CUSTOM_CMD
           else
             pnpm run build
           fi
@@ -623,9 +625,10 @@ jobs:
           BUILD_SHA=${{ inputs.caller-sha || github.sha }}"
           
           # Add custom build args if provided
-          if [ -n "${{ inputs.docker-build-args }}" ]; then
+          CUSTOM_ARGS="${{ inputs.docker-build-args }}"
+          if [ -n "$CUSTOM_ARGS" ]; then
             ARGS="${ARGS}
-          ${{ inputs.docker-build-args }}"
+          $CUSTOM_ARGS"
           fi
           
           echo "args<<EOF" >> $GITHUB_OUTPUT
