@@ -156,10 +156,10 @@ runs:
         # ===== 3. Target group =====
         TG_ARN=$(find_by_tags tg || true)
         if [[ -z "$TG_ARN" ]]; then
-          # Name must be <=32 chars: cg-<hash8>-<env-short>
+          # Name must be <=32 chars: <env-short>-cg-<hash8>
           HASH=$(printf '%s' "${USER_SLUG}-${APPLICATION}" | md5sum | cut -c1-8)
           ENV_SHORT="${ENVIRONMENT:0:18}"
-          TG_NAME="cg-${HASH}-${ENV_SHORT}"
+          TG_NAME="${ENV_SHORT}-cg-${HASH}"
           TG_NAME="${TG_NAME:0:32}"
           # Strip trailing hyphens (illegal in TG names)
           TG_NAME="${TG_NAME%-}"
@@ -194,7 +194,53 @@ runs:
           echo "✅ Reusing target group: $TG_ARN"
         fi
 
-        # ===== 4. Service =====
+        # ===== 4. Listener rule (must exist BEFORE service creation to associate TG with ALB) =====
+        RULE_ARN=$(find_by_tags rule || true)
+        RULE_IS_NEW="false"
+        if [[ -z "$RULE_ARN" ]]; then
+          RULE_IS_NEW="true"
+          # Pick next free priority (Q4 option a — race acceptable for v1)
+          MAX_PRIO=$(aws elbv2 describe-rules \
+            --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'Rules[?Priority!=`default`].Priority' \
+            --output text \
+            | tr '\t' '\n' | grep -E '^[0-9]+$' | sort -n | tail -1 || echo "999")
+          MAX_PRIO=${MAX_PRIO:-999}
+          NEXT_PRIO=$((MAX_PRIO + 1))
+          (( NEXT_PRIO < 1000 )) && NEXT_PRIO=1000
+
+          # Create rule with FORWARD action first — this associates the TG with the ALB,
+          # which is required before ECS can reference the TG in --load-balancers.
+          echo "🆕 Creating listener rule (priority=$NEXT_PRIO, host=$HOST)"
+          RULE_ARN=$(aws elbv2 create-rule \
+            --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
+            --priority "$NEXT_PRIO" \
+            --conditions "Field=host-header,Values=${HOST}" \
+            --actions "[{\"Type\":\"forward\",\"TargetGroupArn\":\"${TG_ARN}\"}]" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'Rules[0].RuleArn' \
+            --output text)
+          aws elbv2 add-tags \
+            --resource-arns "$RULE_ARN" \
+            --tags \
+              "Key=User,Value=${USER_SLUG}" \
+              "Key=Application,Value=${APPLICATION}" \
+              "Key=Environment,Value=${ENVIRONMENT}" \
+              "Key=Managed-By,Value=canvas-codegen" \
+              "Key=TargetGroupArn,Value=${TG_ARN}" \
+            --region "$AWS_REGION_INPUT" >/dev/null
+          echo "   $RULE_ARN"
+        else
+          echo "✅ Listener rule exists; preserving current action state: $RULE_ARN"
+          # Refresh the TargetGroupArn tag in case the TG was re-created
+          aws elbv2 add-tags \
+            --resource-arns "$RULE_ARN" \
+            --tags "Key=TargetGroupArn,Value=${TG_ARN}" \
+            --region "$AWS_REGION_INPUT" >/dev/null
+        fi
+
+        # ===== 5. Service =====
         SVC_STATUS=$(aws ecs describe-services \
           --cluster "$ECS_CLUSTER_NAME" \
           --services "$SERVICE_NAME" \
@@ -236,48 +282,18 @@ runs:
             --region "$AWS_REGION_INPUT" >/dev/null
         fi
 
-        # ===== 5. Listener rule (created INACTIVE; preserved if exists) =====
-        RULE_ARN=$(find_by_tags rule || true)
-        if [[ -z "$RULE_ARN" ]]; then
-          # Pick next free priority (Q4 option a — race acceptable for v1)
-          MAX_PRIO=$(aws elbv2 describe-rules \
-            --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
-            --region "$AWS_REGION_INPUT" \
-            --query 'Rules[?Priority!=`default`].Priority' \
-            --output text \
-            | tr '\t' '\n' | grep -E '^[0-9]+$' | sort -n | tail -1 || echo "999")
-          MAX_PRIO=${MAX_PRIO:-999}
-          NEXT_PRIO=$((MAX_PRIO + 1))
-          (( NEXT_PRIO < 1000 )) && NEXT_PRIO=1000
-
-          echo "🆕 Creating listener rule (INACTIVE state, priority=$NEXT_PRIO, host=$HOST)"
-          RULE_ARN=$(aws elbv2 create-rule \
-            --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
-            --priority "$NEXT_PRIO" \
-            --conditions "Field=host-header,Values=${HOST}" \
+        # ===== 6. Flip new rule to INACTIVE (fixed-response 503) =====
+        # For newly created rules, switch from forward → fixed-response so the app
+        # deploys in INACTIVE state. Existing rules are NOT touched.
+        if [[ "$RULE_IS_NEW" == "true" ]]; then
+          echo "🔒 Setting listener rule to INACTIVE state (503 fixed-response)"
+          aws elbv2 modify-rule \
+            --rule-arn "$RULE_ARN" \
             --actions "[{\"Type\":\"fixed-response\",\"FixedResponseConfig\":{\"MessageBody\":\"${USER_SLUG}/${APPLICATION} is deployed but not activated\",\"StatusCode\":\"503\",\"ContentType\":\"text/plain\"}}]" \
-            --region "$AWS_REGION_INPUT" \
-            --query 'Rules[0].RuleArn' \
-            --output text)
-          aws elbv2 add-tags \
-            --resource-arns "$RULE_ARN" \
-            --tags \
-              "Key=User,Value=${USER_SLUG}" \
-              "Key=Application,Value=${APPLICATION}" \
-              "Key=Environment,Value=${ENVIRONMENT}" \
-              "Key=Managed-By,Value=canvas-codegen" \
-              "Key=TargetGroupArn,Value=${TG_ARN}" \
-            --region "$AWS_REGION_INPUT" >/dev/null
-        else
-          echo "✅ Listener rule exists; preserving current action state: $RULE_ARN"
-          # Refresh the TargetGroupArn tag in case the TG was re-created
-          aws elbv2 add-tags \
-            --resource-arns "$RULE_ARN" \
-            --tags "Key=TargetGroupArn,Value=${TG_ARN}" \
             --region "$AWS_REGION_INPUT" >/dev/null
         fi
 
-        # ===== 6. Wait for steady state =====
+        # ===== 7. Wait for steady state =====
         if [[ "$WAIT" == "true" ]]; then
           echo "⏳ Waiting for service to reach steady state..."
           if ! aws ecs wait services-stable \
@@ -294,7 +310,7 @@ runs:
           fi
         fi
 
-        # ===== 7. Outputs + summary =====
+        # ===== 8. Outputs + summary =====
         {
           echo "service-name=${SERVICE_NAME}"
           echo "task-def-arn=${TASK_DEF_ARN}"
