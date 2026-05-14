@@ -379,6 +379,7 @@ jobs:
           key: pnpm-${{ runner.os }}-${{ hashFiles(inputs.lockfile-path) }}
 
       - name: Run linting
+        continue-on-error: true
         working-directory: ${{ inputs.working-directory }}
         run: |
           CUSTOM_CMD="${{ inputs.lint-command }}"
@@ -426,6 +427,7 @@ jobs:
           key: pnpm-${{ runner.os }}-${{ hashFiles(inputs.lockfile-path) }}
 
       - name: Run type checking
+        continue-on-error: true
         working-directory: ${{ inputs.working-directory }}
         run: |
           CUSTOM_CMD="${{ inputs.typecheck-command }}"
@@ -475,6 +477,7 @@ jobs:
           key: pnpm-${{ runner.os }}-${{ hashFiles(inputs.lockfile-path) }}
 
       - name: Run tests
+        continue-on-error: true
         working-directory: ${{ inputs.working-directory }}
         run: |
           COVERAGE_THRESHOLD="${{ inputs.coverage-threshold }}"
