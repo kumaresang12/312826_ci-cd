@@ -313,18 +313,9 @@ runs:
             --region "$AWS_REGION_INPUT" >/dev/null
         fi
 
-        # ===== 6. Flip new rule to INACTIVE (fixed-response 503) =====
-        # For newly created rules, switch from forward → fixed-response so the app
-        # deploys in INACTIVE state. Existing rules are NOT touched.
-        if [[ "$RULE_IS_NEW" == "true" ]]; then
-          echo "🔒 Setting listener rule to INACTIVE state (503 fixed-response)"
-          aws elbv2 modify-rule \
-            --rule-arn "$RULE_ARN" \
-            --actions "[{\"Type\":\"fixed-response\",\"FixedResponseConfig\":{\"MessageBody\":\"${USER_SLUG}/${APPLICATION} is deployed but not activated\",\"StatusCode\":\"503\",\"ContentType\":\"text/plain\"}}]" \
-            --region "$AWS_REGION_INPUT" >/dev/null
-        fi
-
-        # ===== 7. Wait for steady state =====
+        # ===== 6. Wait for steady state (while forward rule is active) =====
+        # Must wait BEFORE flipping to inactive, because the ALB health checks
+        # only work while the forward rule is in place.
         if [[ "$WAIT" == "true" ]]; then
           echo "⏳ Waiting for service to reach steady state..."
           if ! aws ecs wait services-stable \
@@ -339,6 +330,18 @@ runs:
               --query 'services[0].events[:8]' \
               --output table || true
           fi
+        fi
+
+        # ===== 7. Flip new rule to INACTIVE (fixed-response 503) =====
+        # For newly created rules, switch from forward → fixed-response so the app
+        # deploys in INACTIVE state. Existing rules are NOT touched.
+        # This happens AFTER the service is stable so ALB health checks pass first.
+        if [[ "$RULE_IS_NEW" == "true" ]]; then
+          echo "🔒 Setting listener rule to INACTIVE state (503 fixed-response)"
+          aws elbv2 modify-rule \
+            --rule-arn "$RULE_ARN" \
+            --actions "[{\"Type\":\"fixed-response\",\"FixedResponseConfig\":{\"MessageBody\":\"${USER_SLUG}/${APPLICATION} is deployed but not activated\",\"StatusCode\":\"503\",\"ContentType\":\"text/plain\"}}]" \
+            --region "$AWS_REGION_INPUT" >/dev/null
         fi
 
         # ===== 8. Outputs + summary =====
