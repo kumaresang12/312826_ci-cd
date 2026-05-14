@@ -146,8 +146,7 @@ CONTAINER_DEF=$(jq -n \
       options: {
         "awslogs-group": $log_group,
         "awslogs-region": $log_region,
-        "awslogs-stream-prefix": $log_prefix,
-        "awslogs-create-group": "false"
+        "awslogs-stream-prefix": $log_prefix
       }
     }
   }')
