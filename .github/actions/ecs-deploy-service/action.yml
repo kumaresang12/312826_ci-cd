@@ -56,8 +56,8 @@ outputs:
     value: ${{ steps.deploy.outputs.target-group-arn }}
   listener-rule-arn:
     value: ${{ steps.deploy.outputs.listener-rule-arn }}
-  host:
-    value: ${{ steps.deploy.outputs.host }}
+  path:
+    value: ${{ steps.deploy.outputs.path }}
 
 runs:
   using: 'composite'
@@ -83,16 +83,16 @@ runs:
         : "${ECS_TASK_SECURITY_GROUP_ID:?missing}"
         : "${ECS_ALB_ARN:?missing}"
         : "${ECS_ALB_HTTPS_LISTENER_ARN:?missing}"
-        : "${ECS_BASE_DOMAIN:?missing}"
 
         SERVICE_NAME="${ENVIRONMENT}-canvas-codegen-apps-${USER_SLUG}-${APPLICATION}"
         SERVICE_NAME="${SERVICE_NAME:0:255}"
-        HOST="${APPLICATION}-${USER_SLUG}.${ECS_BASE_DOMAIN}"
+        PATH_PREFIX="/${USER_SLUG}/${APPLICATION}"
+        PATH_PATTERN="/${USER_SLUG}/${APPLICATION}*"
 
         echo "🔧 Deploy target:"
         echo "   Service:  $SERVICE_NAME"
         echo "   Cluster:  $ECS_CLUSTER_NAME"
-        echo "   Host:     $HOST"
+        echo "   Path:     $PATH_PREFIX"
         echo "   Image:    $IMAGE_URI"
 
         # ===== 1. Register task definition =====
@@ -223,12 +223,12 @@ runs:
 
           # Create rule with FORWARD action first — this associates the TG with the ALB,
           # which is required before ECS can reference the TG in --load-balancers.
-          echo "🆕 Creating listener rule (priority=$NEXT_PRIO, host=$HOST)"
+          echo "🆕 Creating listener rule (priority=$NEXT_PRIO, path=$PATH_PATTERN)"
           RULE_ARN=""
           RULE_ARN=$(aws elbv2 create-rule \
             --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
             --priority "$NEXT_PRIO" \
-            --conditions "Field=host-header,Values=${HOST}" \
+            --conditions "Field=path-pattern,Values=${PATH_PATTERN}" \
             --actions "[{\"Type\":\"forward\",\"TargetGroupArn\":\"${TG_ARN}\"}]" \
             --region "$AWS_REGION_INPUT" \
             --query 'Rules[0].RuleArn' \
@@ -350,7 +350,7 @@ runs:
           echo "task-def-arn=${TASK_DEF_ARN}"
           echo "target-group-arn=${TG_ARN}"
           echo "listener-rule-arn=${RULE_ARN}"
-          echo "host=${HOST}"
+          echo "path=${PATH_PREFIX}"
         } >> "$GITHUB_OUTPUT"
 
         {
@@ -363,6 +363,6 @@ runs:
           echo "| Image          | \`${IMAGE_URI}\` |"
           echo "| Target group   | \`${TG_ARN}\` |"
           echo "| Listener rule  | \`${RULE_ARN}\` |"
-          echo "| Host           | \`https://${HOST}\` |"
+          echo "| Path           | \`${PATH_PREFIX}\` |"
           echo "| Routing state  | **inactive** (returns 503; dispatch \`ecs-activate.yml\` to expose) |"
         } >> "$GITHUB_STEP_SUMMARY"

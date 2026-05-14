@@ -70,6 +70,7 @@ STREAM_PREFIX="${USER_SLUG}/${APPLICATION}"
 CONTAINER_PORT=$(printf '%s' "$CONFIG" | jq -r '.service.container_port')
 CPU=$(printf '%s' "$CONFIG" | jq -r '.service.cpu // 1024')
 MEMORY=$(printf '%s' "$CONFIG" | jq -r '.service.memory // 2048')
+COMMAND_JSON=$(printf '%s' "$CONFIG" | jq -c '.service.command // empty')
 
 # -----------------------------------------------------------------------------
 # Resolve env values; ssm: markers go through SSM
@@ -125,6 +126,7 @@ fi
 # .service.container_health_check block to the config schema and render
 # it conditionally here.
 
+# Build base container definition
 CONTAINER_DEF=$(jq -n \
   --arg name "$CONTAINER_NAME" \
   --arg image "$IMAGE_URI" \
@@ -150,6 +152,12 @@ CONTAINER_DEF=$(jq -n \
       }
     }
   }')
+
+# Add command override if specified
+if [[ -n "$COMMAND_JSON" ]]; then
+  CONTAINER_DEF=$(printf '%s' "$CONTAINER_DEF" | jq --argjson cmd "$COMMAND_JSON" '. + {command: $cmd}')
+  echo "📋 Using custom command: $COMMAND_JSON"
+fi
 
 TASK_DEF=$(jq -n \
   --arg family "$FAMILY" \

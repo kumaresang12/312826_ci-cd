@@ -27,7 +27,7 @@ body:json {
       "environment": "{{environment}}",
       "application": "{{application}}",
       "user": "{{user}}",
-      "config": "{\"image\":{\"dockerfile\":\"Dockerfile\",\"context\":\".\"},\"service\":{\"container_port\":46059,\"cpu\":1024,\"memory\":2048,\"desired_count\":1,\"health_check_path\":\"/\"},\"env\":{\"LOG_LEVEL\":\"INFO\"}}",
+      "config": "{\"image\":{\"dockerfile\":\"Dockerfile\",\"context\":\".\"},\"service\":{\"container_port\":8001,\"cpu\":1024,\"memory\":2048,\"desired_count\":1,\"health_check_path\":\"/health\",\"command\":[\"python\",\"server.py\"]},\"env\":{\"LOG_LEVEL\":\"INFO\"}}",
       "dry_run": "false"
     }
   }
@@ -41,7 +41,7 @@ docs {
   Dispatches a real deploy. After the workflow completes:
     - Service should be running 1/1 in $ENVIRONMENT-canvas-codegen-apps cluster.
     - Listener rule exists in INACTIVE state (fixed-response 503).
-    - https://<application>-<user>.<base-domain> returns 503 with the
+    - /<user>/<application> path returns 503 with the
       "deployed but not activated" message.
 
   Activate with request 12.

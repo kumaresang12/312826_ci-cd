@@ -167,6 +167,35 @@ if [[ "$HEALTH_CHECK_PATH_TYPE" != "null" ]]; then
 fi
 
 # -----------------------------------------------------------------------------
+# Rule 8b: service.command — optional array of strings (Docker CMD override)
+#   - must be array if present
+#   - must be non-empty array
+#   - each element must be string
+#   - elements must not contain CR/LF
+# -----------------------------------------------------------------------------
+COMMAND_TYPE=$(printf '%s' "$CONFIG" | jq -r '.service.command | type')
+if [[ "$COMMAND_TYPE" != "null" ]]; then
+  if [[ "$COMMAND_TYPE" != "array" ]]; then
+    fail ".service.command: must be array (got type: ${COMMAND_TYPE})"
+  fi
+  COMMAND_LEN=$(printf '%s' "$CONFIG" | jq -r '.service.command | length')
+  if (( COMMAND_LEN == 0 )); then
+    fail ".service.command: must be non-empty array when present"
+  fi
+  idx=0
+  while IFS= read -r elem; do
+    elem_type=$(printf '%s' "$CONFIG" | jq -r --argjson i "$idx" '.service.command[$i] | type')
+    if [[ "$elem_type" != "string" ]]; then
+      fail ".service.command[$idx]: must be string (got type: ${elem_type})"
+    fi
+    if [[ "$elem" == *$'\n'* || "$elem" == *$'\r'* ]]; then
+      fail ".service.command[$idx]: must not contain CR/LF"
+    fi
+    ((idx++))
+  done < <(printf '%s' "$CONFIG" | jq -r '.service.command[]?')
+fi
+
+# -----------------------------------------------------------------------------
 # Rule 9: image.* — keep Docker build inputs inside the assets/ checkout
 #   - .image.dockerfile and .image.context must be RELATIVE paths
 #     (no leading "/", no "..", no "~", no newlines)
