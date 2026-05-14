@@ -191,7 +191,7 @@ if [[ "$COMMAND_TYPE" != "null" ]]; then
     if [[ "$elem" == *$'\n'* || "$elem" == *$'\r'* ]]; then
       fail ".service.command[$idx]: must not contain CR/LF"
     fi
-    ((idx++))
+    idx=$((idx + 1))
   done < <(printf '%s' "$CONFIG" | jq -r '.service.command[]?')
 fi
 
