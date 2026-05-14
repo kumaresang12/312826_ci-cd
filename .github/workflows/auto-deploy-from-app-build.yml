@@ -24,6 +24,7 @@ on:
           - security-agent
           - golden-fastapi-template
           - ump-api
+          - ump-canvas-web
       version:
         description: 'Version to deploy (e.g., sha-abc1234 or v1.2.3)'
         required: true
