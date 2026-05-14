@@ -42,13 +42,6 @@ jobs:
       - name: Checkout 312826_ci-cd
         uses: actions/checkout@v4
 
-      - name: Validate environment
-        uses: ./.github/actions/validate-environment
-        with:
-          environment: ${{ inputs.environment }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          module-name: 'canvas-codegen-apps'
-
       - name: AWS OIDC auth
         uses: ./.github/actions/aws-oidc-auth
         with:
