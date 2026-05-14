@@ -18,6 +18,7 @@
 # =============================================================================
 
 name: Codegen-apps — Deploy
+run-name: "Codegen-apps — Deploy [${{ inputs.application  }}: ${{ inputs.user }} / ${{ inputs.environment }}]"
 
 on:
   workflow_dispatch:

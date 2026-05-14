@@ -6,6 +6,7 @@
 # =============================================================================
 
 name: Codegen-apps — Activate
+run-name: "Codegen-apps — Activate [${{ inputs.application  }}: ${{ inputs.user }} / ${{ inputs.environment }}]"
 
 on:
   workflow_dispatch:

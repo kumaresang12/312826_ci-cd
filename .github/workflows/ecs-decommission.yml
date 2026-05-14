@@ -10,6 +10,7 @@
 # =============================================================================
 
 name: Codegen-apps — Decommission
+run-name: "Codegen-apps — Decommission [${{ inputs.application  }}: ${{ inputs.user }} / ${{ inputs.environment }}]"
 
 on:
   workflow_dispatch:
