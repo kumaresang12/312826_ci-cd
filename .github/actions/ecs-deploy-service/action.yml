@@ -240,6 +240,25 @@ runs:
             --region "$AWS_REGION_INPUT" >/dev/null
         fi
 
+        # Wait for target group to show ALB association (race condition workaround)
+        echo "⏳ Verifying target group is associated with load balancer..."
+        for i in {1..30}; do
+          LB_ARNS=$(aws elbv2 describe-target-groups \
+            --target-group-arns "$TG_ARN" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'TargetGroups[0].LoadBalancerArns' \
+            --output text 2>/dev/null || echo "")
+          if [[ -n "$LB_ARNS" && "$LB_ARNS" != "None" ]]; then
+            echo "   ✅ Target group associated with ALB"
+            break
+          fi
+          if (( i == 30 )); then
+            echo "::error::Target group not associated with load balancer after 30 seconds"
+            exit 1
+          fi
+          sleep 1
+        done
+
         # ===== 5. Service =====
         SVC_STATUS=$(aws ecs describe-services \
           --cluster "$ECS_CLUSTER_NAME" \
