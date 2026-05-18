@@ -549,13 +549,17 @@ jobs:
           envsubst < "${OUTPUT_FILE}" > "${OUTPUT_FILE}.tmp"
           mv "${OUTPUT_FILE}.tmp" "${OUTPUT_FILE}"
           
-          # Fix boolean values in ConfigMap data (YAML interprets unquoted false/true as boolean)
-          # This ensures ConfigMap data values stay as strings
-          echo "  Ensuring ConfigMap values are strings..."
+          # Fix ConfigMap data values that YAML interprets as non-strings
+          # After envsubst, values like DB_PORT: 5432 or DEBUG: false need quoting
+          # ConfigMap data must be strings, but YAML parses unquoted numbers/booleans as native types
+          echo "  Ensuring ConfigMap data values are strings..."
           
-          # Quote boolean-like values that appear as ConfigMap data
-          # Pattern: '  KEY: false' or '  KEY: true' (indented, typical of data: block)
-          sed -i -E 's/^(  [A-Z_]+): (false|true|False|True)$/\1: "\2"/g' "${OUTPUT_FILE}"
+          # Quote boolean-like values (false, true, yes, no, on, off)
+          # Pattern: '  KEY: value' where key is UPPERCASE (typical ConfigMap data keys)
+          sed -i -E 's/^(  [A-Z][A-Z0-9_]*): (false|true|False|True|yes|no|Yes|No|YES|NO|on|off|On|Off|ON|OFF)$/\1: "\2"/g' "${OUTPUT_FILE}"
+          
+          # Quote numeric values (integers and floats)
+          sed -i -E 's/^(  [A-Z][A-Z0-9_]*): ([0-9]+\.?[0-9]*)$/\1: "\2"/g' "${OUTPUT_FILE}"
           
           echo "Rendered manifests:"
           cat "${OUTPUT_FILE}"
