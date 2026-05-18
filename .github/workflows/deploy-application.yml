@@ -37,6 +37,7 @@ on:
           - golden-fastapi-template
           - ump-api
           - ump-canvas-web
+          - ump-canvas-backend
       
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
