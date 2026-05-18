@@ -365,6 +365,8 @@ jobs:
     name: Package Artifacts
     runs-on: ubuntu-latest
     needs: [version, build]
+    # Run if build succeeded (handles case where test was skipped due to skip-tests: true)
+    if: always() && needs.version.result == 'success' && needs.build.result == 'success'
     
     steps:
       - uses: actions/checkout@v4
@@ -498,6 +500,8 @@ jobs:
     name: Publish to S3
     runs-on: ubuntu-latest
     needs: [version, build, package]
+    # Run if upstream jobs succeeded (handles skip propagation from test)
+    if: always() && needs.version.result == 'success' && needs.build.result == 'success' && needs.package.result == 'success'
     outputs:
       published: ${{ steps.publish.outputs.published }}
     
@@ -564,6 +568,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [version, publish]
     if: |
+      always() &&
       inputs.auto-deploy == true &&
       needs.publish.result == 'success' &&
       (
