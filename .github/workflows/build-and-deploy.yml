@@ -33,6 +33,7 @@ on:
           - golden-fastapi-template
           - ump-api
           - ump-canvas-web
+          - ump-canvas-backend
       
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'
