@@ -270,7 +270,13 @@ jobs:
     secrets: inherit
 ```
 
-#### 2.2 Node.js/pnpm Applications
+#### 2.2 Node.js Applications
+
+Node.js frontend applications use either `pnpm-build-publish.yml` or `npm-build-publish.yml` depending on the package manager. Choose the appropriate subsection below.
+
+##### 2.2a Node.js/pnpm Applications (Kustomize)
+
+**Use for:** pnpm-based apps with Kustomize manifests (e.g., `canvas-web`).
 
 **Path:** `.github/workflows/build-<app-name>.yml`
 
@@ -324,6 +330,82 @@ jobs:
       caller-ref-name: ${{ github.event.client_payload.ref_name || github.ref_name }}
       caller-sha: ${{ github.event.client_payload.sha || github.sha }}
     secrets: inherit
+```
+
+##### 2.2b Node.js/npm Applications (Helm)
+
+**Use for:** npm-based apps with Helm charts (e.g., `marketplace-ui`).
+
+> **Note:** For apps that use npm (not pnpm) and have existing Helm charts, use `npm-build-publish.yml`. The key differences from pnpm are:
+> - Uses `npm ci` instead of `pnpm install`
+> - Uses `lockfile-path` instead of `pnpm-version`
+> - Paths are relative to **repo root** (not `working-directory`) for `manifests-path` and `deploy-values-path`
+
+**Path:** `.github/workflows/build-<app-name>.yml`
+
+```yaml
+name: Build <App Name>
+
+on:
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  
+  pull_request:
+    branches: [main, dev]
+    paths-ignore: ['**.md', 'docs/**']
+
+  workflow_dispatch:
+    inputs:
+      version-override:
+        description: 'Override version (leave empty for auto)'
+        required: false
+        type: string
+
+  repository_dispatch:
+    types: [build]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    name: Build & Publish
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/npm-build-publish.yml@dev
+    with:
+      app-name: <app-name>
+      ecr-repository: <ecr-namespace>/<app-name>
+      working-directory: '<working-dir>'        # e.g., 'source' for marketplace-ui
+      node-version: '20'
+      lockfile-path: '<working-dir>/package-lock.json'  # Path to lockfile
+      # skip-tests: true
+      # skip-lint: true
+      # skip-typecheck: true
+      # build-output-path: 'dist'               # Where webpack/vite outputs
+      dockerfile: '<path-to-Dockerfile>'        # e.g., 'servebuild/Dockerfile'
+      docker-context: '<docker-context>'        # e.g., 'servebuild'
+      deployment-type: helm                     # <── KEY: package as Helm chart
+      manifests-path: '<chart-path>'            # e.g., 'helmcharts/neumpuichart' (relative to repo root!)
+      deploy-values-path: 'deploy'              # Path to deploy/values.yaml (relative to repo root!)
+      version-override: ${{ inputs.version-override || github.event.client_payload.version || '' }}
+      caller-ref: ${{ github.event.client_payload.ref || github.ref }}
+      caller-ref-name: ${{ github.event.client_payload.ref_name || github.ref_name }}
+      caller-sha: ${{ github.event.client_payload.sha || github.sha }}
+    secrets: inherit
+```
+
+**Example: marketplace-ui configuration:**
+```yaml
+working-directory: source
+lockfile-path: source/package-lock.json
+build-output-path: servebuild/build
+dockerfile: servebuild/Dockerfile
+docker-context: servebuild
+deployment-type: helm
+manifests-path: helmcharts/neumpuichart
+deploy-values-path: deploy
 ```
 
 #### 2.3 Python Applications (Helm)
