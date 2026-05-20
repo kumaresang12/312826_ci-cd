@@ -32,6 +32,7 @@ on:
           - canvas-web
           - canvas-backend
           - security-agent
+          - scm-mcp
           - golden-fastapi-template
           - ump-api
           - ump-canvas-web

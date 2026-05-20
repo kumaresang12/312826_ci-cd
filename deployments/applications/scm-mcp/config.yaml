@@ -1,0 +1,67 @@
+# Application Deployment Configuration
+# =====================================
+# SCM MCP - Source Control Management MCP Server
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: scm-mcp
+  team: reinvention-ai
+  description: SCM MCP - Source Control Management MCP Server for GitHub, GitLab, and ADO integration
+
+# Default namespace (can be overridden per environment)
+namespace: marketplace
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_mkp-scmmcp
+  path: .
+  buildWorkflow: build-scm-mcp.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/scm-mcp
+  # Tag is set during deployment based on version
+
+# Deployment configuration
+deployment:
+  # Type: kustomize, helm, or raw
+  type: helm
+  
+  # Path to Helm chart in the artifact (relative to extracted artifact)
+  manifestsPath: helm/
+  
+  # Helm release name
+  helmReleaseName: mcpscm
+  
+  # Deployment resource name (for rollout status)
+  deploymentName: mcpscm
+
+# Health check configuration
+health:
+  # Endpoint to check after deployment
+  endpoint: /healthz
+  # Port to check
+  port: 8002
+  # Timeout for health check
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 50m
+    memory: 150Mi
+  limits:
+    cpu: 200m
+    memory: 300Mi
+
+# Scaling defaults
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []
