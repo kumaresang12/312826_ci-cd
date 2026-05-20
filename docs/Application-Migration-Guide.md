@@ -102,7 +102,7 @@ image:
 # Deployment configuration
 deployment:
   type: kustomize                        # kustomize | helm | raw
-  manifestsPath: k8s/                    # Path in the S3 artifact (k8s/ for kustomize, helm/ for helm)
+  manifestsPath: k8s/                    # Path in the S3 artifact (e.g., k8s/, helm/, helmcharts/<app>chart/)
   deploymentName: <k8s-deployment-name>  # For rollout status tracking
   # Helm-specific (only when type: helm)
   # helmReleaseName: <release-name>      # Helm release name (defaults to app-name)
@@ -996,7 +996,7 @@ The deploy workflow resolves all entries regardless of source type and merges th
 Per the Architecture Blueprints standards, ensure these resources exist.
 
 - **Kustomize apps:** Add to `k8s/base/` as static YAML files.
-- **Helm apps:** Add as templates in `helm/templates/` using Helm value references for configurability.
+- **Helm apps:** Add as templates in your chart's `templates/` directory (e.g., `helmcharts/<app>chart/templates/`, `helm/templates/`) using Helm value references for configurability.
 
 #### 5.1 HPA (Horizontal Pod Autoscaler)
 
@@ -1083,8 +1083,8 @@ For each application, verify before starting:
 - [ ] **SSM parameters** referenced in `deploy/values.yaml` exist in the target environments.
 - [ ] **GitHub Secrets** referenced in `deploy/values.yaml` are configured in the repo or environments.
 - [ ] **Working directory** is clear (monorepo path vs. root).
-- [ ] **Deployment type** is clear: Kustomize (has `k8s/` with kustomization.yaml) or Helm (has `helm/` with Chart.yaml).
-- [ ] **Helm chart** (if Helm): `Chart.yaml` exists and templates are valid (`helm template ./helm` succeeds locally).
+- [ ] **Deployment type** is clear: Kustomize (has `k8s/` with kustomization.yaml) or Helm (has a chart directory with `Chart.yaml`).
+- [ ] **Helm chart** (if Helm): `Chart.yaml` exists and templates are valid (`helm template ./<chart-dir>` succeeds locally).
 
 ---
 
@@ -1285,6 +1285,6 @@ For each application, verify before starting:
 | Build workflow | `<app-repo>/.github/workflows/build-<app>.yml` | `build-canvas-backend.yml` |
 | K8s manifests | `<app-repo>/<working-dir>/k8s/base/` | `backend/k8s/base/deployment.yaml` |
 | K8s overlays | `<app-repo>/<working-dir>/k8s/overlays/<env-type>/` | `k8s/overlays/production/` |
-| Deploy values | `<app-repo>/<working-dir>/deploy/values.yaml` | `backend/deploy/values.yaml` |
-| Helm chart | `<app-repo>/<working-dir>/helm/` (Helm apps only) | `helm/Chart.yaml`, `helm/templates/` |
+| Deploy values | `<app-repo>/deploy/values.yaml` or `<app-repo>/<working-dir>/deploy/values.yaml` | `deploy/values.yaml`, `backend/deploy/values.yaml` |
+| Helm chart | Varies by repo (preserve existing location) | `helm/`, `helmcharts/<app>chart/`, `charts/<app>/` |
 | Deploy workflow | `312826_ci-cd/.github/workflows/deploy-application.yml` | (shared, handles both Kustomize and Helm) |
