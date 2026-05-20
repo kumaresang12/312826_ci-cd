@@ -1,7 +1,7 @@
 # Sandbox Environment Configuration
 # ==================================
-# Runtime configuration for sandbox environment (devops*).
-# Maps to backend environment settings for development/testing.
+# Runtime configuration for sandbox environments.
+# Maps to application settings for early development/testing.
 
 # Environment variables for placeholder substitution
 env:

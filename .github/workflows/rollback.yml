@@ -27,7 +27,15 @@ on:
       application:
         description: 'Application to rollback'
         required: true
-        type: string
+        type: choice
+        options:
+          - canvas-web
+          - canvas-backend
+          - security-agent
+          - golden-fastapi-template
+          - ump-api
+          - ump-canvas-web
+          - ump-canvas-backend
       
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'

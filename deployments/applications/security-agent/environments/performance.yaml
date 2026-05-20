@@ -1,7 +1,7 @@
 # Performance Environment Configuration
-# ======================================
-# Runtime configuration for performance testing environment (perf01).
-# Maps to backend staging environment settings.
+# =====================================
+# Runtime configuration for performance testing environments.
+# Maps to application settings for load/stress testing.
 
 # Environment variables for placeholder substitution
 env:

@@ -1,7 +1,7 @@
 # Test Environment Configuration
-# ================================
-# Runtime configuration for test environment (test01, uat01).
-# Maps to backend staging environment settings.
+# ==============================
+# Runtime configuration for test environments.
+# Maps to application settings for integration testing.
 
 # Environment variables for placeholder substitution
 env:

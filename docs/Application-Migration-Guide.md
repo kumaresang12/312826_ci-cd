@@ -172,6 +172,33 @@ env:
 
 **Add application-specific env vars** here if they differ per environment type (not per cluster). Values that differ per cluster should be in SSM.
 
+#### 1.3 Update Application Lists in CI-CD Workflows
+
+Add your application to the `application` input options in the following workflows within `312826_ci-cd`:
+
+| Workflow | Path |
+|---|---|
+| auto-deploy-from-app-build | `.github/workflows/auto-deploy-from-app-build.yml` |
+| build-and-deploy | `.github/workflows/build-and-deploy.yml` |
+| rollback | `.github/workflows/rollback.yml` |
+| deploy-application | `.github/workflows/deploy-application.yml` |
+
+In each workflow, locate the `workflow_dispatch.inputs.application.options` array and add your application name to the list:
+
+```yaml
+inputs:
+  application:
+    description: 'Application to deploy'
+    required: true
+    type: choice
+    options:
+      - canvas-backend
+      - canvas-web
+      - <your-app-name>    # Add your application here
+```
+
+This ensures your application appears in the GitHub Actions UI dropdown when triggering deployments manually.
+
 ---
 
 ### Step 2: Create the Build Workflow in the Application Repo

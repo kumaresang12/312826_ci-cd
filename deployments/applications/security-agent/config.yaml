@@ -10,7 +10,7 @@ kind: ApplicationConfig
 metadata:
   name: security-agent
   team: reinvention-ai
-  description: Security Agent validator for A2A communications using OpenGrep and MCP
+  description: Security Agent - A2A Validator with OpenGrep scanning and MCP integration
 
 # Default namespace (can be overridden per environment)
 namespace: marketplace
@@ -36,6 +36,9 @@ deployment:
   
   # Helm release name
   helmReleaseName: security-agent
+  
+  # Deployment resource name (for rollout status)
+  deploymentName: security-agent
 
 # Health check configuration
 health:
