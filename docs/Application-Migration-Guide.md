@@ -478,8 +478,8 @@ jobs:
       # skip-tests: false
       lint-paths: 'app tests'
       deployment-type: helm                     # <── KEY CHANGE: package as Helm chart
-      manifests-path: '../helmcharts/myapp-chart/'  # <── Relative to working-directory!
-      # deploy-values-path: '../deploy/'        # <── Relative to working-directory!
+      manifests-path: 'helmcharts/myapp-chart/'  # <── Relative to working-directory!
+      # deploy-values-path: 'deploy/'           # <── Relative to working-directory!
       # dockerfile: 'Dockerfile'
       version-override: ${{ inputs.version-override || github.event.client_payload.version || '' }}
       caller-ref: ${{ github.event.client_payload.ref || github.ref }}
