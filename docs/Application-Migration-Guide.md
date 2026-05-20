@@ -205,6 +205,18 @@ This ensures your application appears in the GitHub Actions UI dropdown when tri
 
 Replace the old workflow that calls `py-k8s-build-deploy.yml` or `py-helm-build-deploy.yml` with a new one that calls `py-build-publish.yml` (Python) or `pnpm-build-publish.yml` (Node.js/pnpm). The same `py-build-publish.yml` handles both Kustomize and Helm — the `deployment-type` input controls which packaging path is used.
 
+> **⚠️ Path Relativity Warning:**
+> 
+> The `manifests-path` and `deploy-values-path` inputs are **relative to `working-directory`**, not relative to the repo root.
+> 
+> | Repo structure | working-directory | manifests-path | Resolves to |
+> |---|---|---|---|
+> | `source/`, `helmcharts/chart/` | `source` | `../helmcharts/chart/` | `helmcharts/chart/` |
+> | `backend/`, `backend/k8s/` | `backend` | `k8s/` | `backend/k8s/` |
+> | `helm/`, `deploy/` (at root) | `.` | `helm/` | `helm/` |
+> 
+> **Common mistake:** Using `helm/` when `working-directory` is `source` — this resolves to `source/helm/` which doesn't exist. Use `../helm/` instead.
+
 #### 2.1 Python Applications (Kustomize)
 
 **Path:** `.github/workflows/build-<app-name>.yml`
@@ -248,8 +260,8 @@ jobs:
       # skip-tests: false
       lint-paths: 'src tests'
       # deployment-type: kustomize
-      # manifests-path: 'k8s/'
-      # deploy-values-path: 'deploy/'
+      # manifests-path: 'k8s/'                  # Relative to working-directory!
+      # deploy-values-path: 'deploy/'           # Relative to working-directory!
       # dockerfile: 'Dockerfile'
       version-override: ${{ inputs.version-override || github.event.client_payload.version || '' }}
       caller-ref: ${{ github.event.client_payload.ref || github.ref }}
@@ -305,8 +317,8 @@ jobs:
       # docker-build-args: |
       #   VITE_BASE_PATH=/riai/canvas-web
       # deployment-type: kustomize
-      # manifests-path: 'web/k8s/'              # Relative to working-dir
-      # deploy-values-path: 'web/deploy/'       # Relative to working-dir
+      # manifests-path: 'web/k8s/'              # Relative to working-directory!
+      # deploy-values-path: 'web/deploy/'       # Relative to working-directory!
       version-override: ${{ inputs.version-override || github.event.client_payload.version || '' }}
       caller-ref: ${{ github.event.client_payload.ref || github.ref }}
       caller-ref-name: ${{ github.event.client_payload.ref_name || github.ref_name }}
@@ -318,7 +330,9 @@ jobs:
 
 **Path:** `.github/workflows/build-<app-name>.yml`
 
-For Helm-based apps, the key difference is setting `deployment-type: helm` and pointing `manifests-path` to the Helm chart directory.
+For Helm-based apps, the key difference is setting `deployment-type: helm` and pointing `manifests-path` to the **existing** Helm chart directory.
+
+> **Important:** Preserve existing chart locations. If your chart is at `helmcharts/myapp-chart/`, use that path — do not create a new `helm/` directory.
 
 ```yaml
 name: Build <App Name>
@@ -359,8 +373,8 @@ jobs:
       # skip-tests: false
       lint-paths: 'app tests'
       deployment-type: helm                     # <── KEY CHANGE: package as Helm chart
-      manifests-path: 'helm/'                   # <── path to Chart.yaml directory
-      # deploy-values-path: 'deploy/'           # <── optional, for placeholder registry
+      manifests-path: '../helmcharts/myapp-chart/'  # <── Relative to working-directory!
+      # deploy-values-path: '../deploy/'        # <── Relative to working-directory!
       # dockerfile: 'Dockerfile'
       version-override: ${{ inputs.version-override || github.event.client_payload.version || '' }}
       caller-ref: ${{ github.event.client_payload.ref || github.ref }}
@@ -575,10 +589,20 @@ spec:
 
 For Helm-based applications, the chart structure stays standard. The deploy workflow packages the chart as a `.tgz`, then at deploy time resolves placeholders from `deploy/values.yaml` and passes them as a merged Helm values file.
 
-##### 3B.1 Target Directory Structure
+##### 3B.1 Helm Chart Location
+
+**Preserve existing chart locations.** If your application already has a Helm chart (e.g., at `helmcharts/<chart-name>/`), keep it there. The `manifests-path` input in the build workflow should point to the existing chart directory.
+
+Common existing patterns:
+- `helmcharts/<app>chart/` — e.g., `helmcharts/mcpscmchart/`
+- `helm/<app>/`
+- `charts/<app>/`
+- `deploy/helm/`
+
+**Only create a new directory** if the application doesn't have a Helm chart yet. In that case, use a consistent naming convention:
 
 ```
-<app-dir>/helm/
+<app-dir>/helmcharts/<app>chart/
 ├── Chart.yaml                  # Chart metadata (name, version, appVersion)
 ├── values.yaml                 # Default values (static, non-sensitive)
 ├── <app>-values.yaml           # Optional: static overrides (custom values file)
