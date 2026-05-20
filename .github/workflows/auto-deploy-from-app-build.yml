@@ -21,6 +21,7 @@ on:
         options:
           - canvas-web
           - canvas-backend
+          - scm-mcp
           - security-agent
           - golden-fastapi-template
           - ump-api
