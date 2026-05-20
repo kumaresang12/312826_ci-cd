@@ -31,6 +31,7 @@ on:
         options:
           - canvas-web
           - canvas-backend
+          - marketplace-ui
           - security-agent
           - scm-mcp
           - golden-fastapi-template
