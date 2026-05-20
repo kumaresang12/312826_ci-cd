@@ -1,7 +1,7 @@
 # Development Environment Configuration
 # ======================================
-# Runtime configuration for development environment (dev01).
-# Maps to backend environment settings for stable development.
+# Runtime configuration for development environments (dev01).
+# Maps to application settings for stable development.
 
 # Environment variables for placeholder substitution
 env:
