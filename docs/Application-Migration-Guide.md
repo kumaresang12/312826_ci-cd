@@ -203,11 +203,27 @@ This ensures your application appears in the GitHub Actions UI dropdown when tri
 
 ### Step 2: Create the Build Workflow in the Application Repo
 
-Replace the old workflow that calls `py-k8s-build-deploy.yml` or `py-helm-build-deploy.yml` with a new one that calls `py-build-publish.yml` (Python) or `pnpm-build-publish.yml` (Node.js/pnpm). The same `py-build-publish.yml` handles both Kustomize and Helm — the `deployment-type` input controls which packaging path is used.
+Replace the old workflow that calls `py-k8s-build-deploy.yml` or `py-helm-build-deploy.yml` with a new one that calls the appropriate reusable workflow:
+
+| Application Type | Reusable Workflow | Example Apps |
+|---|---|---|
+| Python (any deployment type) | `py-build-publish.yml` | canvas-backend, security-agent |
+| Node.js with pnpm | `pnpm-build-publish.yml` | canvas-web |
+| Node.js with npm | `npm-build-publish.yml` | marketplace-ui |
+
+The `deployment-type` input (`kustomize` or `helm`) controls which packaging path is used.
 
 > **⚠️ Path Relativity Warning:**
 > 
-> The `manifests-path` and `deploy-values-path` inputs are **relative to `working-directory`**, not relative to the repo root.
+> Path handling differs between pnpm and npm workflows:
+> 
+> | Workflow | `manifests-path` / `deploy-values-path` relative to |
+> |---|---|
+> | `pnpm-build-publish.yml` | `working-directory` |
+> | `npm-build-publish.yml` | **Repository root** |
+> | `py-build-publish.yml` | `working-directory` |
+> 
+> **Examples for pnpm (paths relative to working-directory):**
 > 
 > | Repo structure | working-directory | manifests-path | Resolves to |
 > |---|---|---|---|
@@ -215,7 +231,14 @@ Replace the old workflow that calls `py-k8s-build-deploy.yml` or `py-helm-build-
 > | `backend/`, `backend/k8s/` | `backend` | `k8s/` | `backend/k8s/` |
 > | `helm/`, `deploy/` (at root) | `.` | `helm/` | `helm/` |
 > 
-> **Common mistake:** Using `helm/` when `working-directory` is `source` — this resolves to `source/helm/` which doesn't exist. Use `../helm/` instead.
+> **Examples for npm (paths relative to repo root):**
+> 
+> | Repo structure | working-directory | manifests-path | Resolves to |
+> |---|---|---|---|
+> | `source/`, `helmcharts/chart/` | `source` | `helmcharts/chart/` | `helmcharts/chart/` |
+> | `deploy/` at root | `source` | `deploy` | `deploy/` |
+> 
+> **Common mistake (pnpm):** Using `helm/` when `working-directory` is `source` — this resolves to `source/helm/` which doesn't exist. Use `../helm/` instead.
 
 #### 2.1 Python Applications (Kustomize)
 
@@ -412,7 +435,7 @@ deploy-values-path: deploy
 
 **Path:** `.github/workflows/build-<app-name>.yml`
 
-For Helm-based apps, the key difference is setting `deployment-type: helm` and pointing `manifests-path` to the **existing** Helm chart directory.
+For Helm-based Python apps, the key difference is setting `deployment-type: helm` and pointing `manifests-path` to the **existing** Helm chart directory.
 
 > **Important:** Preserve existing chart locations. If your chart is at `helmcharts/myapp-chart/`, use that path — do not create a new `helm/` directory.
 
@@ -472,7 +495,7 @@ jobs:
 
 #### Key Differences from Old Workflow
 
-| Aspect | Old (py-k8s-build-deploy / py-helm-build-deploy) | New (py/pnpm-build-publish) |
+| Aspect | Old (py-k8s-build-deploy / py-helm-build-deploy) | New (py/pnpm/npm-build-publish) |
 |---|---|---|
 | **Triggers** | `workflow_dispatch` only (manual) | `push`, `pull_request`, `workflow_dispatch`, `repository_dispatch` |
 | **Environment input** | Required (selects target cluster) | Not needed (build is environment-agnostic) |
@@ -1216,6 +1239,40 @@ For each application, verify before starting:
 - Consider removing `imagePullSecrets` for the old Azure CR (`genai-cred`) since ECR uses IAM-based auth.
 - The `config.yaml` in `312826_ci-cd` should set `deployment.type: helm`.
 - Review the ConfigMap/Secret split: ensure `KEYCLOAK_CLIENT_SECRET` goes to `global.secrets` (K8s Secret), not `global.config` (ConfigMap).
+
+### marketplace-ui (312826_mkp-ui)
+
+| Property | Value |
+|---|---|
+| Working directory | `source` |
+| Reusable workflow | `npm-build-publish.yml` |
+| Deployment type | **Helm** |
+| ECR repository | `reinvention-ai/marketplace-ui` |
+| K8s namespace | `marketplace` |
+| Helm release name | `neumpui` |
+| Health endpoint | `/health` |
+| Port | 5001 |
+| Dockerfile | `servebuild/Dockerfile` (relative to working-dir) |
+| Docker context | `servebuild` |
+| Node version | 20 |
+| Package manager | npm (not pnpm) |
+| Build output | `servebuild/build/` (webpack outputs here) |
+| SSM params count | ~4 (HOST, KEYCLOAK_URL, KEYCLOAK_REALM, KEYCLOAK_CLIENT_ID) |
+| GitHub secrets count | ~7 (MYWD_IV, MYWD_KEY, CDN_URL, KEYCLOAK_IP_ALIAS, AUTH_BASE_PATH, KEYCLOAK_AUDIENCE_CLIENT_ID, CORS_ORIGINS) |
+| Helm chart path | `helmcharts/neumpuichart/` |
+| Custom values file | `helmcharts/neumpuichart/neumpui-values.yaml` |
+| Image values path | `global.marketplaceui.image` |
+| Old workflow | `py-helm-build-deploy.yml` (combined build+deploy) |
+
+**Migration specifics:**
+- Uses `npm-build-publish.yml` (not pnpm) — paths are relative to **repo root**, not working-directory.
+- Set `deployment-type: helm` and `manifests-path: helmcharts/neumpuichart` in the build workflow.
+- Create `deploy/values.yaml` at repo root combining 4 SSM params and 7 GitHub secrets.
+- The Dockerfile expects pre-built static files copied to `servebuild/build/` — use `build-output-path: servebuild/build`.
+- All secrets go to `global.config.*` in this chart (not separate `global.secrets`).
+- Static values in `neumpui-values.yaml` are packaged inside the chart.
+- Existing chart templates: deployment, service, configmap, ingress, hpa, approot-ingress.
+- The `config.yaml` in `312826_ci-cd` sets `deployment.type: helm`, `helmReleaseName: neumpui`.
 
 ---
 
