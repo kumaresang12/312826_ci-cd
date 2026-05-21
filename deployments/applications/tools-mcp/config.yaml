@@ -1,0 +1,56 @@
+# Application Deployment Configuration
+# =====================================
+# Tools MCP Server - Model Context Protocol server for AI tools
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: tools-mcp
+  team: reinvention-ai
+  description: Tools MCP Server - Model Context Protocol server for AI tools
+
+# Default namespace
+namespace: tools
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_Tools
+  path: "."
+  buildWorkflow: build-tools-mcp.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/tools-mcp-server
+
+# Deployment configuration
+deployment:
+  type: kustomize
+  manifestsPath: k8s/mcp/
+  deploymentName: tools-mcp-server
+
+# Health check configuration (TCP probe - MCP uses SSE/WebSocket)
+health:
+  endpoint: /
+  port: 8025
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# Scaling defaults
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+# Dependencies (tools-api should be deployed first as MCP depends on shared config)
+dependencies:
+  - tools-api
