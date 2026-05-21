@@ -25,6 +25,8 @@ on:
           - scm-mcp
           - security-agent
           - golden-fastapi-template
+          - tools-api
+          - tools-mcp
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
