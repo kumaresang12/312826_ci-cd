@@ -183,7 +183,7 @@ runs:
 
     - name: Configure AWS Credentials (OIDC)
       if: inputs.mode == 'oidc'
-      uses: aws-actions/configure-aws-credentials@v4
+      uses: aws-actions/configure-aws-credentials@v6
       with:
         role-to-assume: ${{ steps.resolve.outputs.role_arn }}
         role-session-name: ${{ steps.session.outputs.session_name }}
@@ -195,7 +195,7 @@ runs:
     # =========================================================================
     - name: Configure AWS Credentials (Static)
       if: inputs.mode == 'static'
-      uses: aws-actions/configure-aws-credentials@v4
+      uses: aws-actions/configure-aws-credentials@v6
       with:
         aws-access-key-id: ${{ inputs.access-key-id }}
         aws-secret-access-key: ${{ inputs.secret-access-key }}

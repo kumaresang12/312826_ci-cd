@@ -46,7 +46,7 @@ jobs:
     environment: ${{ inputs.environment }}
     steps:
       - name: Checkout 312826_ci-cd
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: AWS OIDC auth
         uses: ./.github/actions/aws-oidc-auth

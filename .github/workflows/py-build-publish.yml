@@ -235,7 +235,7 @@ jobs:
       is-release: ${{ steps.version.outputs.is-release }}
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -273,7 +273,7 @@ jobs:
     if: inputs.skip-tests == false
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Determine install method
         id: install-method
@@ -308,7 +308,7 @@ jobs:
 
       - name: Upload coverage artifact for failed test runs
         if: ${{ always() && failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: coverage-failed-test-run
           path: ${{ inputs.working-directory }}/coverage.xml
@@ -326,10 +326,10 @@ jobs:
       image-uri: ${{ steps.build-push.outputs.image-uri }}
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
           aws-region: ${{ env.AWS_REGION }}
@@ -369,7 +369,7 @@ jobs:
     if: always() && needs.version.result == 'success' && needs.build.result == 'success'
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Helm (if needed)
         if: inputs.deployment-type == 'helm'
@@ -482,7 +482,7 @@ jobs:
           cat artifact-manifest.json | jq .
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: build-artifacts
           path: |
@@ -507,13 +507,13 @@ jobs:
     
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           name: build-artifacts
           path: artifacts/
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-s3-write
           aws-region: ${{ env.AWS_REGION }}

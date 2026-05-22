@@ -94,7 +94,7 @@ jobs:
           echo "✅ Environment configuration valid"
 
       - name: Configure AWS credentials (Master account for S3)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
           aws-region: ${{ vars.AWS_MASTER_REGION }}
@@ -182,7 +182,7 @@ jobs:
     
     steps:
       - name: Configure AWS credentials (Master account for S3)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
           aws-region: ${{ vars.AWS_MASTER_REGION }}
@@ -226,7 +226,7 @@ jobs:
     
     steps:
       - name: Configure AWS credentials (Master account for S3)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
           aws-region: ${{ vars.AWS_MASTER_REGION }}

@@ -269,7 +269,7 @@ jobs:
     if: ${{ !inputs.skip-tests }}
     steps:
       - name: Checkout Calling Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Test & Lint (Reusable Action)
         uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@dev
@@ -343,7 +343,7 @@ jobs:
       ecr-registry: ${{ steps.build-push.outputs.ecr-registry }}
     steps:
       - name: Checkout Calling Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Configure AWS Credentials (OIDC)
         uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
@@ -415,7 +415,7 @@ jobs:
       result: ${{ steps.helm-deploy.outputs.result }}
     steps:
       - name: Checkout Calling Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Compute effective Helm paths
         id: helm-paths
@@ -558,7 +558,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@0.35.0
