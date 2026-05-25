@@ -119,7 +119,7 @@ jobs:
       result: ${{ steps.sync.outcome }}
     steps:
       - name: Checkout Calling Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Configure AWS Credentials (OIDC)
         uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev

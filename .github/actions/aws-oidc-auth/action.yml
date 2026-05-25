@@ -131,7 +131,7 @@ runs:
     # Step 3: Configure AWS Credentials via OIDC
     # =========================================================================
     - name: Configure AWS Credentials
-      uses: aws-actions/configure-aws-credentials@v4
+      uses: aws-actions/configure-aws-credentials@v6
       with:
         role-to-assume: ${{ steps.derive-arn.outputs.role_arn }}
         role-session-name: ${{ steps.session.outputs.session_name }}

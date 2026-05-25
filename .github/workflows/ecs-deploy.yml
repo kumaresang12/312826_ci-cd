@@ -75,7 +75,7 @@ jobs:
       health_check_path: ${{ steps.extract.outputs.health_check_path }}
     steps:
       - name: Checkout ci-cd
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Validate deploy config
         id: validate
@@ -114,7 +114,7 @@ jobs:
       assets_sha: ${{ steps.assets-info.outputs.sha }}
     steps:
       - name: Checkout 312826_assets @ ${{ inputs.assets_ref }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: Accenture-NEU/312826_assets
           ref: ${{ inputs.assets_ref }}
@@ -130,7 +130,7 @@ jobs:
           echo "Resolved assets SHA: $SHA"
 
       - name: Checkout 312826_ci-cd (for composite actions)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           path: ci-cd
 
@@ -176,7 +176,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build image (save to tar, no push)
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v6
         with:
           context: assets/${{ steps.image.outputs.context }}
           file: assets/${{ steps.image.outputs.dockerfile }}
@@ -188,7 +188,7 @@ jobs:
           provenance: false
 
       - name: Upload image tar artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: image-tar-${{ github.run_id }}
           path: ${{ runner.temp }}/image.tar
@@ -207,10 +207,10 @@ jobs:
       image-digest: ${{ steps.push.outputs.image-digest }}
     steps:
       - name: Checkout 312826_ci-cd
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Download image tar artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: image-tar-${{ github.run_id }}
           path: ${{ runner.temp }}
@@ -245,7 +245,7 @@ jobs:
     environment: ${{ inputs.environment }}
     steps:
       - name: Checkout 312826_ci-cd
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: AWS OIDC auth
         uses: ./.github/actions/aws-oidc-auth
@@ -263,7 +263,7 @@ jobs:
 
       - name: Create GitHub deployment
         id: deployment
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         # Pass dispatch inputs via env so untrusted values (notably the
         # free-form assets_ref) never become part of the JS source — they
         # arrive at runtime as strings via process.env.
@@ -342,7 +342,7 @@ jobs:
 
       - name: Upload task-def artifact (dry-run)
         if: inputs.dry_run == true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: task-def-dry-run
           path: ${{ steps.render.outputs.task-def-path }}
@@ -365,7 +365,7 @@ jobs:
 
       - name: Update deployment status (success)
         if: success() && steps.deployment.outputs.id
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -387,7 +387,7 @@ jobs:
 
       - name: Update deployment status (failure)
         if: failure() && steps.deployment.outputs.id
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
         with:

@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Test & Lint (Reusable Action)
         uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@dev
         with:

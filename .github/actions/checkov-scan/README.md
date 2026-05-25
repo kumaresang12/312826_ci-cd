@@ -44,7 +44,7 @@ A reusable GitHub Action for running Checkov security and compliance scans on In
 
 ```yaml
 - name: Checkout code
-  uses: actions/checkout@v4
+  uses: actions/checkout@v6
 
 - name: Run Checkov Scan
   uses: ./.github/actions/checkov-scan
@@ -86,7 +86,7 @@ jobs:
   scan-terraform:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ./.github/actions/checkov-scan
         with:
           directory: 'terraform'
@@ -95,7 +95,7 @@ jobs:
   scan-kubernetes:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ./.github/actions/checkov-scan
         with:
           directory: 'k8s'
