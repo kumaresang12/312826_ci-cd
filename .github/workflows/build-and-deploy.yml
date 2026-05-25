@@ -197,7 +197,7 @@ jobs:
 
       - name: Trigger build workflow
         id: trigger
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
           script: |
@@ -276,7 +276,7 @@ jobs:
 
       - name: Wait for build to complete
         id: wait-build
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
           script: |

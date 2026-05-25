@@ -64,7 +64,7 @@ jobs:
 
       - name: Create GitHub deployment
         id: deployment
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           ENVIRONMENT: ${{ inputs.environment }}
           USER_SLUG: ${{ inputs.user }}
@@ -96,7 +96,7 @@ jobs:
 
       - name: Deployment status (success)
         if: success() && steps.deployment.outputs.id
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
         with:
@@ -112,7 +112,7 @@ jobs:
 
       - name: Deployment status (failure)
         if: failure() && steps.deployment.outputs.id
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           DEPLOYMENT_ID: ${{ steps.deployment.outputs.id }}
         with:
