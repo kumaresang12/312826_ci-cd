@@ -29,6 +29,9 @@ on:
         options:
           - canvas-web
           - canvas-backend
+          - control-tower
+          - enterprise-memory
+          - integration-hub
           - marketplace-ui
           - scm-mcp
           - security-agent
