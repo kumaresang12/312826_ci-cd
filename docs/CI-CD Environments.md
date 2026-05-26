@@ -58,7 +58,7 @@ This document provides a detailed view of all deployment environments, their cur
 | `train`     | Staging     | Training Environment               | https://train.riai-le.accenture.com             | 🟡 In Setup   | `production`  | `219024422597` | `STAGING`     | ❌           | ❌                 |
 | `sbeng01`    | Sandbox    | Canvas                             | https://engg01.riai-le.accenture.com            | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `sbeng10`    | Sandbox    | Integration Hub                    | https://engg10.riai-le.accenture.com            | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `sbeng20`    | Sandbox    | Enterprice Memory                  | https://engg20.riai-le.accenture.com            | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `sbeng20`    | Sandbox    | Enterprise Memory                  | https://engg20.riai-le.accenture.com            | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `sbeng30`    | Sandbox    | Tools & Control Tower              | https://engg30.riai-le.accenture.com            | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 
 
