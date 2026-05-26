@@ -49,6 +49,19 @@ $ErrorActionPreference = "Stop"
 # Default repository list
 # -----------------------------------------------------------------------------
 $defaultRepos = @(
+    "312826_Control-Tower"
+    "312826_Enterprise-Memory"
+    "312826_Integration-Hub"
+    "312826_Connectors"
+    "312826_notifications-lib"
+    "312826_Construct_VSCode"
+    "312826_assets"
+    "312826_sre-sec-and-gov-control-plane-api"
+    "312826_OPA"
+    "312826_sre-sec-and-gov-control-plane-audit-consumer"
+    "312826_sre-sec-and-gov-control-plane-otel-consumer"
+    "312826_architecture_blueprints"
+    "312826_Canvas-Agents"
     "312826_ci-cd"
     "312826_mkp-ui"
     "312826_mkp-api"
@@ -66,18 +79,6 @@ $defaultRepos = @(
     "312826_mkp-responsible-ai"
     "312826_Tools"
     "312826_Canvas"
-    "312826_Control-Tower"
-    "312826_Enterprise-Memory"
-    "312826_Integration-Hub"
-    "312826_Connectors"
-    "312826_notifications-lib"
-    "312826_Construct_VSCode"
-    "312826_assets"
-    "312826_sre-sec-and-gov-control-plane-api"
-    "312826_OPA"
-    "312826_sre-sec-and-gov-control-plane-audit-consumer"
-    "312826_sre-sec-and-gov-control-plane-otel-consumer"
-    "312826_architecture_blueprints"
 )
 
 if (-not $RepoNames) {
@@ -93,6 +94,19 @@ $RepoNames = $RepoNames | ForEach-Object {
 # Environment definitions (from CI-CD Environments.md)
 # -----------------------------------------------------------------------------
 $environments = @(
+    @{ Name = "demo01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
+    @{ Name = "demo02";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
+    @{ Name = "uat01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
+    @{ Name = "perf01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
+    @{ Name = "sec01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
+    @{ Name = "dev01";    AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
+    @{ Name = "test01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
+    @{ Name = "devops11"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops15"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops16"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops17"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops18"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "devops19"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng10"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng20"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
