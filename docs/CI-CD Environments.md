@@ -2,7 +2,7 @@
 
 This document provides a detailed view of all deployment environments, their current status, AWS account information, configuration, and near-future targets.
 
-> **Last Updated:** March 2026
+> **Last Updated:** May 2026
 
 ---
 
