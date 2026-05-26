@@ -9,4 +9,3 @@ env:
   ENVIRONMENT: prod
   # Logging and debug settings
   LOG_LEVEL: WARN
-  APP_DEBUG: "false"

@@ -9,4 +9,3 @@ env:
   ENVIRONMENT: staging
   # Logging and debug settings
   LOG_LEVEL: DEBUG
-  APP_DEBUG: "false"
