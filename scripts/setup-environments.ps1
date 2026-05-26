@@ -96,17 +96,21 @@ $RepoNames = $RepoNames | ForEach-Object {
 $environments = @(
     @{ Name = "demo01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
     @{ Name = "demo02";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
+    @{ Name = "demo03";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
+    @{ Name = "train";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "uat01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
     @{ Name = "perf01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
     @{ Name = "sec01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
     @{ Name = "dev01";    AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
     @{ Name = "test01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
+    @{ Name = "umpdev01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
     @{ Name = "devops11"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "devops15"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "devops16"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "devops17"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "devops18"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "devops19"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "umpdev01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng10"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng20"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
