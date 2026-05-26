@@ -9,3 +9,4 @@ env:
   ENVIRONMENT: dev
   # Logging and debug settings
   LOG_LEVEL: DEBUG
+  APP_DEBUG: "true"
