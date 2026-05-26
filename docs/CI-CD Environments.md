@@ -46,7 +46,7 @@ This document provides a detailed view of all deployment environments, their cur
 | `perf01`    | Staging     | Performance testing                | https://perf01.riai-le.accenture.com            | 🟢 In Use     | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `dev01`     | Development | Active development integration     | https://dev01.riai-le.accenture.com             | 🟢 In Use     | `development` | `952787156724` | `DEV&TEST`    | ✅           | ❌                 |
 | `test01`    | Development | Automated integration testing      | https://test01.riai-le.accenture.com            | 🟢 Available  | `test`        | `952787156724` | `DEV&TEST`    | ✅ (on PR)   | ❌                 |
-| `devops11`  | Sandbox     | PE-devops Team        | https://devops11.riai-le.accenture.com          | 🟢 In Use     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `devops11`  | Sandbox     | PE-devops Team | https://devops11.riai-le.accenture.com          | 🟢 In Use     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops14`  | Sandbox     | IaC Test Sandbox 1                 | https://devops14.riai-le.accenture.com          | 🟡 In Setup   | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops15`  | Sandbox     | IaC Test Sandbox 2 - partly deleted | https://devops15.riai-le.accenture.com          | 🟡 In Setup   | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops16`  | Sandbox     | IaC Test Sandbox 3 - ?              | https://devops16.riai-le.accenture.com          | 🟢 In Use     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
