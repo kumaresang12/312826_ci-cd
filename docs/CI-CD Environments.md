@@ -56,10 +56,10 @@ This document provides a detailed view of all deployment environments, their cur
 | `umpsbx01`  | Sandbox     | Sandbox environment for UMP        | https://umpsbx01.riai-le.accenture.com          | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `umpdev01`  | Development | QA and test environment for UMP    | https://umpdev01.riai-le.accenture.com          | 🟢 Available  | `development` | `952787156724` | `DEV&TEST`    | ✅           | ❌                 |
 | `train`     | Staging     | Training Environment               | https://train.riai-le.accenture.com             | 🟡 In Setup   | `production`  | `219024422597` | `STAGING`     | ❌           | ❌                 |
-| `sbeng01`   | Sandbox     | Canvas                             | https://sbengg01.riai-le.accenture.com          | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `sbeng10`   | Sandbox     | Integration Hub                    | https://sbengg10.riai-le.accenture.com          | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `sbeng20`   | Sandbox     | Enterprise Memory                  | https://sbengg20.riai-le.accenture.com          | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `sbeng30`   | Sandbox     | Tools & Control Tower              | https://sbengg30.riai-le.accenture.com          | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `sbeng01`   | Sandbox     | Canvas                             | https://sbeng01.riai-le.accenture.com           | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `sbeng10`   | Sandbox     | Integration Hub                    | https://sbeng10.riai-le.accenture.com           | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `sbeng20`   | Sandbox     | Enterprise Memory                  | https://sbeng20.riai-le.accenture.com           | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `sbeng30`   | Sandbox     | Tools & Control Tower              | https://sbeng30.riai-le.accenture.com           | 🔵 Planned    | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 
 > The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
 
