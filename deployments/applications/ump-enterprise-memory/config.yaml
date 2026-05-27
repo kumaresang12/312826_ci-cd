@@ -65,7 +65,7 @@ scaling:
 allowedEnvironments:
   - umpsbx01
   - umpdev01
-  - umpdem01   # planned
+  # - umpdem01   # planned
 
 # Dependencies (other applications that must be deployed first)
 dependencies: []
