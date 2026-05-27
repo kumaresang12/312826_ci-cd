@@ -35,6 +35,7 @@ on:
           - canvas-backend
           - canvas-collab
           - control-tower
+          - databasemcp 
           - enterprise-memory
           - integration-hub
           - marketplace-ui
