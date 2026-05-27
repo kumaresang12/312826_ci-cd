@@ -60,5 +60,11 @@ scaling:
   minReplicas: 2
   maxReplicas: 10
 
+# Allowed environments (if set, deployment is rejected for any other environment)
+allowedEnvironments:
+  - umpsbx01
+  - umpdev01
+  - umpdem01   # planned
+
 # Dependencies (other applications that must be deployed first)
 dependencies: []

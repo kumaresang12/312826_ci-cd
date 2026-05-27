@@ -46,6 +46,7 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
+          - ump-enterprise-memory
       
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
@@ -189,6 +190,22 @@ jobs:
           fi
           
           echo "✅ Found application config: $CONFIG_PATH"
+
+      - name: Validate environment is allowed for application
+        run: |
+          CONFIG_PATH="deployments/applications/${{ inputs.application }}/config.yaml"
+          ALLOWED_COUNT=$(yq eval '.allowedEnvironments | length' "$CONFIG_PATH")
+
+          if [ "$ALLOWED_COUNT" -gt 0 ]; then
+            MATCH=$(yq eval '.allowedEnvironments[]' "$CONFIG_PATH" | grep -Fx "${{ inputs.environment }}" || true)
+            if [ -z "$MATCH" ]; then
+              ALLOWED_LIST=$(yq eval '.allowedEnvironments[] | select(. != "umpdem01")' "$CONFIG_PATH" | tr '\n' ' ' | sed 's/ $//')
+              echo "::error::Application '${{ inputs.application }}' cannot be deployed to '${{ inputs.environment }}'."
+              echo "::error::Allowed environments: ${ALLOWED_LIST}"
+              exit 1
+            fi
+            echo "✅ Environment '${{ inputs.environment }}' is allowed for '${{ inputs.application }}'"
+          fi
 
       - name: Load application configuration
         id: config
