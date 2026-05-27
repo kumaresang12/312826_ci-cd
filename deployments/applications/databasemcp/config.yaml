@@ -1,0 +1,51 @@
+# Application Deployment Configuration
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: databasemcp
+  team: reinvention-ai
+  description: Marketplace Database MCP Server
+
+# Default Kubernetes namespace
+namespace: marketplace
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_mkp-databasemcp
+  path: databasemcp
+  buildWorkflow: build-databasemcp.yml
+
+# Docker image
+image:
+  repository: reinvention-ai/database-mcp
+
+# Deployment configuration
+deployment:
+  type: helm
+  manifestsPath: helmchart/
+  helmReleaseName: databasemcp
+  deploymentName: databasemcp-mcp-server
+
+# Health check
+health:
+  endpoint: /dbmcp
+  port: 8020
+  timeout: 30s
+
+# Resource defaults
+resources:
+  requests:
+    cpu: 50m
+    memory: 250Mi
+  limits:
+    cpu: 100m
+    memory: 500Mi
+
+# Scaling defaults
+scaling:
+  minReplicas: 1
+  maxReplicas: 3
+
+# Dependencies
+dependencies: []
