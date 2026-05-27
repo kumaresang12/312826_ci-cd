@@ -1,6 +1,6 @@
 # Performance Environment Configuration
 # ======================================
-# Runtime configuration for performance testing environment (perf01).
+# Runtime configuration for performance testing environments (no UMP performance environment currently defined).
 
 env:
   ENVIRONMENT: staging

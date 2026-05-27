@@ -1,6 +1,6 @@
 # Sandbox Environment Configuration
 # ==================================
-# Runtime configuration for sandbox environments (devops11, devops15, devops16).
+# Runtime configuration for sandbox environments (umpsbx01).
 
 env:
   ENVIRONMENT: dev

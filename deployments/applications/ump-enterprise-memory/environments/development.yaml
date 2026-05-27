@@ -1,6 +1,6 @@
 # Development Environment Configuration
 # ======================================
-# Runtime configuration for development environment (dev01).
+# Runtime configuration for development environment (umpdev01).
 
 env:
   ENVIRONMENT: dev
