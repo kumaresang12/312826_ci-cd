@@ -194,12 +194,12 @@ jobs:
       - name: Validate environment is allowed for application
         run: |
           CONFIG_PATH="deployments/applications/${{ inputs.application }}/config.yaml"
-          ALLOWED_COUNT=$(yq eval '.allowedEnvironments | length' "$CONFIG_PATH")
+          ALLOWED_COUNT=$(yq eval '(.allowedEnvironments // []) | length' "$CONFIG_PATH")
 
           if [ "$ALLOWED_COUNT" -gt 0 ]; then
-            MATCH=$(yq eval '.allowedEnvironments[]' "$CONFIG_PATH" | grep -Fx "${{ inputs.environment }}" || true)
+            MATCH=$(yq eval '(.allowedEnvironments // [])[]' "$CONFIG_PATH" | grep -Fx "${{ inputs.environment }}" || true)
             if [ -z "$MATCH" ]; then
-              ALLOWED_LIST=$(yq eval '.allowedEnvironments[] | select(. != "umpdem01")' "$CONFIG_PATH" | tr '\n' ' ' | sed 's/ $//')
+              ALLOWED_LIST=$(yq eval '(.allowedEnvironments // [])[]' "$CONFIG_PATH" | tr '\n' ' ' | sed 's/ $//')
               echo "::error::Application '${{ inputs.application }}' cannot be deployed to '${{ inputs.environment }}'."
               echo "::error::Allowed environments: ${ALLOWED_LIST}"
               exit 1
