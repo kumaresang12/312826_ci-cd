@@ -34,6 +34,7 @@ on:
           - canvas-web
           - canvas-backend
           - canvas-collab
+          - construct-asl
           - control-tower
           - enterprise-memory
           - integration-hub
