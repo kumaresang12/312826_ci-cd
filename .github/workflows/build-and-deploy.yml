@@ -30,8 +30,8 @@ on:
           - canvas-web
           - canvas-backend
           - canvas-collab
-          - control-tower
           - construct-asl
+          - control-tower
           - enterprise-memory
           - integration-hub
           - marketplace-ui

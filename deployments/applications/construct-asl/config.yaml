@@ -1,6 +1,6 @@
 # Application Deployment Configuration
 # =====================================
-# This file defines how the canvas-asl application should be deployed.
+# This file defines how the construct-asl application should be deployed.
 # Environment-specific values are in the environments/ subdirectory.
 
 apiVersion: riai.accenture.com/v1
