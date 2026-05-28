@@ -29,6 +29,7 @@ on:
         options:
           - canvas-web
           - canvas-backend
+          - canvas-asl
           - marketplace-ui
           - scm-mcp
           - security-agent

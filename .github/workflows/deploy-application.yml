@@ -33,6 +33,7 @@ on:
         options:
           - canvas-web
           - canvas-backend
+          - canvas-asl
           - marketplace-ui
           - security-agent
           - scm-mcp

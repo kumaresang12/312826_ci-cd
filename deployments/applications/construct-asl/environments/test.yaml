@@ -1,0 +1,13 @@
+# Test Environment Configuration
+# ===============================
+# Runtime configuration for test environments.
+# Resource limits and scaling are defined in k8s/overlays/test/
+# Maps to APP_ENVIRONMENT=staging in the application
+
+# Environment variables for placeholder substitution
+env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: staging
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"
