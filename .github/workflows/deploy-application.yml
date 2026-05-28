@@ -33,7 +33,11 @@ on:
         options:
           - canvas-web
           - canvas-backend
-          - canvas-asl
+          - canvas-collab
+          - construct-asl
+          - control-tower
+          - enterprise-memory
+          - integration-hub
           - marketplace-ui
           - security-agent
           - scm-mcp
@@ -43,6 +47,7 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
+          - ump-enterprise-memory
       
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
@@ -102,12 +107,57 @@ env:
 
 jobs:
   # ============================================
+  # JOB: VALIDATE TARGET ENVIRONMENT
+  # ============================================
+  validate-target-environment:
+    name: Validate Target Environment
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+          yq --version
+
+      - name: Verify application config exists
+        run: |
+          CONFIG_PATH="deployments/applications/${{ inputs.application }}/config.yaml"
+
+          if [ ! -f "$CONFIG_PATH" ]; then
+            echo "::error::Application config not found: $CONFIG_PATH"
+            echo "::error::Please create the application configuration first"
+            exit 1
+          fi
+
+          echo "✅ Found application config: $CONFIG_PATH"
+
+      - name: Validate environment is allowed for application
+        run: |
+          CONFIG_PATH="deployments/applications/${{ inputs.application }}/config.yaml"
+          ALLOWED_COUNT=$(yq eval '(.allowedEnvironments // []) | length' "$CONFIG_PATH")
+
+          if [ "$ALLOWED_COUNT" -gt 0 ]; then
+            MATCH=$(yq eval '(.allowedEnvironments // [])[]' "$CONFIG_PATH" | grep -Fx "${{ inputs.environment }}" || true)
+            if [ -z "$MATCH" ]; then
+              ALLOWED_LIST=$(yq eval '(.allowedEnvironments // [])[]' "$CONFIG_PATH" | tr '\n' ' ' | sed 's/ $//')
+              echo "::error::Application '${{ inputs.application }}' cannot be deployed to '${{ inputs.environment }}'."
+              echo "::error::Allowed environments: ${ALLOWED_LIST}"
+              exit 1
+            fi
+            echo "✅ Environment '${{ inputs.environment }}' is allowed for '${{ inputs.application }}'"
+          fi
+
+  # ============================================
   # JOB: PROMOTE ARTIFACT
   # ============================================
   # Ensures the artifact image is available in the target account's ECR.
   # If already present (same digest), this is a no-op.
   promote:
     name: Promote Artifact
+    needs: validate-target-environment
     uses: ./.github/workflows/promote-artifact.yml
     with:
       application: ${{ inputs.application }}
@@ -174,18 +224,6 @@ jobs:
               exit 1
               ;;
           esac
-
-      - name: Verify application config exists
-        run: |
-          CONFIG_PATH="deployments/applications/${{ inputs.application }}/config.yaml"
-          
-          if [ ! -f "$CONFIG_PATH" ]; then
-            echo "::error::Application config not found: $CONFIG_PATH"
-            echo "::error::Please create the application configuration first"
-            exit 1
-          fi
-          
-          echo "✅ Found application config: $CONFIG_PATH"
 
       - name: Load application configuration
         id: config

@@ -29,7 +29,11 @@ on:
         options:
           - canvas-web
           - canvas-backend
-          - canvas-asl
+          - canvas-collab
+          - control-tower
+          - construct-asl
+          - enterprise-memory
+          - integration-hub
           - marketplace-ui
           - scm-mcp
           - security-agent
@@ -39,6 +43,7 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
+          - ump-enterprise-memory
       
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'

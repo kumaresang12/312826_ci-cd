@@ -21,7 +21,11 @@ on:
         options:
           - canvas-web
           - canvas-backend
-          - canvas-asl
+          - canvas-collab
+          - construct-asl
+          - control-tower
+          - enterprise-memory
+          - integration-hub
           - marketplace-ui
           - scm-mcp
           - security-agent
@@ -31,6 +35,7 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
+          - ump-enterprise-memory
       version:
         description: 'Version to deploy (e.g., sha-abc1234 or v1.2.3)'
         required: true
@@ -42,6 +47,7 @@ on:
         options:
           - test01
           - dev01
+          - umpdev01
       source-repository:
         description: 'Source repository (audit only)'
         required: false
@@ -93,8 +99,8 @@ jobs:
             exit 1
           fi
 
-          if [ "$ENVIRONMENT" != "test01" ] && [ "$ENVIRONMENT" != "dev01" ]; then
-            echo "::error::Invalid environment '$ENVIRONMENT'. Allowed values: test01, dev01"
+          if [ "$ENVIRONMENT" != "test01" ] && [ "$ENVIRONMENT" != "dev01" ] && [ "$ENVIRONMENT" != "umpdev01" ]; then
+            echo "::error::Invalid environment '$ENVIRONMENT'. Allowed values: test01, dev01, umpdev01"
             exit 1
           fi
 
