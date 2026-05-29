@@ -36,6 +36,7 @@ on:
           - canvas-collab
           - construct-asl
           - control-tower
+          - databasemcp
           - enterprise-memory
           - integration-hub
           - marketplace-ui
