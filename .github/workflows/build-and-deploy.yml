@@ -35,6 +35,7 @@ on:
           - enterprise-memory
           - integration-hub
           - marketplace-ui
+          - responsible-ai
           - scm-mcp
           - security-agent
           - golden-fastapi-template
