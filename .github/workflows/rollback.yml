@@ -29,6 +29,7 @@ on:
         required: true
         type: choice
         options:
+          - a2avalidator
           - canvas-web
           - canvas-backend
           - canvas-collab
