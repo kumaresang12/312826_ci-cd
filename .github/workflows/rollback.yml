@@ -38,6 +38,7 @@ on:
           - enterprise-memory
           - integration-hub
           - marketplace-ui
+          - mkp-mcp 
           - responsible-ai
           - security-agent
           - scm-mcp
