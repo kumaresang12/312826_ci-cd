@@ -1,0 +1,9 @@
+# Production Environment Configuration
+# ======================================
+# Runtime configuration for production environments.
+
+# Environment variables for placeholder substitution
+env:
+  ENVIRONMENT: prod
+  LOG_LEVEL: WARN
+  APP_DEBUG: "false"

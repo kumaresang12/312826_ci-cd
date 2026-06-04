@@ -1,0 +1,9 @@
+# Test Environment Configuration
+# ================================
+# Runtime configuration for test/QA environments.
+
+# Environment variables for placeholder substitution
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"

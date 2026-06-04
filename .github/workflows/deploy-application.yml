@@ -45,6 +45,7 @@ on:
           - integration-hub
           - lang_translation_agent
           - marketplace-ui
+          - mkp-api
           - mkp-mcp
           - objectstoremcp
           - responsible-ai

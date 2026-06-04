@@ -33,6 +33,7 @@ on:
           - imagegenerator-agent
           - lang_translation_agent
           - marketplace-ui
+          - mkp-api
           - mkp-mcp
           - objectstoremcp
           - responsible-ai
