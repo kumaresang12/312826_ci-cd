@@ -32,6 +32,7 @@ on:
           - canvas-backend
           - canvas-collab
           - control-tower
+          - compliance-generation
           - databasemcp
           - enterprise-memory
           - integration-hub
