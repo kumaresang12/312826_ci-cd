@@ -31,7 +31,7 @@ on:
           - helmgenerator-agent
           - integration-hub
           - imagegenerator-agent
-          - lang_translation_agent
+          - lang-translation-agent
           - marketplace-ui
           - mkp-api
           - neumpmcp

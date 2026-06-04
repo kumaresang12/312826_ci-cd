@@ -3,7 +3,7 @@ apiVersion: riai.accenture.com/v1
 kind: ApplicationConfig
 
 metadata:
-  name: lang_translation_agent
+  name: lang-translation-agent
   team: reinvention-ai
   description: Language Translation Agent service for the marketplace platform
 
@@ -24,7 +24,7 @@ image:
 deployment:
   type: helm
   manifestsPath: helmcharts/agentcharts/
-  deploymentName: lang_translation_agent
+  deploymentName: lang-translation-agent
   helmReleaseName: language-translation-agent
 
 # Health check
