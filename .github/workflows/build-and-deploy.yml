@@ -39,6 +39,7 @@ on:
           - mkp-mcp 
           - responsible-ai
           - scm-mcp
+          - secretstoremcp 
           - security-agent
           - golden-fastapi-template
           - tools-api
