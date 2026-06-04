@@ -34,11 +34,11 @@ on:
           - lang_translation_agent
           - marketplace-ui
           - mkp-api
-          - mkp-mcp
+          - neumpmcp
           - objectstoremcp
           - responsible-ai
           - scm-mcp
-          - secretstoremcp
+          - secretstore-mcp
           - security-agent
           - golden-fastapi-template
           - tools-api
@@ -46,7 +46,7 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
-          - vectormcp
+          - milvus-mcp
            
       version:
         description: 'Version to deploy (e.g., sha-abc1234 or v1.2.3)'

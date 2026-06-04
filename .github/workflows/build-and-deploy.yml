@@ -42,11 +42,11 @@ on:
           - lang_translation_agent
           - marketplace-ui
           - mkp-api
-          - mkp-mcp
+          - neumpmcp
           - objectstoremcp
           - responsible-ai
           - scm-mcp
-          - secretstoremcp
+          - secretstore-mcp
           - security-agent
           - golden-fastapi-template
           - tools-api
@@ -54,7 +54,7 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
-          - vectormcp
+          - milvus-mcp
            
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'
