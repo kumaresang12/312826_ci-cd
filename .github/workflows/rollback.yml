@@ -38,18 +38,19 @@ on:
           - enterprise-memory
           - integration-hub
           - marketplace-ui
-          - mkp-mcp 
+          - mkp-mcp
+          - objectstoremcp
           - responsible-ai
           - security-agent
           - scm-mcp
-          - secretstoremcp 
+          - secretstoremcp
           - golden-fastapi-template
           - tools-api
           - tools-mcp
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
-          - vectormcp 
+          - vectormcp
       
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'

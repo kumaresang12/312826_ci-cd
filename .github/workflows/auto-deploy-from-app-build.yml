@@ -29,9 +29,10 @@ on:
           - integration-hub
           - marketplace-ui
           - mkp-mcp
+          - objectstoremcp
           - responsible-ai
           - scm-mcp
-          - secretstoremcp 
+          - secretstoremcp
           - security-agent
           - golden-fastapi-template
           - tools-api

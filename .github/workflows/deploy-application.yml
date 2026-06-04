@@ -40,8 +40,9 @@ on:
           - enterprise-memory
           - integration-hub
           - marketplace-ui
-          - mkp-mcp 
-          - responsible-ai 
+          - mkp-mcp
+          - objectstoremcp
+          - responsible-ai
           - security-agent
           - scm-mcp
           - secretstoremcp
