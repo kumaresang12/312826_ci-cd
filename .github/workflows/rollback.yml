@@ -41,6 +41,7 @@ on:
           - helmgenerator-agent
           - integration-hub
           - imagegenerator-agent 
+          - lang_translation_agent
           - marketplace-ui
           - mkp-mcp
           - objectstoremcp
