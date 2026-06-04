@@ -1,0 +1,8 @@
+# Test Environment Configuration
+# ================================
+# Target: test/QA cluster
+
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"

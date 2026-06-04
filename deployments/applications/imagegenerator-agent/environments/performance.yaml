@@ -1,0 +1,8 @@
+# Performance Environment Configuration
+# =======================================
+# Target: performance/load-test cluster
+
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: INFO
+  APP_DEBUG: "false"

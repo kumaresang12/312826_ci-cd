@@ -30,6 +30,7 @@ on:
           - enterprise-memory
           - helmgenerator-agent
           - integration-hub
+          - imagegenerator-agent
           - marketplace-ui
           - mkp-mcp
           - objectstoremcp

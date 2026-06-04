@@ -37,6 +37,7 @@ on:
           - databasemcp
           - enterprise-memory
           - helmgenerator-agent
+          - imagegenerator-agent
           - integration-hub
           - marketplace-ui
           - mkp-mcp
