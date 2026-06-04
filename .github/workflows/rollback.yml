@@ -34,6 +34,7 @@ on:
           - canvas-backend
           - canvas-collab
           - control-tower
+          - code-structure
           - compliance-generation 
           - databasemcp
           - enterprise-memory

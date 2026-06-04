@@ -1,0 +1,12 @@
+# Development Environment Configuration
+# ======================================
+# Runtime configuration for development environments.
+# Maps to application settings for active development.
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: dev
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"

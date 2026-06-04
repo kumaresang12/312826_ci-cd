@@ -1,0 +1,67 @@
+# Application Deployment Configuration
+# =====================================
+# Code Structure Agent - A2A agent for automated code structure analysis
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: code-structure
+  team: reinvention-ai
+  description: Code Structure Agent - A2A agent for automated code structure analysis
+
+# Default namespace (can be overridden per environment)
+namespace: marketplace
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_mkp-code-structure
+  path: .
+  buildWorkflow: ci-cd.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/codestructure-agent
+  # Tag is set during deployment based on version
+
+# Deployment configuration
+deployment:
+  # Type: kustomize, helm, or raw
+  type: helm
+
+  # Path to Helm chart in the artifact (relative to extracted artifact)
+  manifestsPath: helm/
+
+  # Helm release name
+  helmReleaseName: codestructure
+
+  # Deployment resource name (for rollout status)
+  deploymentName: code-structure
+
+# Health check configuration
+health:
+  # Endpoint to check after deployment
+  endpoint: /.well-known/agent.json
+  # Port to check
+  port: 8001
+  # Timeout for health check
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 2000m
+    memory: 2000Mi
+  limits:
+    cpu: 4000m
+    memory: 4000Mi
+
+# Scaling defaults
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []

@@ -1,0 +1,12 @@
+# Test Environment Configuration
+# ================================
+# Runtime configuration for test environments.
+# Maps to application settings for integration and QA testing.
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: staging
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"
