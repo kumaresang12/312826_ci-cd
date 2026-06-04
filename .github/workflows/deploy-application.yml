@@ -50,7 +50,8 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
-      
+          - vectormcp
+           
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
         required: true

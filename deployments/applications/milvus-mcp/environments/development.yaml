@@ -1,0 +1,8 @@
+# Development Environment Configuration
+# ========================================
+# Runtime configuration for development environments.
+
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"

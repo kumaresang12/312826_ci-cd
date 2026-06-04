@@ -46,7 +46,8 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
-      
+          - vectormcp
+           
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'
         required: false

@@ -48,6 +48,7 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
+          - vectormcp 
       
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'
