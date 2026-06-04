@@ -35,9 +35,10 @@ on:
           - canvas-collab
           - control-tower
           - code-structure
-          - compliance-generation 
+          - compliance-generation
           - databasemcp
           - enterprise-memory
+          - helmgenerator-agent
           - integration-hub
           - marketplace-ui
           - mkp-mcp

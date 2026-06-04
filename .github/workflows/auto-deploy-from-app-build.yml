@@ -28,6 +28,7 @@ on:
           - compliance-generation
           - databasemcp
           - enterprise-memory
+          - helmgenerator-agent
           - integration-hub
           - marketplace-ui
           - mkp-mcp
