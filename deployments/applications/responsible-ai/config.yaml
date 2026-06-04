@@ -4,7 +4,7 @@ kind: ApplicationConfig
 metadata:
   name: responsible-ai
   team: reinvention-ai
-  description: MKP Responsible AI Agent — Helm-based Python service
+  description: MKP Responsible AI Agent - Helm-based Python service
 
 namespace: marketplace
 
