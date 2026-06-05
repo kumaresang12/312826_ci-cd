@@ -45,6 +45,7 @@ on:
           - ump-canvas-web
           - ump-canvas-backend
           - ump-enterprise-memory
+          - ih-agents
       
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'

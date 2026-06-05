@@ -1,0 +1,30 @@
+# Test Environment Configuration
+# ==============================
+# Runtime configuration for test environment (uat01).
+# User acceptance testing with production-like settings.
+
+# ECS service configuration
+ecs:
+  desiredCount: 2
+  # S3 bucket for builder/deployer artifacts
+  artifactBucket: riai-uat01-builder-agent-artifacts
+
+# Model configuration per template type
+templates:
+  standard:
+    MODEL_ID_STANDARD: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS_STANDARD: "8192"
+  builder:
+    MODEL_ID_BUILDER: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    MAX_TOKENS_BUILDER: "16384"
+    BUILD_MAX_TOKENS: "65536"
+    BEDROCK_CONNECT_TIMEOUT: "10"
+    BEDROCK_READ_TIMEOUT: "600"
+
+# Environment variables for all agents
+env:
+  LOG_LEVEL: INFO
+  GITLAB_ENABLED: "true"
+  GITLAB_URL: https://gitlab.com
+  OUTPUT_FORMAT: md
+  BEDROCK_AUTH_MODE: role

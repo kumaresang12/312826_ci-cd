@@ -1,0 +1,65 @@
+# Application Deployment Configuration
+# =====================================
+# IH-Agents - Integration Hub AI Agents (ECS multi-service deployment)
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: ih-agents
+  team: reinvention-ai
+  description: Integration Hub AI Agents - Multi-agent ECS deployment with 9 specialized agent types
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_Integration-Hub-Agents
+  path: rein_ai_agents/multi_agent
+  buildWorkflow: multi_agent.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/ih-agents-ecs
+
+# ECS deployment configuration
+deployment:
+  type: ecs
+  
+  # ECS-specific settings
+  ecs:
+    # Cluster name pattern - {env} is replaced with environment name
+    clusterNamePattern: "{env}-ih-agents"
+    containerPort: 8000
+    
+    # Naming patterns (derived from environment)
+    taskRolePattern: "{env}-ih-agents-task-role"
+    executionRolePattern: "{env}-ih-agents-execution-role"
+    securityGroupPattern: "{env}-riai-ecs-agent-sg"
+    albNamePattern: "{env}-ih-agents-alb"
+
+# Health check configuration (ECS target group health check)
+health:
+  endpoint: /health
+  port: 8000
+  interval: 30
+  timeout: 5
+  healthyThreshold: 2
+  unhealthyThreshold: 3
+
+# Resource defaults
+resources:
+  cpu: "4096"
+  memory: "8192"
+
+# Allowed environments (comment out to allow all)
+# allowedEnvironments:
+#   - devops11
+#   - devops15
+#   - dev01
+#   - demo01
+#   - demo02
+#   - uat01
+#   - perf01
+#   - train
+#   - prod01

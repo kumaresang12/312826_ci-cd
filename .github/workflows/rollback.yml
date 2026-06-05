@@ -47,6 +47,7 @@ on:
           - ump-canvas-web
           - ump-canvas-backend
           - ump-enterprise-memory
+          - ih-agents
       
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'

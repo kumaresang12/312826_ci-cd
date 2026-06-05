@@ -49,6 +49,7 @@ on:
           - ump-canvas-web
           - ump-canvas-backend
           - ump-enterprise-memory
+          - ih-agents
       
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
@@ -913,16 +914,513 @@ jobs:
           aws_region: ${{ vars.AWS_REGION }}
 
   # ============================================
+  # JOB: DEPLOY (ECS)
+  # ============================================
+  deploy-ecs:
+    name: Deploy (ECS)
+    runs-on: ubuntu-latest
+    needs: prepare
+    if: needs.prepare.outputs.deployment-type == 'ecs'
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+          yq --version
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: deployment-artifacts
+          path: artifact/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Resolve infrastructure values
+        id: infra
+        run: |
+          ENV="${{ inputs.environment }}"
+          ACCOUNT_ID="${{ vars.AWS_ACCOUNT_ID }}"
+          REGION="${{ vars.AWS_REGION }}"
+          
+          echo "Resolving infrastructure for environment: $ENV"
+          
+          # Derived from naming conventions
+          CLUSTER="${ENV}-ih-agents"
+          TASK_ROLE="arn:aws:iam::${ACCOUNT_ID}:role/${ENV}-ih-agents-task-role"
+          EXEC_ROLE="arn:aws:iam::${ACCOUNT_ID}:role/${ENV}-ih-agents-execution-role"
+          
+          echo "cluster=${CLUSTER}" >> $GITHUB_OUTPUT
+          echo "task-role-arn=${TASK_ROLE}" >> $GITHUB_OUTPUT
+          echo "execution-role-arn=${EXEC_ROLE}" >> $GITHUB_OUTPUT
+          
+          # SSM lookup for network resources
+          echo "Fetching network configuration from SSM..."
+          SUBNETS=$(aws ssm get-parameter --name "/${ENV}/riai/network/eks_subnet_ids" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$SUBNETS" ]; then
+            echo "::error::Failed to get subnets from SSM parameter /${ENV}/riai/network/eks_subnet_ids"
+            exit 1
+          fi
+          echo "private-subnets=${SUBNETS}" >> $GITHUB_OUTPUT
+          
+          VPC_ID=$(aws ssm get-parameter --name "/${ENV}/riai/network/vpc_id" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$VPC_ID" ]; then
+            echo "::error::Failed to get VPC ID from SSM parameter /${ENV}/riai/network/vpc_id"
+            exit 1
+          fi
+          echo "vpc-id=${VPC_ID}" >> $GITHUB_OUTPUT
+          
+          # Security group lookup by name
+          SG_NAME="${ENV}-riai-ecs-agent-sg"
+          SG_ID=$(aws ec2 describe-security-groups \
+            --filters "Name=group-name,Values=${SG_NAME}" \
+            --query "SecurityGroups[0].GroupId" --output text 2>/dev/null || echo "None")
+          
+          if [ "$SG_ID" = "None" ] || [ -z "$SG_ID" ]; then
+            echo "::error::Security group ${SG_NAME} not found"
+            exit 1
+          fi
+          echo "security-group-id=${SG_ID}" >> $GITHUB_OUTPUT
+          
+          # ALB lookup by name
+          ALB_NAME="${ENV}-ih-agents-alb"
+          ALB_ARN=$(aws elbv2 describe-load-balancers --names "${ALB_NAME}" \
+            --query "LoadBalancers[0].LoadBalancerArn" --output text 2>/dev/null || echo "None")
+          
+          if [ "$ALB_ARN" = "None" ] || [ -z "$ALB_ARN" ]; then
+            echo "::error::ALB ${ALB_NAME} not found"
+            exit 1
+          fi
+          echo "alb-arn=${ALB_ARN}" >> $GITHUB_OUTPUT
+          
+          # Listener lookup (port 80)
+          LISTENER_ARN=$(aws elbv2 describe-listeners --load-balancer-arn "$ALB_ARN" \
+            --query "Listeners[?Port==\`80\`].ListenerArn | [0]" --output text 2>/dev/null || echo "None")
+          
+          if [ "$LISTENER_ARN" = "None" ] || [ -z "$LISTENER_ARN" ]; then
+            echo "::error::HTTP listener (port 80) not found for ALB ${ALB_NAME}"
+            exit 1
+          fi
+          echo "listener-arn=${LISTENER_ARN}" >> $GITHUB_OUTPUT
+          
+          echo ""
+          echo "✅ Infrastructure values resolved:"
+          echo "  Cluster: ${CLUSTER}"
+          echo "  VPC: ${VPC_ID}"
+          echo "  Subnets: ${SUBNETS}"
+          echo "  Security Group: ${SG_ID}"
+          echo "  ALB: ${ALB_NAME}"
+          echo "  Listener: ${LISTENER_ARN}"
+
+      - name: Load environment configuration
+        id: env-config
+        run: |
+          APP="${{ inputs.application }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          
+          CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          if [ ! -f "$CONFIG" ]; then
+            echo "::error::Environment config not found: $CONFIG"
+            exit 1
+          fi
+          
+          echo "Loading environment config: $CONFIG"
+          
+          # Extract desired count
+          DESIRED_COUNT=$(yq eval '.ecs.desiredCount // 2' "$CONFIG")
+          echo "desired-count=${DESIRED_COUNT}" >> $GITHUB_OUTPUT
+          
+          # Extract artifact bucket for builder agents
+          ARTIFACT_BUCKET=$(yq eval '.ecs.artifactBucket // ""' "$CONFIG")
+          echo "artifact-bucket=${ARTIFACT_BUCKET}" >> $GITHUB_OUTPUT
+          
+          # Export template configs as JSON for later use
+          yq eval '.templates' "$CONFIG" -o=json > /tmp/template-config.json
+          
+          # Export env vars
+          yq eval '.env // {}' "$CONFIG" -o=json > /tmp/env-config.json
+          
+          echo "✅ Environment configuration loaded"
+          echo "  Desired Count: ${DESIRED_COUNT}"
+          echo "  Artifact Bucket: ${ARTIFACT_BUCKET}"
+
+      - name: Deploy ECS agents
+        env:
+          CLUSTER: ${{ steps.infra.outputs.cluster }}
+          TASK_ROLE_ARN: ${{ steps.infra.outputs.task-role-arn }}
+          EXECUTION_ROLE_ARN: ${{ steps.infra.outputs.execution-role-arn }}
+          SUBNETS: ${{ steps.infra.outputs.private-subnets }}
+          SECURITY_GROUP: ${{ steps.infra.outputs.security-group-id }}
+          ALB_ARN: ${{ steps.infra.outputs.alb-arn }}
+          LISTENER_ARN: ${{ steps.infra.outputs.listener-arn }}
+          VPC_ID: ${{ steps.infra.outputs.vpc-id }}
+          DESIRED_COUNT: ${{ steps.env-config.outputs.desired-count }}
+          ARTIFACT_BUCKET: ${{ steps.env-config.outputs.artifact-bucket }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          IMAGE_TAG: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -e
+          
+          ENV="${{ inputs.environment }}"
+          ECR_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/reinvention-ai/ih-agents-ecs:${IMAGE_TAG}"
+          
+          echo "============================================"
+          echo "ECS Deployment Configuration"
+          echo "============================================"
+          echo "Environment: $ENV"
+          echo "Cluster: $CLUSTER"
+          echo "Image: $ECR_IMAGE"
+          echo "Desired Count: $DESIRED_COUNT"
+          echo "Dry Run: $DRY_RUN"
+          echo ""
+          
+          # Parse agents from ecs-config.yaml
+          if [ ! -f "artifact/ecs-config.yaml" ]; then
+            echo "::error::ecs-config.yaml not found in artifacts"
+            exit 1
+          fi
+          
+          # Get task defaults
+          TASK_CPU=$(yq eval '.taskDefaults.cpu // "4096"' artifact/ecs-config.yaml)
+          TASK_MEMORY=$(yq eval '.taskDefaults.memory // "8192"' artifact/ecs-config.yaml)
+          CONTAINER_PORT=$(yq eval '.taskDefaults.containerPort // 8000' artifact/ecs-config.yaml)
+          UVICORN_WORKERS=$(yq eval '.taskDefaults.uvicornWorkers // "9"' artifact/ecs-config.yaml)
+          
+          # Health check config
+          HEALTH_PATH=$(yq eval '.routing.healthCheckPath // "/health"' artifact/ecs-config.yaml)
+          HEALTH_INTERVAL=$(yq eval '.routing.healthCheckInterval // 30' artifact/ecs-config.yaml)
+          HEALTH_TIMEOUT=$(yq eval '.routing.healthCheckTimeout // 5' artifact/ecs-config.yaml)
+          
+          echo "Task Defaults: CPU=${TASK_CPU}, Memory=${TASK_MEMORY}, Port=${CONTAINER_PORT}"
+          echo ""
+          
+          # Process each agent
+          AGENT_COUNT=$(yq eval '.agents | length' artifact/ecs-config.yaml)
+          echo "Deploying ${AGENT_COUNT} agents..."
+          echo ""
+          
+          for i in $(seq 0 $((AGENT_COUNT - 1))); do
+            NAME=$(yq eval ".agents[$i].name" artifact/ecs-config.yaml)
+            PRIORITY=$(yq eval ".agents[$i].priority" artifact/ecs-config.yaml)
+            TEMPLATE=$(yq eval ".agents[$i].template" artifact/ecs-config.yaml)
+            
+            echo "=========================================="
+            echo "Agent: $NAME (priority: $PRIORITY, template: $TEMPLATE)"
+            echo "=========================================="
+            
+            # Target group name (max 32 chars)
+            TG_NAME="${ENV}-ih-$(echo $NAME | tr -d '-')"
+            TG_NAME="${TG_NAME:0:32}"
+            
+            # Task definition family
+            TASK_FAMILY="${ENV}-ih-agent-${NAME}"
+            
+            # Service name
+            SERVICE_NAME="${ENV}-ih-agent-${NAME}-service"
+            
+            # Log group
+            LOG_GROUP="/ecs/${CLUSTER}/${NAME}"
+            
+            # --- 1. Ensure Target Group exists ---
+            echo "  Checking target group: $TG_NAME"
+            TG_ARN=$(aws elbv2 describe-target-groups --names "$TG_NAME" \
+              --query "TargetGroups[0].TargetGroupArn" --output text 2>/dev/null || echo "None")
+            
+            if [ "$TG_ARN" = "None" ] || [ -z "$TG_ARN" ]; then
+              echo "  Creating target group: $TG_NAME"
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY-RUN] Would create target group"
+                TG_ARN="arn:aws:elasticloadbalancing:${AWS_REGION}:${AWS_ACCOUNT_ID}:targetgroup/${TG_NAME}/dry-run"
+              else
+                TG_ARN=$(aws elbv2 create-target-group \
+                  --name "$TG_NAME" \
+                  --protocol HTTP \
+                  --port "$CONTAINER_PORT" \
+                  --vpc-id "$VPC_ID" \
+                  --target-type ip \
+                  --health-check-path "$HEALTH_PATH" \
+                  --health-check-interval-seconds "$HEALTH_INTERVAL" \
+                  --health-check-timeout-seconds "$HEALTH_TIMEOUT" \
+                  --healthy-threshold-count 2 \
+                  --unhealthy-threshold-count 3 \
+                  --query "TargetGroups[0].TargetGroupArn" --output text)
+              fi
+            fi
+            echo "  Target Group ARN: $TG_ARN"
+            
+            # --- 2. Ensure Listener Rule exists ---
+            PATH_PATTERN="/riai/agent/${NAME}/*"
+            echo "  Checking listener rule for: $PATH_PATTERN"
+            
+            RULE_ARN=$(aws elbv2 describe-rules --listener-arn "$LISTENER_ARN" \
+              --query "Rules[?Conditions[?Values[?contains(@, '${PATH_PATTERN}')]]].RuleArn | [0]" \
+              --output text 2>/dev/null || echo "None")
+            
+            if [ "$RULE_ARN" = "None" ] || [ -z "$RULE_ARN" ]; then
+              echo "  Creating listener rule for $PATH_PATTERN (priority: $PRIORITY)"
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY-RUN] Would create listener rule"
+              else
+                aws elbv2 create-rule \
+                  --listener-arn "$LISTENER_ARN" \
+                  --priority "$PRIORITY" \
+                  --conditions "Field=path-pattern,Values=${PATH_PATTERN}" \
+                  --actions "Type=forward,TargetGroupArn=${TG_ARN}" > /dev/null
+              fi
+            else
+              echo "  Listener rule exists: $RULE_ARN"
+            fi
+            
+            # --- 3. Ensure CloudWatch Log Group exists ---
+            if [ "$DRY_RUN" != "true" ]; then
+              aws logs create-log-group --log-group-name "$LOG_GROUP" 2>/dev/null || true
+            fi
+            
+            # --- 4. Build Task Definition ---
+            echo "  Building task definition: $TASK_FAMILY"
+            
+            # Get template-specific environment variables
+            if [ "$TEMPLATE" = "builder" ]; then
+              MODEL_ID=$(jq -r '.builder.MODEL_ID_BUILDER // "us.anthropic.claude-sonnet-4-5-20250929-v1:0"' /tmp/template-config.json)
+              MAX_TOKENS=$(jq -r '.builder.MAX_TOKENS_BUILDER // "16384"' /tmp/template-config.json)
+              BUILD_MAX_TOKENS=$(jq -r '.builder.BUILD_MAX_TOKENS // "65536"' /tmp/template-config.json)
+              BEDROCK_CONNECT_TIMEOUT=$(jq -r '.builder.BEDROCK_CONNECT_TIMEOUT // "10"' /tmp/template-config.json)
+              BEDROCK_READ_TIMEOUT=$(jq -r '.builder.BEDROCK_READ_TIMEOUT // "600"' /tmp/template-config.json)
+            else
+              MODEL_ID=$(jq -r '.standard.MODEL_ID_STANDARD // "us.anthropic.claude-haiku-4-5-20251001-v1:0"' /tmp/template-config.json)
+              MAX_TOKENS=$(jq -r '.standard.MAX_TOKENS_STANDARD // "8192"' /tmp/template-config.json)
+            fi
+            
+            # Common environment variables
+            LOG_LEVEL=$(jq -r '.LOG_LEVEL // "INFO"' /tmp/env-config.json)
+            GITLAB_ENABLED=$(jq -r '.GITLAB_ENABLED // "true"' /tmp/env-config.json)
+            GITLAB_URL=$(jq -r '.GITLAB_URL // "https://gitlab.com"' /tmp/env-config.json)
+            
+            # Build container environment array
+            ENV_VARS="[
+              {\"name\": \"MODEL_ID\", \"value\": \"${MODEL_ID}\"},
+              {\"name\": \"AWS_REGION\", \"value\": \"${AWS_REGION}\"},
+              {\"name\": \"OUTPUT_FORMAT\", \"value\": \"md\"},
+              {\"name\": \"AGENT_SKILLS_PATH\", \"value\": \"./skills/agents\"},
+              {\"name\": \"AGENT_TYPE\", \"value\": \"${NAME}\"},
+              {\"name\": \"UVICORN_LOG_LEVEL\", \"value\": \"info\"},
+              {\"name\": \"MAX_TOKENS\", \"value\": \"${MAX_TOKENS}\"},
+              {\"name\": \"BEDROCK_AUTH_MODE\", \"value\": \"role\"},
+              {\"name\": \"LOG_LEVEL\", \"value\": \"${LOG_LEVEL}\"}
+            ]"
+            
+            # Add builder-specific env vars
+            if [ "$TEMPLATE" = "builder" ]; then
+              BUILDER_VARS="[
+                {\"name\": \"BEDROCK_CONNECT_TIMEOUT\", \"value\": \"${BEDROCK_CONNECT_TIMEOUT}\"},
+                {\"name\": \"BEDROCK_READ_TIMEOUT\", \"value\": \"${BEDROCK_READ_TIMEOUT}\"},
+                {\"name\": \"BUILD_MAX_TOKENS\", \"value\": \"${BUILD_MAX_TOKENS}\"},
+                {\"name\": \"S3_BUCKET_NAME\", \"value\": \"${ARTIFACT_BUCKET}\"},
+                {\"name\": \"S3_BUILDS_PREFIX\", \"value\": \"builds\"},
+                {\"name\": \"BUILDS_BASE_DIR\", \"value\": \"/tmp/builds\"},
+                {\"name\": \"DEPLOY_TARGET\", \"value\": \"lambda\"},
+                {\"name\": \"GITLAB_ENABLED\", \"value\": \"${GITLAB_ENABLED}\"},
+                {\"name\": \"GITLAB_URL\", \"value\": \"${GITLAB_URL}\"}
+              ]"
+              ENV_VARS=$(echo "$ENV_VARS" | jq ". + $BUILDER_VARS")
+            fi
+            
+            # Build secrets array for GITLAB_PAT (only for builder template)
+            SECRETS="[]"
+            if [ "$TEMPLATE" = "builder" ]; then
+              SECRET_ARN="arn:aws:secretsmanager:${AWS_REGION}:${AWS_ACCOUNT_ID}:secret:${ENV}-ih-agents/gitlab-pat"
+              SECRETS="[{\"name\": \"GITLAB_PAT\", \"valueFrom\": \"${SECRET_ARN}\"}]"
+            fi
+            
+            # Create task definition JSON
+            cat > /tmp/task-def-${NAME}.json << TASKDEF
+            {
+              "family": "${TASK_FAMILY}",
+              "taskRoleArn": "${TASK_ROLE_ARN}",
+              "executionRoleArn": "${EXECUTION_ROLE_ARN}",
+              "networkMode": "awsvpc",
+              "requiresCompatibilities": ["FARGATE"],
+              "cpu": "${TASK_CPU}",
+              "memory": "${TASK_MEMORY}",
+              "containerDefinitions": [
+                {
+                  "name": "agent",
+                  "image": "${ECR_IMAGE}",
+                  "cpu": 0,
+                  "essential": true,
+                  "portMappings": [
+                    {
+                      "containerPort": ${CONTAINER_PORT},
+                      "hostPort": ${CONTAINER_PORT},
+                      "protocol": "tcp"
+                    }
+                  ],
+                  "command": [
+                    "uvicorn",
+                    "app:app",
+                    "--host", "0.0.0.0",
+                    "--port", "${CONTAINER_PORT}",
+                    "--workers", "${UVICORN_WORKERS}"
+                  ],
+                  "environment": ${ENV_VARS},
+                  "secrets": ${SECRETS},
+                  "logConfiguration": {
+                    "logDriver": "awslogs",
+                    "options": {
+                      "awslogs-group": "${LOG_GROUP}",
+                      "awslogs-region": "${AWS_REGION}",
+                      "awslogs-stream-prefix": "ecs",
+                      "awslogs-create-group": "true"
+                    }
+                  }
+                }
+              ]
+            }
+            TASKDEF
+            
+            # --- 5. Register Task Definition ---
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "  [DRY-RUN] Would register task definition"
+              echo "  Task definition JSON:"
+              cat /tmp/task-def-${NAME}.json | jq .
+              TASK_DEF_ARN="arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:task-definition/${TASK_FAMILY}:dry-run"
+            else
+              TASK_DEF_ARN=$(aws ecs register-task-definition \
+                --cli-input-json file:///tmp/task-def-${NAME}.json \
+                --query "taskDefinition.taskDefinitionArn" --output text)
+            fi
+            echo "  Task Definition: $TASK_DEF_ARN"
+            
+            # --- 6. Update/Create Service ---
+            echo "  Checking service: $SERVICE_NAME"
+            SERVICE_STATUS=$(aws ecs describe-services --cluster "$CLUSTER" \
+              --services "$SERVICE_NAME" \
+              --query "services[0].status" --output text 2>/dev/null || echo "MISSING")
+            
+            if [ "$SERVICE_STATUS" = "ACTIVE" ]; then
+              echo "  Updating existing service..."
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY-RUN] Would update service with new task definition"
+              else
+                aws ecs update-service \
+                  --cluster "$CLUSTER" \
+                  --service "$SERVICE_NAME" \
+                  --task-definition "$TASK_DEF_ARN" \
+                  --desired-count "$DESIRED_COUNT" \
+                  --force-new-deployment > /dev/null
+              fi
+            else
+              echo "  Creating new service..."
+              # Convert comma-separated subnets to JSON array
+              SUBNET_ARRAY=$(echo "$SUBNETS" | tr ',' '\n' | jq -R . | jq -s .)
+              
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY-RUN] Would create service"
+              else
+                aws ecs create-service \
+                  --cluster "$CLUSTER" \
+                  --service-name "$SERVICE_NAME" \
+                  --task-definition "$TASK_DEF_ARN" \
+                  --desired-count "$DESIRED_COUNT" \
+                  --launch-type FARGATE \
+                  --network-configuration "awsvpcConfiguration={subnets=${SUBNET_ARRAY},securityGroups=[\"${SECURITY_GROUP}\"],assignPublicIp=DISABLED}" \
+                  --load-balancers "targetGroupArn=${TG_ARN},containerName=agent,containerPort=${CONTAINER_PORT}" \
+                  --deployment-configuration "deploymentCircuitBreaker={enable=true,rollback=true},maximumPercent=200,minimumHealthyPercent=100" \
+                  --enable-ecs-managed-tags \
+                  --propagate-tags TASK_DEFINITION > /dev/null
+              fi
+            fi
+            
+            echo "  ✅ Agent $NAME deployed"
+            echo ""
+          done
+          
+          echo "============================================"
+          echo "All agents deployed successfully!"
+          echo "============================================"
+
+      - name: Wait for services to stabilize
+        if: inputs.dry-run == false
+        env:
+          CLUSTER: ${{ steps.infra.outputs.cluster }}
+        run: |
+          ENV="${{ inputs.environment }}"
+          
+          echo "Waiting for ECS services to stabilize..."
+          
+          # Get all service names from ecs-config.yaml
+          SERVICES=""
+          AGENT_COUNT=$(yq eval '.agents | length' artifact/ecs-config.yaml)
+          
+          for i in $(seq 0 $((AGENT_COUNT - 1))); do
+            NAME=$(yq eval ".agents[$i].name" artifact/ecs-config.yaml)
+            SERVICE_NAME="${ENV}-ih-agent-${NAME}-service"
+            SERVICES="$SERVICES $SERVICE_NAME"
+          done
+          
+          echo "Services to wait for: $SERVICES"
+          
+          # Wait for all services to stabilize (timeout: 10 minutes)
+          aws ecs wait services-stable \
+            --cluster "$CLUSTER" \
+            --services $SERVICES || {
+              echo "::warning::Some services may not have stabilized within timeout"
+              echo "Checking service status..."
+              for SVC in $SERVICES; do
+                STATUS=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SVC" \
+                  --query "services[0].deployments[0].rolloutState" --output text 2>/dev/null || echo "UNKNOWN")
+                echo "  $SVC: $STATUS"
+              done
+            }
+          
+          echo "✅ ECS services deployment complete"
+
+      - name: Verify deployment
+        if: inputs.dry-run == false
+        env:
+          CLUSTER: ${{ steps.infra.outputs.cluster }}
+        run: |
+          ENV="${{ inputs.environment }}"
+          
+          echo "============================================"
+          echo "Deployment Verification"
+          echo "============================================"
+          echo ""
+          
+          echo "ECS Services Status:"
+          aws ecs list-services --cluster "$CLUSTER" --output table
+          
+          echo ""
+          echo "Running Tasks:"
+          aws ecs list-tasks --cluster "$CLUSTER" --desired-status RUNNING \
+            --query "taskArns" --output table
+
+  # ============================================
   # JOB: UPDATE STATE
   # ============================================
   update-state:
     name: Update Deployment State
     runs-on: ubuntu-latest
-    needs: [prepare, deploy-kustomize, deploy-helm]
+    needs: [prepare, deploy-kustomize, deploy-helm, deploy-ecs]
     if: |
       always() && 
       inputs.dry-run == false && 
-      (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success')
+      (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success' || needs.deploy-ecs.result == 'success')
     environment: ${{ inputs.environment }}
     
     steps:
@@ -984,7 +1482,7 @@ jobs:
   summary:
     name: Deployment Summary
     runs-on: ubuntu-latest
-    needs: [prepare, deploy-kustomize, deploy-helm, update-state]
+    needs: [prepare, deploy-kustomize, deploy-helm, deploy-ecs, update-state]
     if: always()
     environment: ${{ inputs.environment }}
     
