@@ -116,7 +116,7 @@ $environments = @(
     @{ Name = "sbeng20"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng30"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "adobe"; AwsAccountId = "557629718895";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
-    @{ Name = "umpdemo"; AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" } 
+    @{ Name = "umpdemo"; AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
 )
 
 # -----------------------------------------------------------------------------
