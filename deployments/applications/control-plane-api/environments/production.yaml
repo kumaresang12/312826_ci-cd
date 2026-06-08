@@ -1,0 +1,13 @@
+# Production Environment Configuration
+# =====================================
+# Runtime configuration for production environments (demo01, demo02).
+# Resource limits and scaling are sourced from SSM parameters per environment.
+# Maps to APP_ENVIRONMENT=prod in the application
+
+# Environment variables for placeholder substitution
+env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: prod
+  # Logging and debug settings
+  LOG_LEVEL: WARN
+  APP_DEBUG: "false"

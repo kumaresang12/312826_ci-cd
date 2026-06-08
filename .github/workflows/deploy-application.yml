@@ -62,6 +62,7 @@ on:
           - ump-canvas-backend
           - milvus-mcp
           - ump-enterprise-memory
+          - control-plane-api
       
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'

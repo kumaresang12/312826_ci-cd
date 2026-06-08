@@ -1,0 +1,13 @@
+# Test Environment Configuration
+# ===============================
+# Runtime configuration for test environments (test01).
+# Resource limits and scaling are sourced from SSM parameters per environment.
+# Maps to APP_ENVIRONMENT=staging in the application
+
+# Environment variables for placeholder substitution
+env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: staging
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"

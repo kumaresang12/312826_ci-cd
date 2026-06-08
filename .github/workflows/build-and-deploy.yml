@@ -58,6 +58,8 @@ on:
           - ump-canvas-backend
           - milvus-mcp
           - ump-enterprise-memory
+          - control-plane-api
+
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'
         required: false

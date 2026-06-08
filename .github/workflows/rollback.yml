@@ -60,6 +60,7 @@ on:
           - ump-canvas-backend
           - milvus-mcp
           - ump-enterprise-memory
+          - control-plane-api
       
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'
