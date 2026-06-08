@@ -631,7 +631,7 @@ jobs:
 
           # Quote array-like env var values (e.g., CORS_ORIGINS: ["url1","url2"])
           # These are valid JSON arrays that YAML interprets as arrays, but K8s env vars must be strings
-          sed -i -E 's/^(        value: )(\[.+\])$/\1"\2"/g' "${OUTPUT_FILE}"
+          sed -i -E "s/^(        value: )(\[.+\])$/\1'\2'/g" "${OUTPUT_FILE}"
 
           echo "Rendered manifests:"
           cat "${OUTPUT_FILE}"
