@@ -111,11 +111,14 @@ $environments = @(
     @{ Name = "devops18"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "devops19"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "umpsbx01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
-    # @{ Name = "umpdem01"; AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }  # Planned - UMP demo environment
     @{ Name = "sbeng01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng10"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng20"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng30"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "sbeng41"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "sbeng42"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "adobe"; AwsAccountId = "557629718895";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
+    @{ Name = "umpdemo"; AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
 )
 
 # -----------------------------------------------------------------------------
