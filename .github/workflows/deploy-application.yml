@@ -1250,7 +1250,7 @@ jobs:
           set -e
           
           ENV="${{ inputs.environment }}"
-          ECR_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/reinvention-ai/ih-agents-ecs:${IMAGE_TAG}"
+          ECR_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${{ needs.prepare.outputs.image-repository }}:${IMAGE_TAG}"
           
           echo "============================================"
           echo "ECS Deployment Configuration"
