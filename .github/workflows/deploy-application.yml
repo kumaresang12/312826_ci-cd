@@ -1116,8 +1116,7 @@ jobs:
                 value="${line#*=}"
                 if echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
                   echo "${key}=${value}" >> "$GITHUB_ENV"
-                  echo "  Exported: ${key}=${value}"
-                fi
+                  echo "  Exported: ${key}"
               fi
             done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
             
