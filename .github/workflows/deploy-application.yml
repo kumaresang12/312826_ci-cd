@@ -1143,8 +1143,11 @@ jobs:
             exit 0
           fi
           
-          # Get all placeholder keys
+          # Get all placeholder keys (try both .values and .placeholders for compatibility)
           PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          if [ -z "$PLACEHOLDERS" ]; then
+            PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          fi
           
           if [ -z "$PLACEHOLDERS" ]; then
             echo "ℹ️ No placeholders defined in deploy-values.yaml"
@@ -1160,7 +1163,8 @@ jobs:
           
           # Process each placeholder
           for KEY in $PLACEHOLDERS; do
-            SOURCE=$(yq eval ".values.\"${KEY}\"" "$VALUES_FILE")
+            # Try .values first, then .placeholders for compatibility
+            SOURCE=$(yq eval ".values.\"${KEY}\" // .placeholders.\"${KEY}\"" "$VALUES_FILE")
             echo "  Processing: ${KEY} (source: ${SOURCE})"
             
             # Parse source type and path (handle ?default=value suffix)
