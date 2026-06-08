@@ -980,11 +980,15 @@ jobs:
           
           echo "Resolving infrastructure for environment: $ENV"
           
-          # Derived from naming conventions
-          CLUSTER="${ENV}-ih-agents"
-          TASK_ROLE="arn:aws:iam::${ACCOUNT_ID}:role/${ENV}-ih-agents-task-role"
-          EXEC_ROLE="arn:aws:iam::${ACCOUNT_ID}:role/${ENV}-ih-agents-execution-role"
+          # Derived from application config naming conventions
+          CONFIG_FILE="deployments/applications/${{ inputs.application }}/config.yaml"
+          CLUSTER_PATTERN=$(yq eval '.deployment.ecs.clusterNamePattern // "{env}-ih-agents"' "$CONFIG_FILE")
+          TASK_ROLE_PATTERN=$(yq eval '.deployment.ecs.taskRolePattern // "{env}-ih-agents-task-role"' "$CONFIG_FILE")
+          EXEC_ROLE_PATTERN=$(yq eval '.deployment.ecs.executionRolePattern // "{env}-ih-agents-execution-role"' "$CONFIG_FILE")
           
+          CLUSTER="${CLUSTER_PATTERN//\{env\}/$ENV}"
+          TASK_ROLE="arn:aws:iam::${ACCOUNT_ID}:role/${TASK_ROLE_PATTERN//\{env\}/$ENV}"
+          EXEC_ROLE="arn:aws:iam::${ACCOUNT_ID}:role/${EXEC_ROLE_PATTERN//\{env\}/$ENV}"
           echo "cluster=${CLUSTER}" >> $GITHUB_OUTPUT
           echo "task-role-arn=${TASK_ROLE}" >> $GITHUB_OUTPUT
           echo "execution-role-arn=${EXEC_ROLE}" >> $GITHUB_OUTPUT
