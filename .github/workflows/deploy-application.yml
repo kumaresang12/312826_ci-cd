@@ -1117,6 +1117,7 @@ jobs:
                 if echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
                   echo "${key}=${value}" >> "$GITHUB_ENV"
                   echo "  Exported: ${key}"
+                fi
               fi
             done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
             
@@ -1549,6 +1550,7 @@ jobs:
               if [ "$DRY_RUN" = "true" ]; then
                 echo "  [DRY-RUN] Would create service"
               else
+              else
                 aws ecs create-service \
                   --cluster "$CLUSTER" \
                   --service-name "$SERVICE_NAME" \
@@ -1557,10 +1559,6 @@ jobs:
                   --launch-type FARGATE \
                   --network-configuration "awsvpcConfiguration={subnets=[${SUBNETS_CSV}],securityGroups=[${SECURITY_GROUP}],assignPublicIp=DISABLED}" \
                   --load-balancers "targetGroupArn=${TG_ARN},containerName=agent,containerPort=${CONTAINER_PORT}" \
-                  --deployment-configuration "deploymentCircuitBreaker={enable=true,rollback=true},maximumPercent=200,minimumHealthyPercent=100" \
-                  --enable-ecs-managed-tags \
-                  --propagate-tags TASK_DEFINITION > /dev/null
-              fi
                   --deployment-configuration "deploymentCircuitBreaker={enable=true,rollback=true},maximumPercent=200,minimumHealthyPercent=100" \
                   --enable-ecs-managed-tags \
                   --propagate-tags TASK_DEFINITION > /dev/null
