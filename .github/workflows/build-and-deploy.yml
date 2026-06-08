@@ -45,6 +45,7 @@ on:
           - neumpmcp
           - objectstoremcp
           - responsible-ai
+          - runagent
           - scm-mcp
           - secretstore-mcp
           - security-agent
