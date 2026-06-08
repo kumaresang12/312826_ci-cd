@@ -1235,6 +1235,8 @@ jobs:
             
             # Common environment variables
             LOG_LEVEL=$(jq -r '.LOG_LEVEL // "INFO"' /tmp/env-config.json)
+            OUTPUT_FORMAT=$(jq -r '.OUTPUT_FORMAT // "md"' /tmp/env-config.json)
+            BEDROCK_AUTH_MODE=$(jq -r '.BEDROCK_AUTH_MODE // "role"' /tmp/env-config.json)
             GITLAB_ENABLED=$(jq -r '.GITLAB_ENABLED // "true"' /tmp/env-config.json)
             GITLAB_URL=$(jq -r '.GITLAB_URL // "https://gitlab.com"' /tmp/env-config.json)
             
@@ -1242,12 +1244,12 @@ jobs:
             ENV_VARS="[
               {\"name\": \"MODEL_ID\", \"value\": \"${MODEL_ID}\"},
               {\"name\": \"AWS_REGION\", \"value\": \"${AWS_REGION}\"},
-              {\"name\": \"OUTPUT_FORMAT\", \"value\": \"md\"},
+              {\"name\": \"OUTPUT_FORMAT\", \"value\": \"${OUTPUT_FORMAT}\"},
               {\"name\": \"AGENT_SKILLS_PATH\", \"value\": \"./skills/agents\"},
               {\"name\": \"AGENT_TYPE\", \"value\": \"${NAME}\"},
               {\"name\": \"UVICORN_LOG_LEVEL\", \"value\": \"info\"},
               {\"name\": \"MAX_TOKENS\", \"value\": \"${MAX_TOKENS}\"},
-              {\"name\": \"BEDROCK_AUTH_MODE\", \"value\": \"role\"},
+              {\"name\": \"BEDROCK_AUTH_MODE\", \"value\": \"${BEDROCK_AUTH_MODE}\"},
               {\"name\": \"LOG_LEVEL\", \"value\": \"${LOG_LEVEL}\"}
             ]"
             
