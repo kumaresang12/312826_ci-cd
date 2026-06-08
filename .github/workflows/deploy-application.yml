@@ -995,11 +995,11 @@ jobs:
           
           # SSM lookup for network resources
           echo "Fetching network configuration from SSM..."
-          SUBNETS=$(aws ssm get-parameter --name "/${ENV}/riai/network/eks_subnet_ids" \
+          SUBNETS=$(aws ssm get-parameter --name "/${ENV}/riai/network/sql_subnet_ids" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
           
           if [ -z "$SUBNETS" ]; then
-            echo "::error::Failed to get subnets from SSM parameter /${ENV}/riai/network/eks_subnet_ids"
+            echo "::error::Failed to get subnets from SSM parameter /${ENV}/riai/network/sql_subnet_ids"
             exit 1
           fi
           echo "private-subnets=${SUBNETS}" >> $GITHUB_OUTPUT
