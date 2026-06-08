@@ -239,21 +239,6 @@ jobs:
               ;;
           esac
 
-<<<<<<< HEAD
-      - name: Verify application config exists
-        run: |
-          CONFIG_PATH="deployments/applications/${{ inputs.application }}/config.yaml"
-
-          if [ ! -f "$CONFIG_PATH" ]; then
-            echo "::error::Application config not found: $CONFIG_PATH"
-            echo "::error::Please create the application configuration first"
-            exit 1
-          fi
-
-          echo "✅ Found application config: $CONFIG_PATH"
-
-=======
->>>>>>> dev
       - name: Load application configuration
         id: config
         run: |
