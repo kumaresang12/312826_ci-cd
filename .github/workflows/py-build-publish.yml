@@ -145,7 +145,7 @@ on:
       # MANIFEST PACKAGING
       # =======================================================================
       deployment-type:
-        description: 'Deployment type: kustomize, helm, or raw'
+        description: 'Deployment type: kustomize, helm, raw, or ecs'
         required: false
         type: string
         default: 'kustomize'
@@ -161,6 +161,21 @@ on:
         required: false
         type: string
         default: 'deploy/'
+
+      # =======================================================================
+      # ECS DEPLOYMENT (when deployment-type: ecs)
+      # =======================================================================
+      ecs-config-path:
+        description: 'Path to ecs-config.yaml (relative to working-directory, for ECS deployments)'
+        required: false
+        type: string
+        default: 'ecs/ecs-config.yaml'
+      
+      task-definitions-path:
+        description: 'Path to task definition templates directory (relative to working-directory, for ECS deployments)'
+        required: false
+        type: string
+        default: 'ecs/task-definitions/'
 
       # =======================================================================
       # AUTO-DEPLOY (opt-in)
@@ -393,6 +408,36 @@ jobs:
           
           echo "✅ Packaged K8s manifests from: $MANIFESTS_PATH"
 
+      - name: Package ECS artifacts
+        if: inputs.deployment-type == 'ecs'
+        run: |
+          WORKING_DIR="${{ inputs.working-directory }}"
+          ECS_CONFIG="${WORKING_DIR}/${{ inputs.ecs-config-path }}"
+          TASK_DEFS_DIR="${WORKING_DIR}/${{ inputs.task-definitions-path }}"
+          
+          # Validate ECS config exists
+          if [ ! -f "$ECS_CONFIG" ]; then
+            echo "::error::ECS config not found: $ECS_CONFIG"
+            exit 1
+          fi
+          
+          # Create ECS artifacts directory
+          mkdir -p ecs-artifacts/task-definitions
+          
+          # Copy ECS config
+          cp "$ECS_CONFIG" ecs-artifacts/ecs-config.yaml
+          
+          # Copy task definition templates (if directory exists)
+          if [ -d "$TASK_DEFS_DIR" ]; then
+            cp -r "${TASK_DEFS_DIR}"* ecs-artifacts/task-definitions/ 2>/dev/null || true
+          fi
+          
+          # Create tarball
+          tar -czvf ecs-artifacts.tar.gz -C ecs-artifacts .
+          
+          echo "✅ Packaged ECS artifacts from: $ECS_CONFIG"
+          ls -la ecs-artifacts/
+
       - name: Package deploy values
         run: |
           DEPLOY_PATH="${{ inputs.working-directory }}/${{ inputs.deploy-values-path }}"
@@ -424,18 +469,31 @@ jobs:
         run: |
           SHA="${{ inputs.caller-sha || github.sha }}"
           REGISTRY="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
+          DEPLOYMENT_TYPE="${{ inputs.deployment-type }}"
           
-          # Determine manifest file name
-          if [ "${{ inputs.deployment-type }}" == "helm" ]; then
+          # Determine manifest file name and artifact type based on deployment type
+          if [ "$DEPLOYMENT_TYPE" == "helm" ]; then
             MANIFEST_FILE="helm-chart.tgz"
+            ARTIFACT_TYPE="application"
+          elif [ "$DEPLOYMENT_TYPE" == "ecs" ]; then
+            MANIFEST_FILE="ecs-artifacts.tar.gz"
+            ARTIFACT_TYPE="ecs-application"
           else
             MANIFEST_FILE="k8s-manifests.tar.gz"
+            ARTIFACT_TYPE="application"
           fi
           
           # Check for deploy values
           HAS_DEPLOY_VALUES="false"
           if [ -f "deploy-values.yaml" ]; then
             HAS_DEPLOY_VALUES="true"
+          fi
+          
+          # Build deployment section based on type
+          if [ "$DEPLOYMENT_TYPE" == "ecs" ]; then
+            DEPLOYMENT_JSON='"type": "ecs", "configPath": "ecs-config.yaml", "taskDefinitionsPath": "task-definitions/"'
+          else
+            DEPLOYMENT_JSON='"type": "'"$DEPLOYMENT_TYPE"'", "manifestsPath": "${{ inputs.manifests-path }}"'
           fi
           
           cat > artifact-manifest.json << EOF
@@ -445,7 +503,7 @@ jobs:
             "artifact": {
               "name": "${{ inputs.app-name }}",
               "version": "${{ needs.version.outputs.version }}",
-              "type": "application"
+              "type": "${ARTIFACT_TYPE}"
             },
             "build": {
               "repository": "${{ github.repository }}",
@@ -472,8 +530,7 @@ jobs:
               "deployValues": ${HAS_DEPLOY_VALUES}
             },
             "deployment": {
-              "type": "${{ inputs.deployment-type }}",
-              "manifestsPath": "${{ inputs.manifests-path }}"
+              ${DEPLOYMENT_JSON}
             }
           }
           EOF
@@ -489,6 +546,7 @@ jobs:
             artifact-manifest.json
             k8s-manifests.tar.gz
             helm-chart.tgz
+            ecs-artifacts.tar.gz
             deploy-values.yaml
           if-no-files-found: ignore
           retention-days: 30
@@ -540,6 +598,18 @@ jobs:
             aws s3 cp artifacts/helm-chart.tgz "${S3_PATH}/"
           fi
           
+          # Upload ECS artifacts (if exists)
+          if [ -f artifacts/ecs-artifacts.tar.gz ]; then
+            # Extract and upload individual files for ECS
+            mkdir -p ecs-temp
+            tar -xzf artifacts/ecs-artifacts.tar.gz -C ecs-temp
+            aws s3 cp ecs-temp/ecs-config.yaml "${S3_PATH}/"
+            if [ -d ecs-temp/task-definitions ]; then
+              aws s3 cp --recursive ecs-temp/task-definitions/ "${S3_PATH}/task-definitions/"
+            fi
+            echo "✅ Uploaded ECS artifacts"
+          fi
+          
           # Upload deploy values (if exists)
           if [ -f artifacts/deploy-values.yaml ]; then
             aws s3 cp artifacts/deploy-values.yaml "${S3_PATH}/"
@@ -547,7 +617,7 @@ jobs:
           fi
           
           echo "✅ Artifacts uploaded successfully"
-          aws s3 ls "${S3_PATH}/"
+          aws s3 ls "${S3_PATH}/" --recursive
           
           echo "published=true" >> $GITHUB_OUTPUT
 
