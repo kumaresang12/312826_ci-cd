@@ -31,6 +31,7 @@ on:
           - canvas-web
           - canvas-backend
           - canvas-collab
+          - construct-asl
           - control-tower
           - code-structure
           - compliance-generation
@@ -56,7 +57,7 @@ on:
           - ump-canvas-web
           - ump-canvas-backend
           - milvus-mcp
-
+          - ump-enterprise-memory
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'
         required: false

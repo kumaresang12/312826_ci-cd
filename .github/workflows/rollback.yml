@@ -33,6 +33,7 @@ on:
           - canvas-web
           - canvas-backend
           - canvas-collab
+          - construct-asl
           - control-tower
           - code-structure
           - compliance-generation
@@ -58,7 +59,8 @@ on:
           - ump-canvas-web
           - ump-canvas-backend
           - milvus-mcp
-
+          - ump-enterprise-memory
+      
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'
         required: true

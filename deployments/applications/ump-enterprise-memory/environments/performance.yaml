@@ -1,0 +1,8 @@
+# Performance Environment Configuration
+# ======================================
+# Runtime configuration for performance testing environments (no UMP performance environment currently defined).
+
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: INFO
+  APP_DEBUG: "false"

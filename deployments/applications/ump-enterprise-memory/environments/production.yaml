@@ -1,0 +1,8 @@
+# Production Environment Configuration
+# =====================================
+# Runtime configuration for production environments.
+
+env:
+  ENVIRONMENT: prod
+  LOG_LEVEL: WARN
+  APP_DEBUG: "false"
