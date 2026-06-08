@@ -1013,8 +1013,9 @@ jobs:
           fi
           echo "vpc-id=${VPC_ID}" >> $GITHUB_OUTPUT
           
-          # Security group lookup by name
-          SG_NAME="${ENV}-riai-ecs-agent-sg"
+          # Security group lookup by name (derived from config pattern)
+          SG_PATTERN=$(yq eval '.deployment.ecs.securityGroupPattern // "{env}-riai-ecs-agent-sg"' "$CONFIG_FILE")
+          SG_NAME="${SG_PATTERN//\{env\}/$ENV}"
           SG_ID=$(aws ec2 describe-security-groups \
             --filters "Name=group-name,Values=${SG_NAME}" \
             --query "SecurityGroups[0].GroupId" --output text 2>/dev/null || echo "None")
@@ -1025,8 +1026,9 @@ jobs:
           fi
           echo "security-group-id=${SG_ID}" >> $GITHUB_OUTPUT
           
-          # ALB lookup by name
-          ALB_NAME="${ENV}-ih-agents-alb"
+          # ALB lookup by name (derived from config pattern)
+          ALB_PATTERN=$(yq eval '.deployment.ecs.albNamePattern // "{env}-ih-agents-alb"' "$CONFIG_FILE")
+          ALB_NAME="${ALB_PATTERN//\{env\}/$ENV}"
           ALB_ARN=$(aws elbv2 describe-load-balancers --names "${ALB_NAME}" \
             --query "LoadBalancers[0].LoadBalancerArn" --output text 2>/dev/null || echo "None")
           
