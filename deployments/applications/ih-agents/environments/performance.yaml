@@ -6,8 +6,6 @@
 # ECS service configuration
 ecs:
   desiredCount: 3
-  # S3 bucket for builder/deployer artifacts
-  artifactBucket: riai-perf01-builder-agent-artifacts
 
 # Model configuration per template type
 templates:

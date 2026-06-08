@@ -37,6 +37,9 @@ deployment:
     executionRolePattern: "{env}-ih-agents-execution-role"
     securityGroupPattern: "{env}-riai-ecs-agent-sg"
     albNamePattern: "{env}-ih-agents-alb"
+    
+    # S3 bucket for builder/deployer artifacts
+    artifactBucketPattern: "riai-{env}-builder-agent-artifacts"
 
 # Health check configuration (ECS target group health check)
 health:
