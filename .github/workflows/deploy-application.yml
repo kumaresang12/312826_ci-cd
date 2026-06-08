@@ -1440,7 +1440,7 @@ jobs:
             fi
             
             # Deduplicate env vars (later values override earlier ones)
-            jq 'group_by(.name) | map(last)' /tmp/env-vars-${NAME}.json > /tmp/env-vars-${NAME}.tmp.json
+            jq 'sort_by(.name) | group_by(.name) | map(last)' /tmp/env-vars-${NAME}.json > /tmp/env-vars-${NAME}.tmp.json
             mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
             
             ENV_VARS=$(cat /tmp/env-vars-${NAME}.json)
