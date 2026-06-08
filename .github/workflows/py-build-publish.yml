@@ -480,6 +480,15 @@ jobs:
             HAS_DEPLOY_VALUES="true"
           fi
           
+          # Build artifacts section based on type
+          if [ "$DEPLOYMENT_TYPE" == "helm" ]; then
+            ARTIFACTS_JSON='"helmChart": "helm-chart.tgz", "deployValues": '"${HAS_DEPLOY_VALUES}"''
+          elif [ "$DEPLOYMENT_TYPE" == "ecs" ]; then
+            ARTIFACTS_JSON='"ecsConfig": "ecs-config.yaml", "deployValues": '"${HAS_DEPLOY_VALUES}"''
+          else
+            ARTIFACTS_JSON='"manifests": "k8s-manifests.tar.gz", "deployValues": '"${HAS_DEPLOY_VALUES}"''
+          fi
+          
           # Build deployment section based on type
           if [ "$DEPLOYMENT_TYPE" == "ecs" ]; then
             DEPLOYMENT_JSON='"type": "ecs", "configPath": "ecs-config.yaml", "taskDefinitionsPath": "task-definitions/"'
@@ -516,6 +525,9 @@ jobs:
                 "digest": "${{ needs.build.outputs.image-digest }}"
               }
             ],
+            "artifacts": {
+              ${ARTIFACTS_JSON}
+            },
             "deployment": {
               ${DEPLOYMENT_JSON}
             }
