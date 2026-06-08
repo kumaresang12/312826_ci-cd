@@ -8,13 +8,14 @@ ecs:
   desiredCount: 3
 
 # Model configuration per template type
+# These values are injected as container environment variables
 templates:
   standard:
-    MODEL_ID_STANDARD: us.anthropic.claude-haiku-4-5-20251001-v1:0
-    MAX_TOKENS_STANDARD: "8192"
+    MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS: "8192"
   builder:
-    MODEL_ID_BUILDER: us.anthropic.claude-sonnet-4-5-20250929-v1:0
-    MAX_TOKENS_BUILDER: "16384"
+    MODEL_ID: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    MAX_TOKENS: "16384"
     BUILD_MAX_TOKENS: "65536"
     BEDROCK_CONNECT_TIMEOUT: "10"
     BEDROCK_READ_TIMEOUT: "600"

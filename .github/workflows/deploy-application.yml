@@ -1095,6 +1095,141 @@ jobs:
           echo "  Desired Count: ${DESIRED_COUNT}"
           echo "  Artifact Bucket: ${ARTIFACT_BUCKET}"
 
+      - name: Load environment values
+        id: env-values
+        run: |
+          APP="${{ inputs.application }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          
+          # Check for environment-specific config
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          if [ -f "$ENV_CONFIG" ]; then
+            echo "Loading environment config: $ENV_CONFIG"
+            
+            # Export env vars from the 'env:' section
+            while IFS= read -r line; do
+              if [ -n "$line" ]; then
+                key="${line%%=*}"
+                value="${line#*=}"
+                if echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
+                  echo "${key}=${value}" >> "$GITHUB_ENV"
+                  echo "  Exported: ${key}=${value}"
+                fi
+              fi
+            done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
+            
+            # Export template-specific vars to JSON for later use
+            yq eval '.templates // {}' "$ENV_CONFIG" -o=json > /tmp/template-vars.json
+          else
+            echo "No environment config found at: $ENV_CONFIG"
+            echo "{}" > /tmp/template-vars.json
+          fi
+
+      - name: Resolve placeholders from deploy-values.yaml
+        if: needs.prepare.outputs.has-deploy-values == 'true'
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          echo "📋 Processing deploy-values.yaml for ECS placeholder substitution..."
+          
+          VALUES_FILE="artifact/deploy-values.yaml"
+          if [ ! -f "$VALUES_FILE" ]; then
+            echo "::warning::deploy-values.yaml not found in artifacts"
+            exit 0
+          fi
+          
+          # Get all placeholder keys
+          PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          
+          if [ -z "$PLACEHOLDERS" ]; then
+            echo "ℹ️ No placeholders defined in deploy-values.yaml"
+            exit 0
+          fi
+          
+          echo "Found placeholders:"
+          echo "$PLACEHOLDERS"
+          echo ""
+          
+          # Initialize resolved values JSON
+          echo "{}" > /tmp/resolved-values.json
+          
+          # Process each placeholder
+          for KEY in $PLACEHOLDERS; do
+            SOURCE=$(yq eval ".values.\"${KEY}\"" "$VALUES_FILE")
+            echo "  Processing: ${KEY} (source: ${SOURCE})"
+            
+            # Parse source type and path (handle ?default=value suffix)
+            SOURCE_TYPE=$(echo "$SOURCE" | cut -d':' -f1)
+            SOURCE_PATH_RAW=$(echo "$SOURCE" | sed 's|^[a-z]*://||')
+            SOURCE_PATH=$(echo "$SOURCE_PATH_RAW" | cut -d'?' -f1)
+            DEFAULT_VALUE=$(echo "$SOURCE_PATH_RAW" | grep -oP '(?<=\?default=).*' || echo "")
+            
+            VALUE=""
+            case "$SOURCE_TYPE" in
+              ssm)
+                RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                ;;
+              secret)
+                SECRET_NAME="${SOURCE_PATH}"
+                VALUE=$(echo "$GITHUB_SECRETS_JSON" | jq -r ".\"${SECRET_NAME}\" // empty" 2>/dev/null || echo "")
+                ;;
+              var)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE=$(echo "$GITHUB_VARS_JSON" | jq -r ".\"${VAR_NAME}\" // empty" 2>/dev/null || echo "")
+                ;;
+              env)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                ;;
+              secretsmanager)
+                # AWS Secrets Manager - resolve ${ENVIRONMENT} placeholder
+                SECRET_ID=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                echo "    Fetching Secrets Manager: ${SECRET_ID}"
+                VALUE=$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --query 'SecretString' --output text 2>/dev/null || echo "")
+                ;;
+              *)
+                echo "::warning::Unknown source type: ${SOURCE_TYPE} for ${KEY}"
+                continue
+                ;;
+            esac
+            
+            if [ -n "$VALUE" ]; then
+              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ] || [ "$SOURCE_TYPE" = "secretsmanager" ]; then
+                echo "::add-mask::${VALUE}"
+              fi
+              # Add to resolved values JSON
+              jq --arg key "$KEY" --arg value "$VALUE" '. + {($key): $value}' /tmp/resolved-values.json > /tmp/resolved-values.tmp.json
+              mv /tmp/resolved-values.tmp.json /tmp/resolved-values.json
+              # Also export to GITHUB_ENV for backward compatibility
+              {
+                echo "${KEY}<<__EOF__"
+                echo "${VALUE}"
+                echo "__EOF__"
+              } >> "$GITHUB_ENV"
+              echo "    ✅ Resolved ${KEY}"
+            else
+              if [ -n "$DEFAULT_VALUE" ]; then
+                jq --arg key "$KEY" --arg value "$DEFAULT_VALUE" '. + {($key): $value}' /tmp/resolved-values.json > /tmp/resolved-values.tmp.json
+                mv /tmp/resolved-values.tmp.json /tmp/resolved-values.json
+                echo "${KEY}=${DEFAULT_VALUE}" >> "$GITHUB_ENV"
+                echo "    ⚠️ Using default for ${KEY}: ${DEFAULT_VALUE}"
+              else
+                echo "    ❌ No value resolved for ${KEY}"
+              fi
+            fi
+          done
+          
+          echo ""
+          echo "✅ Placeholder resolution complete"
+          echo "Resolved values:"
+          jq 'keys' /tmp/resolved-values.json
+
       - name: Deploy ECS agents
         env:
           CLUSTER: ${{ steps.infra.outputs.cluster }}
@@ -1232,59 +1367,95 @@ jobs:
             # --- 4. Build Task Definition ---
             echo "  Building task definition: $TASK_FAMILY"
             
-            # Get template-specific environment variables
-            if [ "$TEMPLATE" = "builder" ]; then
-              MODEL_ID=$(jq -r '.builder.MODEL_ID_BUILDER // "us.anthropic.claude-sonnet-4-5-20250929-v1:0"' /tmp/template-config.json)
-              MAX_TOKENS=$(jq -r '.builder.MAX_TOKENS_BUILDER // "16384"' /tmp/template-config.json)
-              BUILD_MAX_TOKENS=$(jq -r '.builder.BUILD_MAX_TOKENS // "65536"' /tmp/template-config.json)
-              BEDROCK_CONNECT_TIMEOUT=$(jq -r '.builder.BEDROCK_CONNECT_TIMEOUT // "10"' /tmp/template-config.json)
-              BEDROCK_READ_TIMEOUT=$(jq -r '.builder.BEDROCK_READ_TIMEOUT // "600"' /tmp/template-config.json)
-            else
-              MODEL_ID=$(jq -r '.standard.MODEL_ID_STANDARD // "us.anthropic.claude-haiku-4-5-20251001-v1:0"' /tmp/template-config.json)
-              MAX_TOKENS=$(jq -r '.standard.MAX_TOKENS_STANDARD // "8192"' /tmp/template-config.json)
-            fi
-            
-            # Common environment variables
-            LOG_LEVEL=$(jq -r '.LOG_LEVEL // "INFO"' /tmp/env-config.json)
-            OUTPUT_FORMAT=$(jq -r '.OUTPUT_FORMAT // "md"' /tmp/env-config.json)
-            BEDROCK_AUTH_MODE=$(jq -r '.BEDROCK_AUTH_MODE // "role"' /tmp/env-config.json)
-            GITLAB_ENABLED=$(jq -r '.GITLAB_ENABLED // "true"' /tmp/env-config.json)
-            GITLAB_URL=$(jq -r '.GITLAB_URL // "https://gitlab.com"' /tmp/env-config.json)
-            
-            # Build container environment array
-            ENV_VARS="[
-              {\"name\": \"MODEL_ID\", \"value\": \"${MODEL_ID}\"},
+            # Initialize environment array with runtime-injected values
+            echo "[
               {\"name\": \"AWS_REGION\", \"value\": \"${AWS_REGION}\"},
-              {\"name\": \"OUTPUT_FORMAT\", \"value\": \"${OUTPUT_FORMAT}\"},
-              {\"name\": \"AGENT_SKILLS_PATH\", \"value\": \"./skills/agents\"},
-              {\"name\": \"AGENT_TYPE\", \"value\": \"${NAME}\"},
-              {\"name\": \"UVICORN_LOG_LEVEL\", \"value\": \"info\"},
-              {\"name\": \"MAX_TOKENS\", \"value\": \"${MAX_TOKENS}\"},
-              {\"name\": \"BEDROCK_AUTH_MODE\", \"value\": \"${BEDROCK_AUTH_MODE}\"},
-              {\"name\": \"LOG_LEVEL\", \"value\": \"${LOG_LEVEL}\"}
-            ]"
+              {\"name\": \"AGENT_TYPE\", \"value\": \"${NAME}\"}
+            ]" > /tmp/env-vars-${NAME}.json
             
-            # Add builder-specific env vars
-            if [ "$TEMPLATE" = "builder" ]; then
-              BUILDER_VARS="[
-                {\"name\": \"BEDROCK_CONNECT_TIMEOUT\", \"value\": \"${BEDROCK_CONNECT_TIMEOUT}\"},
-                {\"name\": \"BEDROCK_READ_TIMEOUT\", \"value\": \"${BEDROCK_READ_TIMEOUT}\"},
-                {\"name\": \"BUILD_MAX_TOKENS\", \"value\": \"${BUILD_MAX_TOKENS}\"},
-                {\"name\": \"S3_BUCKET_NAME\", \"value\": \"${ARTIFACT_BUCKET}\"},
-                {\"name\": \"S3_BUILDS_PREFIX\", \"value\": \"builds\"},
-                {\"name\": \"BUILDS_BASE_DIR\", \"value\": \"/tmp/builds\"},
-                {\"name\": \"DEPLOY_TARGET\", \"value\": \"lambda\"},
-                {\"name\": \"GITLAB_ENABLED\", \"value\": \"${GITLAB_ENABLED}\"},
-                {\"name\": \"GITLAB_URL\", \"value\": \"${GITLAB_URL}\"}
-              ]"
-              ENV_VARS=$(echo "$ENV_VARS" | jq ". + $BUILDER_VARS")
+            # Add base environment variables from ecs-config.yaml (if defined)
+            BASE_ENV_COUNT=$(yq eval '.taskDefaults.environment | length // 0' artifact/ecs-config.yaml)
+            if [ "$BASE_ENV_COUNT" -gt 0 ]; then
+              echo "  Adding ${BASE_ENV_COUNT} base env vars from ecs-config.yaml"
+              yq eval '.taskDefaults.environment' artifact/ecs-config.yaml -o=json | \
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' > /tmp/base-env.json
+              jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/base-env.json > /tmp/env-vars-${NAME}.tmp.json
+              mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
             fi
             
-            # Build secrets array for GITLAB_PAT (only for builder template)
+            # Add template-specific environment variables from ecs-config.yaml
+            TEMPLATE_ENV_COUNT=$(yq eval ".templates.${TEMPLATE}.environment | length // 0" artifact/ecs-config.yaml)
+            if [ "$TEMPLATE_ENV_COUNT" -gt 0 ]; then
+              echo "  Adding ${TEMPLATE_ENV_COUNT} template env vars for: ${TEMPLATE}"
+              yq eval ".templates.${TEMPLATE}.environment" artifact/ecs-config.yaml -o=json | \
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' > /tmp/template-env.json
+              jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/template-env.json > /tmp/env-vars-${NAME}.tmp.json
+              mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+            fi
+            
+            # Add environment-specific values from ci-cd config (env section)
+            if [ -f /tmp/env-config.json ]; then
+              ENV_CONFIG_COUNT=$(jq 'length' /tmp/env-config.json)
+              if [ "$ENV_CONFIG_COUNT" -gt 0 ]; then
+                echo "  Adding ${ENV_CONFIG_COUNT} env vars from ci-cd environment config"
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' /tmp/env-config.json > /tmp/cicd-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/cicd-env.json > /tmp/env-vars-${NAME}.tmp.json
+                mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              fi
+            fi
+            
+            # Add template-specific values from ci-cd config (templates section)
+            if [ -f /tmp/template-vars.json ]; then
+              CICD_TEMPLATE_COUNT=$(jq ".${TEMPLATE} | length // 0" /tmp/template-vars.json 2>/dev/null || echo "0")
+              if [ "$CICD_TEMPLATE_COUNT" -gt 0 ]; then
+                echo "  Adding ${CICD_TEMPLATE_COUNT} template vars from ci-cd config for: ${TEMPLATE}"
+                jq ".${TEMPLATE} | to_entries | map({name: .key, value: (.value | tostring)})" /tmp/template-vars.json > /tmp/cicd-template-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/cicd-template-env.json > /tmp/env-vars-${NAME}.tmp.json
+                mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              fi
+            fi
+            
+            # Add resolved placeholder values (from deploy-values.yaml)
+            if [ -f /tmp/resolved-values.json ]; then
+              RESOLVED_COUNT=$(jq 'length' /tmp/resolved-values.json)
+              if [ "$RESOLVED_COUNT" -gt 0 ]; then
+                echo "  Adding ${RESOLVED_COUNT} resolved placeholder values"
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' /tmp/resolved-values.json > /tmp/resolved-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/resolved-env.json > /tmp/env-vars-${NAME}.tmp.json
+                mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              fi
+            fi
+            
+            # Add artifact bucket for builder template (derived from config pattern)
+            if [ "$TEMPLATE" = "builder" ] && [ -n "$ARTIFACT_BUCKET" ]; then
+              echo "  Adding S3_BUCKET_NAME for builder template"
+              BUCKET_VARS='[{"name": "S3_BUCKET_NAME", "value": "'${ARTIFACT_BUCKET}'"}]'
+              jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json <(echo "$BUCKET_VARS") > /tmp/env-vars-${NAME}.tmp.json
+              mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+            fi
+            
+            # Deduplicate env vars (later values override earlier ones)
+            jq 'group_by(.name) | map(last)' /tmp/env-vars-${NAME}.json > /tmp/env-vars-${NAME}.tmp.json
+            mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+            
+            ENV_VARS=$(cat /tmp/env-vars-${NAME}.json)
+            echo "  Total env vars: $(echo "$ENV_VARS" | jq 'length')"
+            
+            # Build secrets array from ecs-config.yaml
             SECRETS="[]"
-            if [ "$TEMPLATE" = "builder" ]; then
-              SECRET_ARN="arn:aws:secretsmanager:${AWS_REGION}:${AWS_ACCOUNT_ID}:secret:${ENV}-ih-agents/gitlab-pat"
-              SECRETS="[{\"name\": \"GITLAB_PAT\", \"valueFrom\": \"${SECRET_ARN}\"}]"
+            TEMPLATE_SECRETS_COUNT=$(yq eval ".templates.${TEMPLATE}.secrets | length // 0" artifact/ecs-config.yaml)
+            if [ "$TEMPLATE_SECRETS_COUNT" -gt 0 ]; then
+              echo "  Adding ${TEMPLATE_SECRETS_COUNT} secrets for template: ${TEMPLATE}"
+              # Secrets are defined as: name -> secretsmanager ARN pattern
+              # Pattern can use {env}, {region}, {account} placeholders
+              yq eval ".templates.${TEMPLATE}.secrets" artifact/ecs-config.yaml -o=json | \
+                jq --arg env "$ENV" --arg region "$AWS_REGION" --arg account "$AWS_ACCOUNT_ID" '
+                  to_entries | map({
+                    name: .key,
+                    valueFrom: (.value | gsub("{env}"; $env) | gsub("{region}"; $region) | gsub("{account}"; $account))
+                  })
+                ' > /tmp/secrets-${NAME}.json
+              SECRETS=$(cat /tmp/secrets-${NAME}.json)
             fi
             
             # Create task definition JSON
