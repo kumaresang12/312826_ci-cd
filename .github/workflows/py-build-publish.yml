@@ -481,10 +481,11 @@ jobs:
           fi
           
           # Build deployment section based on type
+          MANIFESTS_PATH_INPUT="${{ inputs.manifests-path }}"
           if [ "$DEPLOYMENT_TYPE" == "ecs" ]; then
             DEPLOYMENT_JSON='"type": "ecs", "configPath": "ecs-config.yaml", "taskDefinitionsPath": "task-definitions/"'
           else
-            DEPLOYMENT_JSON='"type": "'"$DEPLOYMENT_TYPE"'", "manifestsPath": "${{ inputs.manifests-path }}"'
+            DEPLOYMENT_JSON='"type": "'"$DEPLOYMENT_TYPE"'", "manifestsPath": "'"$MANIFESTS_PATH_INPUT"'"'
           fi
           
           cat > artifact-manifest.json << EOF
