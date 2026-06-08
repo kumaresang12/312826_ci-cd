@@ -471,12 +471,8 @@ jobs:
           REGISTRY="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
           DEPLOYMENT_TYPE="${{ inputs.deployment-type }}"
           
-          # Determine artifact type based on deployment type
-          if [ "$DEPLOYMENT_TYPE" == "ecs" ]; then
-            ARTIFACT_TYPE="ecs-application"
-          else
-            ARTIFACT_TYPE="application"
-          fi
+          # Artifact type is always "application" - deployment mechanism is indicated by deployment.type
+          ARTIFACT_TYPE="application"
           
           # Check for deploy values
           HAS_DEPLOY_VALUES="false"
