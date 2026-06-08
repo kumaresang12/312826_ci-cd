@@ -471,15 +471,10 @@ jobs:
           REGISTRY="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
           DEPLOYMENT_TYPE="${{ inputs.deployment-type }}"
           
-          # Determine manifest file name and artifact type based on deployment type
-          if [ "$DEPLOYMENT_TYPE" == "helm" ]; then
-            MANIFEST_FILE="helm-chart.tgz"
-            ARTIFACT_TYPE="application"
-          elif [ "$DEPLOYMENT_TYPE" == "ecs" ]; then
-            MANIFEST_FILE="ecs-artifacts.tar.gz"
+          # Determine artifact type based on deployment type
+          if [ "$DEPLOYMENT_TYPE" == "ecs" ]; then
             ARTIFACT_TYPE="ecs-application"
           else
-            MANIFEST_FILE="k8s-manifests.tar.gz"
             ARTIFACT_TYPE="application"
           fi
           
@@ -525,10 +520,6 @@ jobs:
                 "digest": "${{ needs.build.outputs.image-digest }}"
               }
             ],
-            "artifacts": {
-              "manifests": "${MANIFEST_FILE}",
-              "deployValues": ${HAS_DEPLOY_VALUES}
-            },
             "deployment": {
               ${DEPLOYMENT_JSON}
             }

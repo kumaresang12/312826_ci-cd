@@ -291,7 +291,11 @@ jobs:
             exit 1
           fi
           
-          # Download manifests
+          # Determine deployment type from manifest
+          DEPLOY_TYPE=$(jq -r '.deployment.type // "kustomize"' artifact/artifact-manifest.json)
+          echo "Deployment type from manifest: $DEPLOY_TYPE"
+          
+          # Download K8s manifests (kustomize/raw)
           if aws s3 ls "${ARTIFACT_PATH}/k8s-manifests.tar.gz" > /dev/null 2>&1; then
             aws s3 cp "${ARTIFACT_PATH}/k8s-manifests.tar.gz" artifact/
             tar -xzf artifact/k8s-manifests.tar.gz -C artifact/
@@ -302,6 +306,29 @@ jobs:
           if aws s3 ls "${ARTIFACT_PATH}/helm-chart.tgz" > /dev/null 2>&1; then
             aws s3 cp "${ARTIFACT_PATH}/helm-chart.tgz" artifact/
             echo "manifests-type=helm" >> $GITHUB_OUTPUT
+          fi
+          
+          # Download ECS artifacts if exists
+          if [ "$DEPLOY_TYPE" = "ecs" ]; then
+            echo "Downloading ECS artifacts..."
+            
+            # Download ecs-config.yaml
+            if aws s3 ls "${ARTIFACT_PATH}/ecs-config.yaml" > /dev/null 2>&1; then
+              aws s3 cp "${ARTIFACT_PATH}/ecs-config.yaml" artifact/
+              echo "✅ Downloaded ecs-config.yaml"
+            else
+              echo "::error::ECS config not found: ${ARTIFACT_PATH}/ecs-config.yaml"
+              exit 1
+            fi
+            
+            # Download task-definitions directory
+            mkdir -p artifact/task-definitions
+            if aws s3 ls "${ARTIFACT_PATH}/task-definitions/" > /dev/null 2>&1; then
+              aws s3 cp --recursive "${ARTIFACT_PATH}/task-definitions/" artifact/task-definitions/
+              echo "✅ Downloaded task-definitions/"
+            fi
+            
+            echo "manifests-type=ecs" >> $GITHUB_OUTPUT
           fi
           
           # Download deploy values if exists
