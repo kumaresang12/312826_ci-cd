@@ -32,38 +32,38 @@ on:
         type: choice
         options:
           - a2avalidator
-          - canvas-web
           - canvas-backend
           - canvas-collab
+          - canvas-web
           - construct-asl
-          - control-tower
           - code-structure
           - compliance-generation
+          - control-plane-api
+          - control-tower
           - databasemcp
           - enterprise-memory
+          - golden-fastapi-template
           - helmgenerator-agent
           - imagegenerator-agent
           - integration-hub
           - lang-translation-agent
           - marketplace-ui
+          - milvus-mcp
           - mkp-api
           - neumpmcp
           - objectstoremcp
           - responsible-ai
           - runagent
-          - security-agent
           - scm-mcp
           - secretstore-mcp
-          - golden-fastapi-template
+          - security-agent
           - tools-api
           - tools-mcp
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
-          - milvus-mcp
           - ump-enterprise-memory
-          - control-plane-api
-      
+
       version:
         description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
         required: true
@@ -618,6 +618,20 @@ jobs:
 
           # Quote numeric values (integers and floats)
           sed -i -E 's/^(  [A-Z][A-Z0-9_]*): ([0-9]+\.?[0-9]*)$/\1: "\2"/g' "${OUTPUT_FILE}"
+
+          # Fix Deployment container env var values (8-space indentation for 'value:' field)
+          # After envsubst, values like `value: 1` or `value: true` need quoting
+          echo "  Ensuring Deployment env var values are strings..."
+
+          # Quote boolean-like env var values
+          sed -i -E 's/^(        value: )(false|true|False|True|yes|no|Yes|No|YES|NO|on|off|On|Off|ON|OFF)$/\1"\2"/g' "${OUTPUT_FILE}"
+
+          # Quote numeric env var values (integers and floats)
+          sed -i -E 's/^(        value: )([0-9]+\.?[0-9]*)$/\1"\2"/g' "${OUTPUT_FILE}"
+
+          # Quote array-like env var values (e.g., CORS_ORIGINS: ["url1","url2"])
+          # These are valid JSON arrays that YAML interprets as arrays, but K8s env vars must be strings
+          sed -i -E 's/^(        value: )(\[.+\])$/\1"\2"/g' "${OUTPUT_FILE}"
 
           echo "Rendered manifests:"
           cat "${OUTPUT_FILE}"

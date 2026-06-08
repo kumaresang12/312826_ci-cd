@@ -30,37 +30,37 @@ on:
         type: choice
         options:
           - a2avalidator
-          - canvas-web
           - canvas-backend
           - canvas-collab
+          - canvas-web
           - construct-asl
-          - control-tower
           - code-structure
           - compliance-generation
+          - control-plane-api
+          - control-tower
           - databasemcp
           - enterprise-memory
+          - golden-fastapi-template
           - helmgenerator-agent
-          - integration-hub
           - imagegenerator-agent
+          - integration-hub
           - lang-translation-agent
           - marketplace-ui
+          - milvus-mcp
           - mkp-api
           - neumpmcp
           - objectstoremcp
           - responsible-ai
           - runagent
-          - security-agent
           - scm-mcp
           - secretstore-mcp
-          - golden-fastapi-template
+          - security-agent
           - tools-api
           - tools-mcp
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
-          - milvus-mcp
           - ump-enterprise-memory
-          - control-plane-api
       
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'
