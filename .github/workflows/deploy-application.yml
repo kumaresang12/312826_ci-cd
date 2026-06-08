@@ -1055,30 +1055,37 @@ jobs:
         id: env-config
         run: |
           APP="${{ inputs.application }}"
+          ENV="${{ inputs.environment }}"
           ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
           
-          CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          BASE_CONFIG="deployments/applications/${APP}/config.yaml"
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
           
-          if [ ! -f "$CONFIG" ]; then
-            echo "::error::Environment config not found: $CONFIG"
+          if [ ! -f "$ENV_CONFIG" ]; then
+            echo "::error::Environment config not found: $ENV_CONFIG"
             exit 1
           fi
           
-          echo "Loading environment config: $CONFIG"
+          echo "Loading environment config: $ENV_CONFIG"
           
           # Extract desired count
-          DESIRED_COUNT=$(yq eval '.ecs.desiredCount // 2' "$CONFIG")
+          DESIRED_COUNT=$(yq eval '.ecs.desiredCount // 2' "$ENV_CONFIG")
           echo "desired-count=${DESIRED_COUNT}" >> $GITHUB_OUTPUT
           
-          # Extract artifact bucket for builder agents
-          ARTIFACT_BUCKET=$(yq eval '.ecs.artifactBucket // ""' "$CONFIG")
+          # Extract artifact bucket pattern from base config and substitute environment name
+          ARTIFACT_BUCKET_PATTERN=$(yq eval '.deployment.ecs.artifactBucketPattern // ""' "$BASE_CONFIG")
+          if [ -n "$ARTIFACT_BUCKET_PATTERN" ]; then
+            ARTIFACT_BUCKET=$(echo "$ARTIFACT_BUCKET_PATTERN" | sed "s/{env}/${ENV}/g")
+          else
+            ARTIFACT_BUCKET=""
+          fi
           echo "artifact-bucket=${ARTIFACT_BUCKET}" >> $GITHUB_OUTPUT
           
           # Export template configs as JSON for later use
-          yq eval '.templates' "$CONFIG" -o=json > /tmp/template-config.json
+          yq eval '.templates' "$ENV_CONFIG" -o=json > /tmp/template-config.json
           
           # Export env vars
-          yq eval '.env // {}' "$CONFIG" -o=json > /tmp/env-config.json
+          yq eval '.env // {}' "$ENV_CONFIG" -o=json > /tmp/env-config.json
           
           echo "✅ Environment configuration loaded"
           echo "  Desired Count: ${DESIRED_COUNT}"
