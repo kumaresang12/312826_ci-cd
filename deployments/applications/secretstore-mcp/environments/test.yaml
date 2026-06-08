@@ -1,0 +1,4 @@
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"

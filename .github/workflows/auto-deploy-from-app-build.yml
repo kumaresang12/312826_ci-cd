@@ -19,16 +19,28 @@ on:
         required: true
         type: choice
         options:
+          - a2avalidator
           - canvas-web
           - canvas-backend
           - canvas-collab
           - construct-asl
           - control-tower
+          - code-structure
+          - compliance-generation
           - databasemcp
           - enterprise-memory
+          - helmgenerator-agent
           - integration-hub
+          - imagegenerator-agent
+          - lang-translation-agent
           - marketplace-ui
+          - mkp-api
+          - neumpmcp
+          - objectstoremcp
+          - responsible-ai
+          - runagent
           - scm-mcp
+          - secretstore-mcp
           - security-agent
           - golden-fastapi-template
           - tools-api
@@ -36,6 +48,7 @@ on:
           - ump-api
           - ump-canvas-web
           - ump-canvas-backend
+          - milvus-mcp
           - ump-enterprise-memory
       version:
         description: 'Version to deploy (e.g., sha-abc1234 or v1.2.3)'

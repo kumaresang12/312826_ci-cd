@@ -1,0 +1,8 @@
+# Test Environment Configuration
+# =================================
+# Runtime configuration for test/QA environments.
+
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"

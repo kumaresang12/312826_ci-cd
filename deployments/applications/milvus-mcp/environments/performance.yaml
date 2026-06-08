@@ -1,0 +1,8 @@
+# Performance Environment Configuration
+# ========================================
+# Runtime configuration for performance/load-test environments.
+
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: INFO
+  APP_DEBUG: "false"

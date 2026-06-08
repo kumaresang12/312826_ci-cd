@@ -1,0 +1,9 @@
+# Development Environment Configuration
+# =======================================
+# Runtime configuration for development environments.
+
+# Environment variables for placeholder substitution
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"

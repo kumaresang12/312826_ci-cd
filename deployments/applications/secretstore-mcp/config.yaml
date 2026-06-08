@@ -1,0 +1,42 @@
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: secretstore-mcp
+  team: marketplace
+  description: Marketplace Secretstore MCP service
+
+namespace: marketplace
+
+source:
+  repository: Accenture-NEU/312826_mkp-secretstoremcp
+  path: .
+  buildWorkflow: build-secretstore-mcp.yml
+
+image:
+  repository: reinvention-ai/secretstore-mcp
+
+deployment:
+  type: helm
+  manifestsPath: helmcharts/secretstoremcpchart/
+  deploymentName: secretstoremcp
+  helmReleaseName: secretstoremcp
+
+health:
+  endpoint: /.well-known/agent.json
+  port: 8000
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+dependencies: []

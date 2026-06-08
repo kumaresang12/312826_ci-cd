@@ -1,0 +1,8 @@
+# Sandbox Environment Configuration
+# ===================================
+# Target: sandbox clusters (developer testing, feature branches)
+
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "true"

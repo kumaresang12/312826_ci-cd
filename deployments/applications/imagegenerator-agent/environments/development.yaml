@@ -1,0 +1,8 @@
+# Development Environment Configuration
+# =======================================
+# Target: shared development cluster
+
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"
