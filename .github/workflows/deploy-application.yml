@@ -1383,13 +1383,21 @@ jobs:
             if [ "$RULE_ARN" = "None" ] || [ -z "$RULE_ARN" ]; then
               echo "  Creating listener rule for $PATH_PATTERN (priority: $PRIORITY)"
               if [ "$DRY_RUN" = "true" ]; then
-                echo "  [DRY-RUN] Would create listener rule"
+                echo "  [DRY-RUN] Would create listener rule with URL rewrite transform"
               else
+                # Create transforms JSON for URL rewrite (strips /riai/agent/<agentType> prefix)
+                # e.g., /riai/agent/architect/api/health -> /api/health
+                cat > /tmp/transforms-${NAME}.json << 'TRANSFORM_EOF'
+[{"Type":"url-rewrite","UrlRewriteConfig":{"Rewrites":[{"Regex":"^/riai/agent/AGENT_NAME(/.*)?$","Replace":"$1"}]}}]
+TRANSFORM_EOF
+                sed -i "s/AGENT_NAME/${NAME}/g" /tmp/transforms-${NAME}.json
+                
                 aws elbv2 create-rule \
                   --listener-arn "$LISTENER_ARN" \
                   --priority "$PRIORITY" \
                   --conditions "Field=path-pattern,Values=${PATH_PATTERN}" \
-                  --actions "Type=forward,TargetGroupArn=${TG_ARN}" > /dev/null
+                  --actions "Type=forward,TargetGroupArn=${TG_ARN}" \
+                  --transforms "file:///tmp/transforms-${NAME}.json" > /dev/null
               fi
             else
               echo "  Listener rule exists: $RULE_ARN"
