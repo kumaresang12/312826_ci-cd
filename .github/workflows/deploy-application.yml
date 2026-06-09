@@ -1481,51 +1481,63 @@ jobs:
               SECRETS=$(cat /tmp/secrets-${NAME}.json)
             fi
             
-            # Create task definition JSON
-            cat > /tmp/task-def-${NAME}.json << TASKDEF
-            {
-              "family": "${TASK_FAMILY}",
-              "taskRoleArn": "${TASK_ROLE_ARN}",
-              "executionRoleArn": "${EXECUTION_ROLE_ARN}",
-              "networkMode": "awsvpc",
-              "requiresCompatibilities": ["FARGATE"],
-              "cpu": "${TASK_CPU}",
-              "memory": "${TASK_MEMORY}",
-              "containerDefinitions": [
-                {
-                  "name": "agent",
-                  "image": "${ECR_IMAGE}",
-                  "cpu": 0,
-                  "essential": true,
-                  "portMappings": [
-                    {
-                      "containerPort": ${CONTAINER_PORT},
-                      "hostPort": ${CONTAINER_PORT},
-                      "protocol": "tcp"
-                    }
-                  ],
-                  "command": [
-                    "uvicorn",
-                    "app:app",
-                    "--host", "0.0.0.0",
-                    "--port", "${CONTAINER_PORT}",
-                    "--workers", "${UVICORN_WORKERS}"
-                  ],
-                  "environment": ${ENV_VARS},
-                  "secrets": ${SECRETS},
-                  "logConfiguration": {
-                    "logDriver": "awslogs",
-                    "options": {
-                      "awslogs-group": "${LOG_GROUP}",
-                      "awslogs-region": "${AWS_REGION}",
-                      "awslogs-stream-prefix": "ecs",
-                      "awslogs-create-group": "true"
+            # Create task definition JSON using jq (avoids heredoc indentation issues)
+            jq -n \
+              --arg family "${TASK_FAMILY}" \
+              --arg taskRoleArn "${TASK_ROLE_ARN}" \
+              --arg executionRoleArn "${EXECUTION_ROLE_ARN}" \
+              --arg cpu "${TASK_CPU}" \
+              --arg memory "${TASK_MEMORY}" \
+              --arg image "${ECR_IMAGE}" \
+              --argjson containerPort "${CONTAINER_PORT}" \
+              --arg port "${CONTAINER_PORT}" \
+              --arg workers "${UVICORN_WORKERS}" \
+              --argjson environment "${ENV_VARS}" \
+              --argjson secrets "${SECRETS}" \
+              --arg logGroup "${LOG_GROUP}" \
+              --arg region "${AWS_REGION}" \
+              '{
+                family: $family,
+                taskRoleArn: $taskRoleArn,
+                executionRoleArn: $executionRoleArn,
+                networkMode: "awsvpc",
+                requiresCompatibilities: ["FARGATE"],
+                cpu: $cpu,
+                memory: $memory,
+                containerDefinitions: [
+                  {
+                    name: "agent",
+                    image: $image,
+                    cpu: 0,
+                    essential: true,
+                    portMappings: [
+                      {
+                        containerPort: $containerPort,
+                        hostPort: $containerPort,
+                        protocol: "tcp"
+                      }
+                    ],
+                    command: [
+                      "uvicorn",
+                      "app:app",
+                      "--host", "0.0.0.0",
+                      "--port", $port,
+                      "--workers", $workers
+                    ],
+                    environment: $environment,
+                    secrets: $secrets,
+                    logConfiguration: {
+                      logDriver: "awslogs",
+                      options: {
+                        "awslogs-group": $logGroup,
+                        "awslogs-region": $region,
+                        "awslogs-stream-prefix": "ecs",
+                        "awslogs-create-group": "true"
+                      }
                     }
                   }
-                }
-              ]
-            }
-            TASKDEF
+                ]
+              }' > /tmp/task-def-${NAME}.json
             
             # --- 5. Register Task Definition ---
             if [ "$DRY_RUN" = "true" ]; then
