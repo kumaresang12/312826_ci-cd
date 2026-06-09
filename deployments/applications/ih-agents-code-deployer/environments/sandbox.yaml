@@ -1,0 +1,26 @@
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environments (devops11, devops15).
+# Used for development and testing by the DevOps team.
+
+# ECS service configuration
+ecs:
+  desiredCount: 1
+
+# Agent model configuration
+# These values are injected as container environment variables
+agents:
+  deployer:
+    MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS: "16384"
+    BUILD_MAX_TOKENS: "65536"
+    BEDROCK_TIMEOUT: "300"
+    BEDROCK_READ_TIMEOUT: "300"
+
+# Environment variables for all agents
+env:
+  LOG_LEVEL: DEBUG
+  GITLAB_ENABLED: "true"
+  GITLAB_URL: https://gitlab.com
+  OUTPUT_FORMAT: md
+  BEDROCK_AUTH_MODE: role

@@ -1,11 +1,11 @@
-# Performance Environment Configuration
-# =====================================
-# Runtime configuration for performance environment (perf01).
-# Load testing and performance validation.
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environments (devops11, devops15).
+# Used for development and testing by the DevOps team.
 
 # ECS service configuration
 ecs:
-  desiredCount: 3
+  desiredCount: 1
 
 # Per-agent model configuration
 # These values are injected as container environment variables
@@ -31,22 +31,10 @@ agents:
   ux-expert:
     MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
     MAX_TOKENS: "8192"
-  builder:
-    MODEL_ID: us.anthropic.claude-sonnet-4-5-20250929-v1:0
-    MAX_TOKENS: "16384"
-    BUILD_MAX_TOKENS: "65536"
-    BEDROCK_CONNECT_TIMEOUT: "10"
-    BEDROCK_READ_TIMEOUT: "600"
-  deployer:
-    MODEL_ID: us.anthropic.claude-sonnet-4-5-20250929-v1:0
-    MAX_TOKENS: "16384"
-    BUILD_MAX_TOKENS: "65536"
-    BEDROCK_CONNECT_TIMEOUT: "10"
-    BEDROCK_READ_TIMEOUT: "600"
 
 # Environment variables for all agents
 env:
-  LOG_LEVEL: WARN
+  LOG_LEVEL: DEBUG
   GITLAB_ENABLED: "true"
   GITLAB_URL: https://gitlab.com
   OUTPUT_FORMAT: md

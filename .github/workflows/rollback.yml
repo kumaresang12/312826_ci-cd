@@ -29,25 +29,27 @@ on:
         required: true
         type: choice
         options:
-          - canvas-web
           - canvas-backend
           - canvas-collab
+          - canvas-web
           - construct-asl
           - control-tower
           - databasemcp
           - enterprise-memory
+          - golden-fastapi-template
+          - ih-agents-code-builder
+          - ih-agents-code-deployer
+          - ih-agents-multiagent
           - integration-hub
           - marketplace-ui
-          - security-agent
           - scm-mcp
-          - golden-fastapi-template
+          - security-agent
           - tools-api
           - tools-mcp
           - ump-api
-          - ump-canvas-web
           - ump-canvas-backend
+          - ump-canvas-web
           - ump-enterprise-memory
-          - ih-agents
       
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'
