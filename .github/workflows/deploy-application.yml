@@ -1121,11 +1121,11 @@ jobs:
               fi
             done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
             
-            # Export template-specific vars to JSON for later use
-            yq eval '.templates // {}' "$ENV_CONFIG" -o=json > /tmp/template-vars.json
+            # Export agent-specific vars to JSON for later use
+            yq eval '.agents // {}' "$ENV_CONFIG" -o=json > /tmp/agents-vars.json
           else
             echo "No environment config found at: $ENV_CONFIG"
-            echo "{}" > /tmp/template-vars.json
+            echo "{}" > /tmp/agents-vars.json
           fi
 
       - name: Resolve placeholders from deploy-values.yaml
@@ -1296,10 +1296,9 @@ jobs:
           for i in $(seq 0 $((AGENT_COUNT - 1))); do
             NAME=$(yq eval ".agents[$i].name" artifact/ecs-config.yaml)
             PRIORITY=$(yq eval ".agents[$i].priority" artifact/ecs-config.yaml)
-            TEMPLATE=$(yq eval ".agents[$i].template" artifact/ecs-config.yaml)
             
             echo "=========================================="
-            echo "Agent: $NAME (priority: $PRIORITY, template: $TEMPLATE)"
+            echo "Agent: $NAME (priority: $PRIORITY)"
             echo "=========================================="
             
             # Target group name (max 32 chars)
@@ -1389,13 +1388,13 @@ jobs:
               mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
             fi
             
-            # Add template-specific environment variables from ecs-config.yaml
-            TEMPLATE_ENV_COUNT=$(yq eval ".templates.${TEMPLATE}.environment | length // 0" artifact/ecs-config.yaml)
-            if [ "$TEMPLATE_ENV_COUNT" -gt 0 ]; then
-              echo "  Adding ${TEMPLATE_ENV_COUNT} template env vars for: ${TEMPLATE}"
-              yq eval ".templates.${TEMPLATE}.environment" artifact/ecs-config.yaml -o=json | \
-                jq 'to_entries | map({name: .key, value: (.value | tostring)})' > /tmp/template-env.json
-              jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/template-env.json > /tmp/env-vars-${NAME}.tmp.json
+            # Add agent-specific environment variables from ecs-config.yaml
+            AGENT_ENV_COUNT=$(yq eval ".agents[$i].environment | length // 0" artifact/ecs-config.yaml)
+            if [ "$AGENT_ENV_COUNT" -gt 0 ]; then
+              echo "  Adding ${AGENT_ENV_COUNT} agent-specific env vars"
+              yq eval ".agents[$i].environment" artifact/ecs-config.yaml -o=json | \
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' > /tmp/agent-env.json
+              jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/agent-env.json > /tmp/env-vars-${NAME}.tmp.json
               mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
             fi
             
@@ -1410,13 +1409,13 @@ jobs:
               fi
             fi
             
-            # Add template-specific values from ci-cd config (templates section)
-            if [ -f /tmp/template-vars.json ]; then
-              CICD_TEMPLATE_COUNT=$(jq ".${TEMPLATE} | length // 0" /tmp/template-vars.json 2>/dev/null || echo "0")
-              if [ "$CICD_TEMPLATE_COUNT" -gt 0 ]; then
-                echo "  Adding ${CICD_TEMPLATE_COUNT} template vars from ci-cd config for: ${TEMPLATE}"
-                jq ".${TEMPLATE} | to_entries | map({name: .key, value: (.value | tostring)})" /tmp/template-vars.json > /tmp/cicd-template-env.json
-                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/cicd-template-env.json > /tmp/env-vars-${NAME}.tmp.json
+            # Add agent-specific values from ci-cd config (agents section)
+            if [ -f /tmp/agents-vars.json ]; then
+              CICD_AGENT_COUNT=$(jq ".\"${NAME}\" | length // 0" /tmp/agents-vars.json 2>/dev/null || echo "0")
+              if [ "$CICD_AGENT_COUNT" -gt 0 ]; then
+                echo "  Adding ${CICD_AGENT_COUNT} agent vars from ci-cd config for: ${NAME}"
+                jq ".\"${NAME}\" | to_entries | map({name: .key, value: (.value | tostring)})" /tmp/agents-vars.json > /tmp/cicd-agent-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/cicd-agent-env.json > /tmp/env-vars-${NAME}.tmp.json
                 mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
               fi
             fi
@@ -1432,9 +1431,10 @@ jobs:
               fi
             fi
             
-            # Add artifact bucket for builder template (derived from config pattern)
-            if [ "$TEMPLATE" = "builder" ] && [ -n "$ARTIFACT_BUCKET" ]; then
-              echo "  Adding S3_BUCKET_NAME for builder template"
+            # Add artifact bucket if agent has S3_BUILDS_PREFIX (e.g., builder agents)
+            HAS_S3_PREFIX=$(yq eval ".agents[$i].environment.S3_BUILDS_PREFIX // \"\"" artifact/ecs-config.yaml)
+            if [ -n "$HAS_S3_PREFIX" ] && [ -n "$ARTIFACT_BUCKET" ]; then
+              echo "  Adding S3_BUCKET_NAME for agent with S3 integration"
               BUCKET_VARS='[{"name": "S3_BUCKET_NAME", "value": "'${ARTIFACT_BUCKET}'"}]'
               jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json <(echo "$BUCKET_VARS") > /tmp/env-vars-${NAME}.tmp.json
               mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
@@ -1447,14 +1447,14 @@ jobs:
             ENV_VARS=$(cat /tmp/env-vars-${NAME}.json)
             echo "  Total env vars: $(echo "$ENV_VARS" | jq 'length')"
             
-            # Build secrets array from ecs-config.yaml
+            # Build secrets array from agent config in ecs-config.yaml
             SECRETS="[]"
-            TEMPLATE_SECRETS_COUNT=$(yq eval ".templates.${TEMPLATE}.secrets | length // 0" artifact/ecs-config.yaml)
-            if [ "$TEMPLATE_SECRETS_COUNT" -gt 0 ]; then
-              echo "  Adding ${TEMPLATE_SECRETS_COUNT} secrets for template: ${TEMPLATE}"
+            AGENT_SECRETS_COUNT=$(yq eval ".agents[$i].secrets | length // 0" artifact/ecs-config.yaml)
+            if [ "$AGENT_SECRETS_COUNT" -gt 0 ]; then
+              echo "  Adding ${AGENT_SECRETS_COUNT} secrets for agent: ${NAME}"
               # Secrets are defined as: name -> secretsmanager ARN pattern
               # Pattern can use {env}, {region}, {account} placeholders
-              yq eval ".templates.${TEMPLATE}.secrets" artifact/ecs-config.yaml -o=json | \
+              yq eval ".agents[$i].secrets" artifact/ecs-config.yaml -o=json | \
                 jq --arg env "$ENV" --arg region "$AWS_REGION" --arg account "$AWS_ACCOUNT_ID" '
                   to_entries | map({
                     name: .key,

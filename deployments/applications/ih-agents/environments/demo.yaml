@@ -7,13 +7,37 @@
 ecs:
   desiredCount: 2
 
-# Model configuration per template type
+# Per-agent model configuration
 # These values are injected as container environment variables
-templates:
-  standard:
+agents:
+  architect:
+    MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS: "8192"
+  business-analyst:
+    MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS: "8192"
+  developer:
+    MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS: "8192"
+  ui-developer:
+    MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS: "8192"
+  scrum-master:
+    MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS: "8192"
+  tester:
+    MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    MAX_TOKENS: "8192"
+  ux-expert:
     MODEL_ID: us.anthropic.claude-haiku-4-5-20251001-v1:0
     MAX_TOKENS: "8192"
   builder:
+    MODEL_ID: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    MAX_TOKENS: "16384"
+    BUILD_MAX_TOKENS: "65536"
+    BEDROCK_CONNECT_TIMEOUT: "10"
+    BEDROCK_READ_TIMEOUT: "600"
+  deployer:
     MODEL_ID: us.anthropic.claude-sonnet-4-5-20250929-v1:0
     MAX_TOKENS: "16384"
     BUILD_MAX_TOKENS: "65536"
