@@ -1560,13 +1560,11 @@ jobs:
               fi
             else
               echo "  Creating new service..."
-              echo "  Creating new service..."
               # Ensure CSV values have no whitespace
               SUBNETS_CSV=$(echo "$SUBNETS" | tr -d '[:space:]')
               
               if [ "$DRY_RUN" = "true" ]; then
                 echo "  [DRY-RUN] Would create service"
-              else
               else
                 aws ecs create-service \
                   --cluster "$CLUSTER" \
