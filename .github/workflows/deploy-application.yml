@@ -1387,10 +1387,7 @@ jobs:
               else
                 # Create transforms JSON for URL rewrite (strips /riai/agent/<agentType> prefix)
                 # e.g., /riai/agent/architect/api/health -> /api/health
-                cat > /tmp/transforms-${NAME}.json << 'TRANSFORM_EOF'
-[{"Type":"url-rewrite","UrlRewriteConfig":{"Rewrites":[{"Regex":"^/riai/agent/AGENT_NAME(/.*)?$","Replace":"$1"}]}}]
-TRANSFORM_EOF
-                sed -i "s/AGENT_NAME/${NAME}/g" /tmp/transforms-${NAME}.json
+                echo '[{"Type":"url-rewrite","UrlRewriteConfig":{"Rewrites":[{"Regex":"^/riai/agent/'"${NAME}"'(/.*)?$","Replace":"$1"}]}}]' > /tmp/transforms-${NAME}.json
                 
                 aws elbv2 create-rule \
                   --listener-arn "$LISTENER_ARN" \
