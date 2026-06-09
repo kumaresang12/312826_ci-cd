@@ -27,16 +27,11 @@ deployment:
   type: ecs
   
   # ECS-specific settings
+  # Note: Infrastructure values (cluster, roles, ALB, security groups) are resolved
+  # from SSM parameters published by the ih-agents Terraform module at:
+  # /${env}/riai/integration_hub/ih-agents/*
   ecs:
-    # Cluster name pattern - {env} is replaced with environment name
-    clusterNamePattern: "{env}-ih-agents"
     containerPort: 8000
-    
-    # Naming patterns (derived from environment)
-    taskRolePattern: "{env}-ih-agents-task-role"
-    executionRolePattern: "{env}-ih-agents-execution-role"
-    securityGroupPattern: "{env}-riai-ecs-agent-sg"
-    albNamePattern: "{env}-ih-agents-alb"
     
     # S3 bucket for builder/deployer artifacts
     artifactBucketPattern: "riai-{env}-builder-agent-artifacts"

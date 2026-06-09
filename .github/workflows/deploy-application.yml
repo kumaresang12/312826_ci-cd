@@ -979,71 +979,88 @@ jobs:
           REGION="${{ vars.AWS_REGION }}"
           
           echo "Resolving infrastructure for environment: $ENV"
+          echo "Using SSM parameters published by ih-agents Terraform module"
+          echo ""
           
-          # Derived from application config naming conventions
-          CONFIG_FILE="deployments/applications/${{ inputs.application }}/config.yaml"
-          CLUSTER_PATTERN=$(yq eval '.deployment.ecs.clusterNamePattern // "{env}-ih-agents"' "$CONFIG_FILE")
-          TASK_ROLE_PATTERN=$(yq eval '.deployment.ecs.taskRolePattern // "{env}-ih-agents-task-role"' "$CONFIG_FILE")
-          EXEC_ROLE_PATTERN=$(yq eval '.deployment.ecs.executionRolePattern // "{env}-ih-agents-execution-role"' "$CONFIG_FILE")
+          # SSM prefix for ih-agents resources
+          SSM_PREFIX="/${ENV}/riai/integration_hub/ih-agents"
           
-          CLUSTER="${CLUSTER_PATTERN//\{env\}/$ENV}"
-          TASK_ROLE="arn:aws:iam::${ACCOUNT_ID}:role/${TASK_ROLE_PATTERN//\{env\}/$ENV}"
-          EXEC_ROLE="arn:aws:iam::${ACCOUNT_ID}:role/${EXEC_ROLE_PATTERN//\{env\}/$ENV}"
+          # Cluster name from SSM
+          CLUSTER=$(aws ssm get-parameter --name "${SSM_PREFIX}/cluster_name" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$CLUSTER" ]; then
+            echo "::error::Failed to get cluster name from SSM parameter ${SSM_PREFIX}/cluster_name"
+            exit 1
+          fi
           echo "cluster=${CLUSTER}" >> $GITHUB_OUTPUT
+          
+          # Task role ARN from SSM
+          TASK_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_role_arn" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$TASK_ROLE" ]; then
+            echo "::error::Failed to get task role ARN from SSM parameter ${SSM_PREFIX}/task_role_arn"
+            exit 1
+          fi
           echo "task-role-arn=${TASK_ROLE}" >> $GITHUB_OUTPUT
+          
+          # Task execution role ARN from SSM
+          EXEC_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_execution_role_arn" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$EXEC_ROLE" ]; then
+            echo "::error::Failed to get task execution role ARN from SSM parameter ${SSM_PREFIX}/task_execution_role_arn"
+            exit 1
+          fi
           echo "execution-role-arn=${EXEC_ROLE}" >> $GITHUB_OUTPUT
           
-          # SSM lookup for network resources
+          # Private subnets from SSM
           echo "Fetching network configuration from SSM..."
-          SUBNETS=$(aws ssm get-parameter --name "/${ENV}/riai/network/sql_subnet_ids" \
+          SUBNETS=$(aws ssm get-parameter --name "${SSM_PREFIX}/private_subnet_ids" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
           
           if [ -z "$SUBNETS" ]; then
-            echo "::error::Failed to get subnets from SSM parameter /${ENV}/riai/network/sql_subnet_ids"
+            echo "::error::Failed to get subnets from SSM parameter ${SSM_PREFIX}/private_subnet_ids"
             exit 1
           fi
           echo "private-subnets=${SUBNETS}" >> $GITHUB_OUTPUT
           
-          VPC_ID=$(aws ssm get-parameter --name "/${ENV}/riai/network/vpc_id" \
+          VPC_ID=$(aws ssm get-parameter --name "/${ENV}/riai/vpc/id" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
           
           if [ -z "$VPC_ID" ]; then
-            echo "::error::Failed to get VPC ID from SSM parameter /${ENV}/riai/network/vpc_id"
+            echo "::error::Failed to get VPC ID from SSM parameter /${ENV}/riai/vpc/id"
             exit 1
           fi
           echo "vpc-id=${VPC_ID}" >> $GITHUB_OUTPUT
           
-          # Security group lookup by name (derived from config pattern)
-          SG_PATTERN=$(yq eval '.deployment.ecs.securityGroupPattern // "{env}-riai-ecs-agent-sg"' "$CONFIG_FILE")
-          SG_NAME="${SG_PATTERN//\{env\}/$ENV}"
-          SG_ID=$(aws ec2 describe-security-groups \
-            --filters "Name=group-name,Values=${SG_NAME}" \
-            --query "SecurityGroups[0].GroupId" --output text 2>/dev/null || echo "None")
+          # Security group lookup via SSM (published by ih-agents Terraform module)
+          SG_ID=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_security_group_id" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
           
-          if [ "$SG_ID" = "None" ] || [ -z "$SG_ID" ]; then
-            echo "::error::Security group ${SG_NAME} not found"
+          if [ -z "$SG_ID" ]; then
+            echo "::error::Failed to get security group ID from SSM parameter ${SSM_PREFIX}/task_security_group_id"
             exit 1
           fi
           echo "security-group-id=${SG_ID}" >> $GITHUB_OUTPUT
           
-          # ALB lookup by name (derived from config pattern)
-          ALB_PATTERN=$(yq eval '.deployment.ecs.albNamePattern // "{env}-ih-agents-alb"' "$CONFIG_FILE")
-          ALB_NAME="${ALB_PATTERN//\{env\}/$ENV}"
-          ALB_ARN=$(aws elbv2 describe-load-balancers --names "${ALB_NAME}" \
-            --query "LoadBalancers[0].LoadBalancerArn" --output text 2>/dev/null || echo "None")
+          # ALB ARN lookup via SSM (published by ih-agents Terraform module)
+          ALB_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_arn" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
           
-          if [ "$ALB_ARN" = "None" ] || [ -z "$ALB_ARN" ]; then
-            echo "::error::ALB ${ALB_NAME} not found"
+          if [ -z "$ALB_ARN" ]; then
+            echo "::error::Failed to get ALB ARN from SSM parameter ${SSM_PREFIX}/alb_arn"
             exit 1
           fi
           echo "alb-arn=${ALB_ARN}" >> $GITHUB_OUTPUT
           
-          # Listener lookup (port 80)
-          LISTENER_ARN=$(aws elbv2 describe-listeners --load-balancer-arn "$ALB_ARN" \
-            --query "Listeners[?Port==\`80\`].ListenerArn | [0]" --output text 2>/dev/null || echo "None")
+          # HTTPS Listener ARN lookup via SSM (published by ih-agents Terraform module)
+          LISTENER_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_https_listener_arn" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
           
-          if [ "$LISTENER_ARN" = "None" ] || [ -z "$LISTENER_ARN" ]; then
-            echo "::error::HTTP listener (port 80) not found for ALB ${ALB_NAME}"
+          if [ -z "$LISTENER_ARN" ]; then
+            echo "::error::Failed to get HTTPS listener ARN from SSM parameter ${SSM_PREFIX}/alb_https_listener_arn"
             exit 1
           fi
           echo "listener-arn=${LISTENER_ARN}" >> $GITHUB_OUTPUT
@@ -1054,8 +1071,8 @@ jobs:
           echo "  VPC: ${VPC_ID}"
           echo "  Subnets: ${SUBNETS}"
           echo "  Security Group: ${SG_ID}"
-          echo "  ALB: ${ALB_NAME}"
-          echo "  Listener: ${LISTENER_ARN}"
+          echo "  ALB ARN: ${ALB_ARN}"
+          echo "  Listener ARN: ${LISTENER_ARN}"
 
       - name: Load environment configuration
         id: env-config
