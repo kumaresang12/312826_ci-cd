@@ -619,19 +619,22 @@ jobs:
           # Quote numeric values (integers and floats)
           sed -i -E 's/^(  [A-Z][A-Z0-9_]*): ([0-9]+\.?[0-9]*)$/\1: "\2"/g' "${OUTPUT_FILE}"
 
-          # Fix Deployment container env var values (flexible indentation for 'value:' field)
-          # After envsubst, values like `value: 1` or `value: true` need quoting
+          # Fix Deployment container env var values (env var list items: "- name: FOO / value: X")
+          # After envsubst, values like `value: 1` or `value: true` need quoting so Kubernetes
+          # treats them as strings. Scope the substitution to lines immediately following a
+          # "- name:" line so we don't accidentally quote integer fields in other resources
+          # (e.g. HPA behavior policy `value:` fields which must remain int32).
           echo "  Ensuring Deployment env var values are strings..."
 
-          # Quote boolean-like env var values (any indentation level)
-          sed -i -E 's/^([[:space:]]+value: )(false|true|False|True|yes|no|Yes|No|YES|NO|on|off|On|Off|ON|OFF)$/\1"\2"/g' "${OUTPUT_FILE}"
+          # Quote boolean-like env var values — only when preceded by a "- name:" line
+          sed -i -E '/^[[:space:]]*-[[:space:]]+name:/{ n; s/^([[:space:]]+value: )(false|true|False|True|yes|no|Yes|No|YES|NO|on|off|On|Off|ON|OFF)$/\1"\2"/ }' "${OUTPUT_FILE}"
 
-          # Quote numeric env var values (integers and floats, any indentation level)
-          sed -i -E 's/^([[:space:]]+value: )([0-9]+\.?[0-9]*)$/\1"\2"/g' "${OUTPUT_FILE}"
+          # Quote numeric env var values — only when preceded by a "- name:" line
+          sed -i -E '/^[[:space:]]*-[[:space:]]+name:/{ n; s/^([[:space:]]+value: )([0-9]+\.?[0-9]*)$/\1"\2"/ }' "${OUTPUT_FILE}"
 
-          # Quote array-like env var values (e.g., CORS_ORIGINS: ["url1","url2"])
-          # These are valid JSON arrays that YAML interprets as arrays, but K8s env vars must be strings
-          sed -i -E "s/^([[:space:]]+value: )(\[.+\])$/\1'\2'/g" "${OUTPUT_FILE}"
+          # Quote array-like env var values — only when preceded by a "- name:" line
+          # (e.g., CORS_ORIGINS: ["url1","url2"] — valid JSON arrays that K8s env vars must receive as strings)
+          sed -i -E "/^[[:space:]]*-[[:space:]]+name:/{ n; s/^([[:space:]]+value: )(\[.+\])$/\1'\2'/ }" "${OUTPUT_FILE}"
 
           echo "Rendered manifests:"
           cat "${OUTPUT_FILE}"
