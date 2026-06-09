@@ -662,8 +662,18 @@ jobs:
           # Ensure namespace exists
           kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
 
-          # Apply manifests
-          kubectl apply -f artifact/rendered-manifests.yaml -n "$NAMESPACE"
+          # Ensure additional namespaces declared in manifests exist
+          EXTRA_NS=$(grep -E '^  namespace:' artifact/rendered-manifests.yaml | awk '{print $2}' | sort -u | grep -v "^${NAMESPACE}$" || true)
+          for NS in $EXTRA_NS; do
+            if [ -n "$NS" ] && [ "$NS" != "null" ]; then
+              echo "Ensuring namespace exists: $NS"
+              kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
+            fi
+          done
+
+          # Apply manifests without -n flag; each resource targets the namespace
+          # declared in its own metadata (rendered by kustomize)
+          kubectl apply -f artifact/rendered-manifests.yaml
 
           echo "✅ Manifests applied"
 
