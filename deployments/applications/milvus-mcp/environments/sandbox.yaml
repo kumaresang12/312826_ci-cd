@@ -1,0 +1,9 @@
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environments.
+# Maps to application settings for early development/testing.
+
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "true"

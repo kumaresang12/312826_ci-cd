@@ -1,0 +1,8 @@
+# Production Environment Configuration
+# =======================================
+# Target: production cluster
+
+env:
+  ENVIRONMENT: prod
+  LOG_LEVEL: WARN
+  APP_DEBUG: "false"

@@ -1,0 +1,13 @@
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environments (devops11, devops15, devops17, devops19).
+# Resource limits and scaling are sourced from SSM parameters per environment.
+# Maps to APP_ENVIRONMENT=dev in the application
+
+# Environment variables for placeholder substitution
+env:
+  # Maps to APP_ENVIRONMENT in the application (valid: local, dev, staging, prod)
+  ENVIRONMENT: dev
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "true"

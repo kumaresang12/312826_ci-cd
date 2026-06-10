@@ -1,0 +1,12 @@
+# Performance Environment Configuration
+# =====================================
+# Runtime configuration for performance testing environments.
+# Maps to application settings for load/stress testing.
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: staging
+  # Logging and debug settings
+  LOG_LEVEL: INFO
+  APP_DEBUG: "false"

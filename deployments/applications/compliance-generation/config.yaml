@@ -1,0 +1,67 @@
+# Application Deployment Configuration
+# =====================================
+# Compliance Generation Agent - MKP code compliance agent using Helm
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: compliance-generation
+  team: reinvention-ai
+  description: MKP Code Compliance Agent - automated code compliance generation and validation
+
+# Default namespace (can be overridden per environment)
+namespace: marketplace
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_mkp-compliance-generation
+  path: .
+  buildWorkflow: ci-cd.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/codecompliance-agent
+  # Tag is set during deployment based on version
+
+# Deployment configuration
+deployment:
+  # Type: kustomize, helm, or raw
+  type: helm
+
+  # Path to Helm chart in the artifact (relative to extracted artifact)
+  manifestsPath: helm/
+
+  # Helm release name
+  helmReleaseName: codecompliance
+
+  # Deployment resource name (for rollout status)
+  deploymentName: compliance-generation
+
+# Health check configuration
+health:
+  # Endpoint to check after deployment
+  endpoint: /health
+  # Port to check
+  port: 8000
+  # Timeout for health check
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 100m
+    memory: 300Mi
+  limits:
+    cpu: 1000m
+    memory: 1000Mi
+
+# Scaling defaults
+scaling:
+  minReplicas: 1
+  maxReplicas: 3
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []

@@ -27,51 +27,65 @@ on:
         required: true
         type: choice
         options:
+          - a2avalidator
           - canvas-backend
           - canvas-collab
           - canvas-web
           - construct-asl
+          - code-structure
+          - compliance-generation
+          - control-plane-api
           - control-tower
           - databasemcp
           - enterprise-memory
           - golden-fastapi-template
           - ih-agents-code-builder
           - ih-agents-code-deployer
-          - ih-agents-multiagent
           - integration-hub
           - marketplace-ui
           - scm-mcp
+          - helmgenerator-agent
+          - imagegenerator-agent
+          - lang-translation-agent
+          - marketplace-ui
+          - milvus-mcp
+          - mkp-api
+          - neumpmcp
+          - objectstoremcp
+          - responsible-ai
+          - runagent
+          - scm-mcp
+          - secretstore-mcp
           - security-agent
           - tools-api
-          - tools-mcp
           - ump-api
           - ump-canvas-backend
           - ump-canvas-web
           - ump-enterprise-memory
-      
+
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'
         required: false
         type: string
         default: 'main'
-      
+
       environment:
         description: 'Target environment (must match a GitHub Environment name)'
         required: true
         type: string
-      
+
       version-override:
         description: 'Version override (leave empty for auto from git)'
         required: false
         type: string
         default: ''
-      
+
       skip-build:
         description: 'Skip build (use existing artifact)'
         required: false
         type: boolean
         default: false
-      
+
       dry-run:
         description: 'Dry run (preview only)'
         required: false
@@ -100,7 +114,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       source-repository: ${{ steps.config.outputs.repository }}
       build-workflow: ${{ steps.config.outputs.build-workflow }}
-    
+
     steps:
       - uses: actions/checkout@v6
 
@@ -119,22 +133,22 @@ jobs:
             echo "::error::Please register your application first"
             exit 1
           fi
-          
+
           # Extract source repository from config.yaml
           # Format in config: "Accenture-NEU/312826_architecture_blueprints" or just "312826_architecture_blueprints"
           SOURCE_REPO=$(yq -r '.source.repository // ""' "$CONFIG")
-          
+
           if [ -z "$SOURCE_REPO" ]; then
             echo "::error::source.repository not defined in $CONFIG"
             exit 1
           fi
-          
+
           # Extract build workflow filename
           BUILD_WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
-          
+
           # Extract just the repo name if full path is provided (remove org prefix)
           REPO_NAME=$(echo "$SOURCE_REPO" | sed 's|.*/||')
-          
+
           echo "repository=$REPO_NAME" >> $GITHUB_OUTPUT
           echo "build-workflow=$BUILD_WORKFLOW" >> $GITHUB_OUTPUT
           echo "Source repository: $REPO_NAME"
@@ -148,18 +162,18 @@ jobs:
           echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
           echo "AWS Region: ${{ vars.AWS_REGION }}"
           echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
-          
+
           # Validate required environment variables
           if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
             echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.environment }}'"
             exit 1
           fi
-          
+
           if [ -z "${{ vars.ENVIRONMENT_TYPE }}" ]; then
             echo "::error::ENVIRONMENT_TYPE not configured for environment '${{ inputs.environment }}'"
             exit 1
           fi
-          
+
           echo "environment-type=${{ vars.ENVIRONMENT_TYPE }}" >> $GITHUB_OUTPUT
           echo "✅ Environment configuration valid"
 
@@ -187,7 +201,7 @@ jobs:
     outputs:
       version: ${{ steps.get-version.outputs.version }}
       run-id: ${{ steps.trigger.outputs.run-id }}
-    
+
     steps:
       - name: Validate cross-repo token
         env:
@@ -215,18 +229,18 @@ jobs:
             const repo = '${{ needs.validate.outputs.source-repository }}';
             const ref = '${{ inputs.ref }}';
             const workflow_id = '${{ needs.validate.outputs.build-workflow }}';
-            
+
             console.log(`Triggering ${workflow_id} in ${owner}/${repo} on ref '${ref}'`);
-            
+
             const inputs = {};
             if ('${{ inputs.version-override }}') {
               inputs['version-override'] = '${{ inputs.version-override }}';
             }
-            
+
             // Record timestamp before triggering (for filtering runs)
             const triggerTime = new Date().toISOString();
             console.log(`Trigger time: ${triggerTime}`);
-            
+
             try {
               await github.rest.actions.createWorkflowDispatch({
                 owner,
@@ -240,10 +254,10 @@ jobs:
               core.setFailed(`Failed to trigger ${workflow_id}: ${e.message}`);
               return;
             }
-            
+
             // Wait for run to be created
             await new Promise(resolve => setTimeout(resolve, 5000));
-            
+
             // Find the triggered run using reliable filtering:
             // - Filter by workflow_dispatch event
             // - Look for runs created after our trigger time
@@ -257,25 +271,25 @@ jobs:
                 per_page: 10,
                 created: `>=${triggerTime.split('T')[0]}`  // Filter to today
               });
-              
+
               // Find a run created after our trigger time
               for (const run of runs.data.workflow_runs) {
                 const runCreated = new Date(run.created_at);
                 const triggerDate = new Date(triggerTime);
-                
+
                 // Allow 30 second buffer before trigger time (clock skew)
                 if (runCreated >= new Date(triggerDate.getTime() - 30000)) {
                   foundRun = run;
                   break;
                 }
               }
-              
+
               if (foundRun) break;
-              
+
               console.log(`Attempt ${attempt + 1}: Run not found yet, waiting...`);
               await new Promise(resolve => setTimeout(resolve, 3000));
             }
-            
+
             if (foundRun) {
               core.setOutput('run-id', foundRun.id);
               core.setOutput('run-url', foundRun.html_url);
@@ -293,29 +307,29 @@ jobs:
             const owner = '${{ env.GITHUB_ORG }}';
             const repo = '${{ needs.validate.outputs.source-repository }}';
             const runId = ${{ steps.trigger.outputs.run-id || 0 }};
-            
+
             if (!runId) {
               console.log('No run ID, skipping wait');
               return;
             }
-            
+
             const timeoutMs = 30 * 60 * 1000; // 30 minutes
             const startTime = Date.now();
-            
+
             while (true) {
               if (Date.now() - startTime > timeoutMs) {
                 core.setFailed('Build timeout');
                 return;
               }
-              
+
               const run = await github.rest.actions.getWorkflowRun({
                 owner,
                 repo,
                 run_id: runId
               });
-              
+
               console.log(`Build status: ${run.data.status}`);
-              
+
               if (run.data.status === 'completed') {
                 if (run.data.conclusion === 'success') {
                   console.log('✅ Build completed successfully');
@@ -328,7 +342,7 @@ jobs:
                   return;
                 }
               }
-              
+
               await new Promise(resolve => setTimeout(resolve, 30000));
             }
 
@@ -343,7 +357,7 @@ jobs:
         run: |
           APP="${{ inputs.application }}"
           HEAD_SHA="${{ steps.wait-build.outputs.head-sha }}"
-          
+
           # If version was explicitly overridden, use that
           if [ -n "${{ inputs.version-override }}" ]; then
             VERSION="${{ inputs.version-override }}"
@@ -358,7 +372,7 @@ jobs:
             SHA_SHORT=$(echo "$HEAD_SHA" | cut -c1-7)
             VERSION="sha-${SHA_SHORT}"
             echo "Using SHA-based version from build: $VERSION"
-            
+
             # Verify the artifact exists in S3
             if aws s3 ls "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/${VERSION}/artifact-manifest.json" > /dev/null 2>&1; then
               echo "✅ Artifact verified in S3"
@@ -372,7 +386,7 @@ jobs:
               fi
             fi
           fi
-          
+
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Final version: $VERSION"
 
@@ -386,7 +400,7 @@ jobs:
     if: inputs.skip-build == true
     outputs:
       version: ${{ steps.version.outputs.version }}
-    
+
     steps:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6
@@ -398,25 +412,25 @@ jobs:
         id: version
         run: |
           APP="${{ inputs.application }}"
-          
+
           if [ -n "${{ inputs.version-override }}" ]; then
             VERSION="${{ inputs.version-override }}"
           else
             # Get latest version from S3
             VERSION=$(aws s3 cp "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/LATEST" - 2>/dev/null || echo "")
-            
+
             if [ -z "$VERSION" ]; then
               echo "::error::No version specified and no LATEST marker found"
               exit 1
             fi
           fi
-          
+
           # Verify artifact exists
           if ! aws s3 ls "s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/${VERSION}/artifact-manifest.json" > /dev/null 2>&1; then
             echo "::error::Artifact not found for version ${VERSION}"
             exit 1
           fi
-          
+
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Version: $VERSION"
 
@@ -448,7 +462,7 @@ jobs:
     needs: [validate, build, get-existing-version, deploy]
     if: always()
     environment: ${{ inputs.environment }}
-    
+
     steps:
       - name: Generate summary
         run: |
@@ -465,22 +479,22 @@ jobs:
           echo "| Version | \`${{ needs.build.outputs.version || needs.get-existing-version.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          
+
           echo "### Pipeline Status" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Stage | Status |" >> $GITHUB_STEP_SUMMARY
           echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
-          
+
           BUILD_STATUS="${{ needs.build.result }}"
           DEPLOY_STATUS="${{ needs.deploy.result }}"
-          
+
           case "$BUILD_STATUS" in
             success) echo "| Build | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
             skipped) echo "| Build | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY ;;
             failure) echo "| Build | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
             *) echo "| Build | ⚪ $BUILD_STATUS |" >> $GITHUB_STEP_SUMMARY ;;
           esac
-          
+
           case "$DEPLOY_STATUS" in
             success) echo "| Deploy | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
             skipped) echo "| Deploy | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY ;;

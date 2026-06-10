@@ -1,0 +1,5 @@
+# Performance Environment Configuration
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: INFO
+  APP_DEBUG: "false"
