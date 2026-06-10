@@ -307,8 +307,13 @@ jobs:
             exit 1
           fi
           
-          # Determine deployment type from manifest
+          # Determine deployment type from manifest and ensure it matches application config
           DEPLOY_TYPE=$(jq -r '.deployment.type // "kustomize"' artifact/artifact-manifest.json)
+          CONFIG_DEPLOY_TYPE=$(yq eval '.deployment.type // "kustomize"' "deployments/applications/${APP}/config.yaml")
+          if [ "$DEPLOY_TYPE" != "$CONFIG_DEPLOY_TYPE" ]; then
+            echo "::error::Deployment type mismatch: config.yaml=${CONFIG_DEPLOY_TYPE}, artifact-manifest.json=${DEPLOY_TYPE}"
+            exit 1
+          fi
           echo "Deployment type from manifest: $DEPLOY_TYPE"
           
           # Download K8s manifests (kustomize/raw)
