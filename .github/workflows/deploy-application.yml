@@ -306,17 +306,14 @@ jobs:
             echo "::error::Please ensure the application has been built with version ${VERSION}"
             exit 1
           fi
-<<<<<<< HEAD
           
           # Determine deployment type from manifest
           DEPLOY_TYPE=$(jq -r '.deployment.type // "kustomize"' artifact/artifact-manifest.json)
           echo "Deployment type from manifest: $DEPLOY_TYPE"
           
           # Download K8s manifests (kustomize/raw)
-=======
 
           # Download manifests
->>>>>>> dev
           if aws s3 ls "${ARTIFACT_PATH}/k8s-manifests.tar.gz" > /dev/null 2>&1; then
             aws s3 cp "${ARTIFACT_PATH}/k8s-manifests.tar.gz" artifact/
             tar -xzf artifact/k8s-manifests.tar.gz -C artifact/
@@ -328,7 +325,6 @@ jobs:
             aws s3 cp "${ARTIFACT_PATH}/helm-chart.tgz" artifact/
             echo "manifests-type=helm" >> $GITHUB_OUTPUT
           fi
-<<<<<<< HEAD
           
           # Download ECS artifacts if exists
           if [ "$DEPLOY_TYPE" = "ecs" ]; then
@@ -353,9 +349,7 @@ jobs:
             echo "manifests-type=ecs" >> $GITHUB_OUTPUT
           fi
           
-=======
 
->>>>>>> dev
           # Download deploy values if exists
           if aws s3 ls "${ARTIFACT_PATH}/deploy-values.yaml" > /dev/null 2>&1; then
             aws s3 cp "${ARTIFACT_PATH}/deploy-values.yaml" artifact/
@@ -1723,15 +1717,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: [prepare, deploy-kustomize, deploy-helm, deploy-ecs]
     if: |
-<<<<<<< HEAD
       always() && 
       inputs.dry-run == false && 
       (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success' || needs.deploy-ecs.result == 'success')
-=======
-      always() &&
-      inputs.dry-run == false &&
-      (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success')
->>>>>>> dev
     environment: ${{ inputs.environment }}
 
     steps:
