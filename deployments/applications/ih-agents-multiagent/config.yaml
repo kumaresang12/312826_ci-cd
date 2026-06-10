@@ -8,7 +8,7 @@ apiVersion: riai.accenture.com/v1
 kind: ApplicationConfig
 
 metadata:
-  name: ih-agents-multi-agent
+  name: ih-agents-multiagent
   team: reinvention-ai
   description: Integration Hub AI Agents - Multi-agent ECS deployment with 7 core agent types
 
