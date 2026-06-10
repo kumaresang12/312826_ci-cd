@@ -378,238 +378,238 @@ jobs:
   # ============================================
   # JOB 4: DEPLOY TO KUBERNETES
   # ============================================
-  deploy:
-    name: Deploy - ${{ needs.determine-context.outputs.environment }}
-    needs: [build, determine-context]
-    if: |
-      !cancelled() &&
-      needs.build.result == 'success' &&
-      needs.determine-context.result == 'success' &&
-      (inputs.deploy == true || needs.determine-context.outputs.should_deploy == 'true')
-    runs-on: ubuntu-latest
-    environment: ${{ needs.determine-context.outputs.environment }}
-    permissions:
-      id-token: write
-      contents: read
-    outputs:
-      result: ${{ steps.deploy.outputs.result }}
-    steps:
-      - name: Checkout Calling Repository
-        uses: actions/checkout@v6
+  # deploy:
+  #   name: Deploy - ${{ needs.determine-context.outputs.environment }}
+  #   needs: [build, determine-context]
+  #   if: |
+  #     !cancelled() &&
+  #     needs.build.result == 'success' &&
+  #     needs.determine-context.result == 'success' &&
+  #     (inputs.deploy == true || needs.determine-context.outputs.should_deploy == 'true')
+  #   runs-on: ubuntu-latest
+  #   environment: ${{ needs.determine-context.outputs.environment }}
+  #   permissions:
+  #     id-token: write
+  #     contents: read
+  #   outputs:
+  #     result: ${{ steps.deploy.outputs.result }}
+  #   steps:
+  #     - name: Checkout Calling Repository
+  #       uses: actions/checkout@v6
 
-      - name: Compute effective manifests path
-        id: deploy-paths
-        shell: bash
-        run: |
-          WD="${{ inputs.working-directory }}"
-          WD="${WD%/}"  # Strip trailing slash
-          MANIFESTS="${{ inputs.k8s-manifests-path }}"
-          if [ "${WD}" = "." ] || [ -z "${WD}" ]; then
-            echo "manifests-path=${MANIFESTS}" >> $GITHUB_OUTPUT
-          else
-            echo "manifests-path=${WD}/${MANIFESTS}" >> $GITHUB_OUTPUT
-          fi
+  #     - name: Compute effective manifests path
+  #       id: deploy-paths
+  #       shell: bash
+  #       run: |
+  #         WD="${{ inputs.working-directory }}"
+  #         WD="${WD%/}"  # Strip trailing slash
+  #         MANIFESTS="${{ inputs.k8s-manifests-path }}"
+  #         if [ "${WD}" = "." ] || [ -z "${WD}" ]; then
+  #           echo "manifests-path=${MANIFESTS}" >> $GITHUB_OUTPUT
+  #         else
+  #           echo "manifests-path=${WD}/${MANIFESTS}" >> $GITHUB_OUTPUT
+  #         fi
 
-      - name: Configure AWS Credentials (OIDC)
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
-        with:
-          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
-          aws-region: ${{ vars.AWS_REGION }}
-          environment: ${{ needs.determine-context.outputs.environment }}
+  #     - name: Configure AWS Credentials (OIDC)
+  #       uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
+  #       with:
+  #         aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+  #         aws-region: ${{ vars.AWS_REGION }}
+  #         environment: ${{ needs.determine-context.outputs.environment }}
 
-      - name: Setup EKS Access
-        id: eks-access
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/setup-eks-access@dev
-        with:
-          environment: ${{ needs.determine-context.outputs.environment }}
-          aws-region: ${{ vars.AWS_REGION }}
-          whitelist-runner-ip: 'true'
+  #     - name: Setup EKS Access
+  #       id: eks-access
+  #       uses: Accenture-NEU/312826_ci-cd/.github/actions/setup-eks-access@dev
+  #       with:
+  #         environment: ${{ needs.determine-context.outputs.environment }}
+  #         aws-region: ${{ vars.AWS_REGION }}
+  #         whitelist-runner-ip: 'true'
 
-      - name: Wait for EKS API access propagation
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/wait-for-eks-api@dev
-        with:
-          eks-cluster-name: ${{ steps.eks-access.outputs.eks-cluster-name }}
-          aws-region: ${{ vars.AWS_REGION }}
-      # ----------------------------------------
-      # SSM Parameter Substitution (Optional)
-      # ----------------------------------------
-      - name: Read SSM Parameters
-        id: ssm-vars
-        if: inputs.ssm-parameters != ''
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/ssm-envsubst@dev
-        with:
-          environment: ${{ needs.determine-context.outputs.environment }}
-          parameters: ${{ inputs.ssm-parameters }}
-          fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
-          mask-values: 'true'
+  #     - name: Wait for EKS API access propagation
+  #       uses: Accenture-NEU/312826_ci-cd/.github/actions/wait-for-eks-api@dev
+  #       with:
+  #         eks-cluster-name: ${{ steps.eks-access.outputs.eks-cluster-name }}
+  #         aws-region: ${{ vars.AWS_REGION }}
+  #     # ----------------------------------------
+  #     # SSM Parameter Substitution (Optional)
+  #     # ----------------------------------------
+  #     - name: Read SSM Parameters
+  #       id: ssm-vars
+  #       if: inputs.ssm-parameters != ''
+  #       uses: Accenture-NEU/312826_ci-cd/.github/actions/ssm-envsubst@dev
+  #       with:
+  #         environment: ${{ needs.determine-context.outputs.environment }}
+  #         parameters: ${{ inputs.ssm-parameters }}
+  #         fail-on-missing: ${{ inputs.ssm-fail-on-missing }}
+  #         mask-values: 'true'
 
-      - name: Substitute SSM values in manifests
-        if: inputs.ssm-parameters != ''
-        shell: bash
-        run: |
-          echo "📝 Substituting SSM parameters in Kubernetes manifests..."
+  #     - name: Substitute SSM values in manifests
+  #       if: inputs.ssm-parameters != ''
+  #       shell: bash
+  #       run: |
+  #         echo "📝 Substituting SSM parameters in Kubernetes manifests..."
           
-          # Source the environment file with all SSM values
-          if [ -f "${{ steps.ssm-vars.outputs.env-file }}" ]; then
-            source "${{ steps.ssm-vars.outputs.env-file }}"
-          fi
+  #         # Source the environment file with all SSM values
+  #         if [ -f "${{ steps.ssm-vars.outputs.env-file }}" ]; then
+  #           source "${{ steps.ssm-vars.outputs.env-file }}"
+  #         fi
           
-          # Build list of SSM variables to substitute (format: $VAR1 $VAR2)
-          # This prevents envsubst from replacing other placeholders
-          SSM_VAR_LIST=""
-          while IFS= read -r line; do
-            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
-              continue
-            fi
-            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
-            if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
-              echo "❌ Invalid SSM parameter variable name: '$VAR_NAME'"
-              echo "   Expected format: ^[A-Z_][A-Z0-9_]*$"
-              exit 1
-            fi
-            SSM_VAR_LIST="${SSM_VAR_LIST} \$${VAR_NAME}"
-          done <<< "${{ inputs.ssm-parameters }}"
+  #         # Build list of SSM variables to substitute (format: $VAR1 $VAR2)
+  #         # This prevents envsubst from replacing other placeholders
+  #         SSM_VAR_LIST=""
+  #         while IFS= read -r line; do
+  #           if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+  #             continue
+  #           fi
+  #           VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+  #           if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+  #             echo "❌ Invalid SSM parameter variable name: '$VAR_NAME'"
+  #             echo "   Expected format: ^[A-Z_][A-Z0-9_]*$"
+  #             exit 1
+  #           fi
+  #           SSM_VAR_LIST="${SSM_VAR_LIST} \$${VAR_NAME}"
+  #         done <<< "${{ inputs.ssm-parameters }}"
           
-          echo "   Variables to substitute:${SSM_VAR_LIST}"
+  #         echo "   Variables to substitute:${SSM_VAR_LIST}"
           
-          # Find and substitute in all yaml files in manifests path
-          MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
+  #         # Find and substitute in all yaml files in manifests path
+  #         MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
-          find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
-          while IFS= read -r -d '' file; do
-            echo "   File content before substitution:"
-            cat "$file"
-            if grep -q '\${' "$file"; then
-              echo "   Substituting SSM vars in: $file"
-              envsubst "${SSM_VAR_LIST}" < "$file" > "${file}.tmp"
-              mv "${file}.tmp" "$file"
-            fi
-            echo "   File content after substitution:"
-            cat "$file"
-          done
+  #         find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0 | \
+  #         while IFS= read -r -d '' file; do
+  #           echo "   File content before substitution:"
+  #           cat "$file"
+  #           if grep -q '\${' "$file"; then
+  #             echo "   Substituting SSM vars in: $file"
+  #             envsubst "${SSM_VAR_LIST}" < "$file" > "${file}.tmp"
+  #             mv "${file}.tmp" "$file"
+  #           fi
+  #           echo "   File content after substitution:"
+  #           cat "$file"
+  #         done
           
-          echo "✅ SSM parameter substitution complete"
+  #         echo "✅ SSM parameter substitution complete"
 
-      # ----------------------------------------
-      # GitHub Secret/Variable Substitution (Optional)
-      # ----------------------------------------
-      - name: Substitute secret parameters in manifests
-        shell: bash
-        env:
-          SECRET_PARAMS: ${{ secrets.secret-parameters }}
-        run: |
-          if [ -z "${SECRET_PARAMS}" ]; then
-            echo "ℹ️ No secret parameters provided, skipping substitution"
-            exit 0
-          fi
+  #     # ----------------------------------------
+  #     # GitHub Secret/Variable Substitution (Optional)
+  #     # ----------------------------------------
+  #     - name: Substitute secret parameters in manifests
+  #       shell: bash
+  #       env:
+  #         SECRET_PARAMS: ${{ secrets.secret-parameters }}
+  #       run: |
+  #         if [ -z "${SECRET_PARAMS}" ]; then
+  #           echo "ℹ️ No secret parameters provided, skipping substitution"
+  #           exit 0
+  #         fi
 
-          echo "🔐 Substituting secret parameters in Kubernetes manifests..."
+  #         echo "🔐 Substituting secret parameters in Kubernetes manifests..."
           
-          MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
+  #         MANIFESTS_PATH="${{ steps.deploy-paths.outputs.manifests-path }}"
           
-          # Create a temporary file to collect validated export statements
-          # so they can be sourced later before manifest substitution
-          EXPORT_FILE=$(mktemp)
+  #         # Create a temporary file to collect validated export statements
+  #         # so they can be sourced later before manifest substitution
+  #         EXPORT_FILE=$(mktemp)
           
-          # Parse each ENV_VAR_NAME=value line and validate
-          while IFS= read -r line; do
-            # Skip empty lines and comments
-            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
-              continue
-            fi
+  #         # Parse each ENV_VAR_NAME=value line and validate
+  #         while IFS= read -r line; do
+  #           # Skip empty lines and comments
+  #           if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+  #             continue
+  #           fi
             
-            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
-            VAR_VALUE="${line#*=}"
+  #           VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+  #           VAR_VALUE="${line#*=}"
             
-            # Validate variable name
-            if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
-              echo "❌ ERROR: '${VAR_NAME}' is not a valid environment variable name (use UPPER_SNAKE_CASE)"
-              exit 1
-            fi
+  #           # Validate variable name
+  #           if ! [[ "$VAR_NAME" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+  #             echo "❌ ERROR: '${VAR_NAME}' is not a valid environment variable name (use UPPER_SNAKE_CASE)"
+  #             exit 1
+  #           fi
             
-            if [ -z "$VAR_VALUE" ]; then
-              echo "❌ ERROR: Empty value for ${VAR_NAME}; this would leave \${${VAR_NAME}} unresolved in manifests"
-              exit 1
-            fi
+  #           if [ -z "$VAR_VALUE" ]; then
+  #             echo "❌ ERROR: Empty value for ${VAR_NAME}; this would leave \${${VAR_NAME}} unresolved in manifests"
+  #             exit 1
+  #           fi
             
-            # Mask value in logs
-            echo "::add-mask::${VAR_VALUE}"
-            echo "   ✅ ${VAR_NAME} length: ${#VAR_VALUE}"
+  #           # Mask value in logs
+  #           echo "::add-mask::${VAR_VALUE}"
+  #           echo "   ✅ ${VAR_NAME} length: ${#VAR_VALUE}"
             
-            # Write export to temp file with proper escaping
-            # Escape single quotes by replacing ' with '\''
-            ESCAPED_VALUE="${VAR_VALUE//\'/\'\\\'\'}"
-            echo "export ${VAR_NAME}='${ESCAPED_VALUE}'" >> "${EXPORT_FILE}"
-          done <<< "${SECRET_PARAMS}"
+  #           # Write export to temp file with proper escaping
+  #           # Escape single quotes by replacing ' with '\''
+  #           ESCAPED_VALUE="${VAR_VALUE//\'/\'\\\'\'}"
+  #           echo "export ${VAR_NAME}='${ESCAPED_VALUE}'" >> "${EXPORT_FILE}"
+  #         done <<< "${SECRET_PARAMS}"
 
-          # Build list of secret variables to substitute (format: $VAR1 $VAR2)
-          # This prevents envsubst from replacing other placeholders
-          SECRET_VAR_LIST=""
-          while IFS= read -r line; do
-            if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
-              continue
-            fi
-            VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
-            SECRET_VAR_LIST="${SECRET_VAR_LIST} \$${VAR_NAME}"
-          done <<< "${SECRET_PARAMS}"
+  #         # Build list of secret variables to substitute (format: $VAR1 $VAR2)
+  #         # This prevents envsubst from replacing other placeholders
+  #         SECRET_VAR_LIST=""
+  #         while IFS= read -r line; do
+  #           if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+  #             continue
+  #           fi
+  #           VAR_NAME=$(printf '%s' "${line%%=*}" | xargs)
+  #           SECRET_VAR_LIST="${SECRET_VAR_LIST} \$${VAR_NAME}"
+  #         done <<< "${SECRET_PARAMS}"
           
-          # Source the exports to make them available in current shell
-          source "${EXPORT_FILE}"
-          rm -f "${EXPORT_FILE}"
+  #         # Source the exports to make them available in current shell
+  #         source "${EXPORT_FILE}"
+  #         rm -f "${EXPORT_FILE}"
           
-          echo "   ✅ All secret variables exported"
-          echo "   Variables to substitute:${SECRET_VAR_LIST}"
-          # Find and substitute in all yaml files in manifests path
-          echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
+  #         echo "   ✅ All secret variables exported"
+  #         echo "   Variables to substitute:${SECRET_VAR_LIST}"
+  #         # Find and substitute in all yaml files in manifests path
+  #         echo "   Substituting in manifests at: ${MANIFESTS_PATH}"
           
-          # Use process substitution to avoid subshell (keeps exported vars available)
-          while IFS= read -r -d '' file; do
-            echo "   Checking file: $file"
-            # echo "   File content before substitution:"            
-            # cat "$file"
-            if grep -q '\${' "$file"; then
-              echo "   Substituting secret vars in: $file"
-              envsubst "${SECRET_VAR_LIST}" < "$file" > "${file}.tmp"
-              mv "${file}.tmp" "$file"
-            fi
-            # echo "   File content after substitution:"
-            # cat "$file"
-          done < <(find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0)
+  #         # Use process substitution to avoid subshell (keeps exported vars available)
+  #         while IFS= read -r -d '' file; do
+  #           echo "   Checking file: $file"
+  #           # echo "   File content before substitution:"            
+  #           # cat "$file"
+  #           if grep -q '\${' "$file"; then
+  #             echo "   Substituting secret vars in: $file"
+  #             envsubst "${SECRET_VAR_LIST}" < "$file" > "${file}.tmp"
+  #             mv "${file}.tmp" "$file"
+  #           fi
+  #           # echo "   File content after substitution:"
+  #           # cat "$file"
+  #         done < <(find "${MANIFESTS_PATH}" \( -name '*.yaml' -o -name '*.yml' \) -print0)
           
-          echo "✅ Secret parameter substitution complete"
+  #         echo "✅ Secret parameter substitution complete"
 
-      - name: Deploy to Kubernetes
-        id: deploy
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/k8s-deploy@dev
-        with:
-          manifests-path: ${{ steps.deploy-paths.outputs.manifests-path }}
-          namespace: ${{ inputs.k8s-namespace || inputs.ecr-repository }}
-          image: ${{ needs.build.outputs.image-uri }}
-          image-placeholder: ${{ inputs.image-placeholder || inputs.ecr-repository }}
-          deployment-name: ${{ inputs.k8s-deployment-name || inputs.ecr-repository }}
-          use-kustomize: ${{ inputs.use-kustomize }}
-          kustomize-overlay: ${{ inputs.kustomize-overlay }}
-          dry-run: ${{ inputs.dry-run }}
-          create-namespace: ${{ inputs.create-namespace }}
+  #     - name: Deploy to Kubernetes
+  #       id: deploy
+  #       uses: Accenture-NEU/312826_ci-cd/.github/actions/k8s-deploy@dev
+  #       with:
+  #         manifests-path: ${{ steps.deploy-paths.outputs.manifests-path }}
+  #         namespace: ${{ inputs.k8s-namespace || inputs.ecr-repository }}
+  #         image: ${{ needs.build.outputs.image-uri }}
+  #         image-placeholder: ${{ inputs.image-placeholder || inputs.ecr-repository }}
+  #         deployment-name: ${{ inputs.k8s-deployment-name || inputs.ecr-repository }}
+  #         use-kustomize: ${{ inputs.use-kustomize }}
+  #         kustomize-overlay: ${{ inputs.kustomize-overlay }}
+  #         dry-run: ${{ inputs.dry-run }}
+  #         create-namespace: ${{ inputs.create-namespace }}
 
-      - name: Remove Runner IP from EKS whitelist
-        if: always()
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/eks-ip-whitelist@dev
-        with:
-          action: remove
-          eks_cluster_name: ${{ steps.eks-access.outputs.eks-cluster-name }}
-          aws_region: ${{ vars.AWS_REGION }}
+  #     - name: Remove Runner IP from EKS whitelist
+  #       if: always()
+  #       uses: Accenture-NEU/312826_ci-cd/.github/actions/eks-ip-whitelist@dev
+  #       with:
+  #         action: remove
+  #         eks_cluster_name: ${{ steps.eks-access.outputs.eks-cluster-name }}
+  #         aws_region: ${{ vars.AWS_REGION }}
 
-      - name: Deployment Summary
-        run: |
-          echo "## 🚀 Deployment Complete" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
-          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Environment | ${{ needs.determine-context.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Namespace | ${{ inputs.k8s-namespace || inputs.ecr-repository }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Image | \`${{ needs.build.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Cluster | ${{ steps.eks-access.outputs.eks-cluster-name }} |" >> $GITHUB_STEP_SUMMARY
+  #     - name: Deployment Summary
+  #       run: |
+  #         echo "## 🚀 Deployment Complete" >> $GITHUB_STEP_SUMMARY
+  #         echo "" >> $GITHUB_STEP_SUMMARY
+  #         echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+  #         echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+  #         echo "| Environment | ${{ needs.determine-context.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+  #         echo "| Namespace | ${{ inputs.k8s-namespace || inputs.ecr-repository }} |" >> $GITHUB_STEP_SUMMARY
+  #         echo "| Image | \`${{ needs.build.outputs.image-uri }}\` |" >> $GITHUB_STEP_SUMMARY
+  #         echo "| Cluster | ${{ steps.eks-access.outputs.eks-cluster-name }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
   # JOB 5: SECURITY SCAN (Optional)
