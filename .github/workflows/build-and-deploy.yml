@@ -31,21 +31,20 @@ on:
           - canvas-backend
           - canvas-collab
           - canvas-web
-          - construct-asl
           - code-structure
           - compliance-generation
+          - construct-asl
           - control-plane-api
           - control-tower
           - databasemcp
           - enterprise-memory
           - golden-fastapi-template
+          - helmgenerator-agent
           - ih-agents-code-builder
           - ih-agents-code-deployer
-          - integration-hub
-          - marketplace-ui
-          - scm-mcp
-          - helmgenerator-agent
+          - ih-agents-multiagent
           - imagegenerator-agent
+          - integration-hub
           - lang-translation-agent
           - marketplace-ui
           - milvus-mcp
@@ -58,6 +57,7 @@ on:
           - secretstore-mcp
           - security-agent
           - tools-api
+          - tools-mcp
           - ump-api
           - ump-canvas-backend
           - ump-canvas-web
