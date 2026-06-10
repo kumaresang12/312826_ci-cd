@@ -662,11 +662,25 @@ jobs:
         run: |
           NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
 
-          # Ensure namespace exists
+          # Ensure primary namespace exists
           kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
 
-          # Apply manifests
-          kubectl apply -f artifact/rendered-manifests.yaml -n "$NAMESPACE"
+          # Ensure additional namespaces declared in manifests exist (use yq for
+          # reliable YAML parsing instead of brittle grep/awk)
+          EXTRA_NS=$(yq eval-all 'select(.metadata.namespace != null) | .metadata.namespace' artifact/rendered-manifests.yaml 2>/dev/null | sort -u | grep -v "^${NAMESPACE}$" || true)
+          for NS in $EXTRA_NS; do
+            if [ -n "$NS" ] && [ "$NS" != "null" ] && [ "$NS" != "---" ]; then
+              echo "Ensuring namespace exists: $NS"
+              kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
+            fi
+          done
+
+          # Set the default namespace in kubectl context so that any resource
+          # without an explicit metadata.namespace is applied to $NAMESPACE.
+          # Resources that declare their own namespace still target it directly.
+          kubectl config set-context --current --namespace="$NAMESPACE"
+
+          kubectl apply -f artifact/rendered-manifests.yaml
 
           echo "✅ Manifests applied"
 
