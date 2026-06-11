@@ -1,0 +1,8 @@
+# Performance Environment Configuration
+# ======================================
+# Runtime configuration for performance testing environment (perf01).
+
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: INFO
+  DEBUG: "false"

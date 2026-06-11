@@ -19,7 +19,7 @@ namespace: canvas
 source:
   repository: Accenture-NEU/312826_Canvas
   path: collab
-  buildWorkflow: canvas-collab.yml
+  buildWorkflow: build-canvas-collab.yml
 
 # Docker image configuration
 image:

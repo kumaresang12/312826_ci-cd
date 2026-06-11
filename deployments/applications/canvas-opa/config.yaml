@@ -1,0 +1,55 @@
+# Application Deployment Configuration
+# =====================================
+# Canvas OPA - Open Policy Agent for Canvas RBAC
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: canvas-opa
+  team: reinvention-ai
+  description: Canvas OPA - Open Policy Agent for Canvas platform authorization
+
+# Default namespace
+namespace: canvas
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_Canvas
+  path: opa
+  buildWorkflow: build-canvas-opa.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/canvas-opa
+
+# Deployment configuration
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: canvas-opa
+
+# Health check configuration
+health:
+  endpoint: /health
+  port: 8181
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Scaling defaults
+scaling:
+  minReplicas: 2
+  maxReplicas: 5
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []

@@ -19,7 +19,7 @@ namespace: canvas
 source:
   repository: Accenture-NEU/312826_Canvas
   path: web
-  buildWorkflow: canvas-web.yml
+  buildWorkflow: build-canvas-web.yml
 
 # Docker image configuration
 image:
