@@ -30,6 +30,7 @@ on:
           - a2avalidator
           - canvas-backend
           - canvas-collab
+          - canvas-opa
           - canvas-web
           - construct-asl
           - code-structure

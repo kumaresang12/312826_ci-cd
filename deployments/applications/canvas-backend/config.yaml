@@ -19,7 +19,7 @@ namespace: canvas
 source:
   repository: Accenture-NEU/312826_Canvas
   path: backend
-  buildWorkflow: canvas-backend.yml
+  buildWorkflow: build-canvas-backend.yml
 
 # Docker image configuration
 image:
