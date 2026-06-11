@@ -1145,9 +1145,6 @@ jobs:
           fi
           echo "artifact-bucket=${ARTIFACT_BUCKET}" >> $GITHUB_OUTPUT
           
-          # Export template configs as JSON for later use
-          yq eval '.templates' "$ENV_CONFIG" -o=json > /tmp/template-config.json
-          
           # Export env vars
           yq eval '.env // {}' "$ENV_CONFIG" -o=json > /tmp/env-config.json
           
