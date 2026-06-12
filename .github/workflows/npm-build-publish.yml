@@ -514,9 +514,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: build-output
-          path: |
-            ${{ inputs.working-directory }}/${{ inputs.build-output-path || 'dist' }}
-            ${{ inputs.working-directory }}/${{ inputs.docker-context }}
+          path: ${{ inputs.working-directory }}
           if-no-files-found: warn
           retention-days: 1
 

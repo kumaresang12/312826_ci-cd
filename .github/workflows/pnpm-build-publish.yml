@@ -242,6 +242,8 @@ env:
   AWS_REGION: us-east-1
   AWS_ACCOUNT_ID: '952787156724'
   S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+  CODEARTIFACT_DOMAIN: 'riai'
+  CODEARTIFACT_REPOSITORY: 'npm-internal'
 
 jobs:
   # ============================================
@@ -504,7 +506,25 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Configure AWS credentials
+      - name: Configure AWS credentials for CodeArtifact (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Authenticate npm with CodeArtifact
+        run: |
+          aws codeartifact login \
+            --tool npm \
+            --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --region ${{ env.AWS_REGION }}
+
+      - name: Copy .npmrc to Docker build context
+        run: cp ~/.npmrc "${{ inputs.working-directory }}/.npmrc"
+
+      - name: Configure AWS credentials for ECR (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
@@ -524,6 +544,10 @@ jobs:
           image-tag: ${{ needs.version.outputs.version }}
           additional-tags: sha-${{ inputs.caller-sha || github.sha }}
           platforms: ${{ inputs.docker-platforms }}
+
+      - name: Remove .npmrc from build context
+        if: always()
+        run: rm -f "${{ inputs.working-directory }}/.npmrc"
 
       - name: Output build info
         run: |
