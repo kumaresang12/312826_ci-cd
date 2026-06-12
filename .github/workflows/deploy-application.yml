@@ -343,6 +343,13 @@ jobs:
               echo "::error::ECS config not found: ${ARTIFACT_PATH}/ecs-config.yaml"
               exit 1
             fi
+
+            # Download task-definitions directory
+            mkdir -p artifact/task-definitions
+            if aws s3 ls "${ARTIFACT_PATH}/task-definitions/" > /dev/null 2>&1; then
+              aws s3 cp --recursive "${ARTIFACT_PATH}/task-definitions/" artifact/task-definitions/
+              echo "✅ Downloaded task-definitions/"
+            fi
             
             echo "manifests-type=ecs" >> $GITHUB_OUTPUT
           fi
