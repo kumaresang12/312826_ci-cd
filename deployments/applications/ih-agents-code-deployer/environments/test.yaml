@@ -1,0 +1,26 @@
+# Test Environment Configuration
+# ===============================
+# Runtime configuration for test environment (uat01).
+# Used for user acceptance testing and validation.
+
+# ECS service configuration
+ecs:
+  desiredCount: 1
+
+# Agent model configuration
+# These values are injected as container environment variables
+agents:
+  deployer:
+    MODEL_ID: us.anthropic.claude-sonnet-4-20250514-v1:0
+    MAX_TOKENS: "16384"
+    BUILD_MAX_TOKENS: "65536"
+    BEDROCK_TIMEOUT: "300"
+    BEDROCK_READ_TIMEOUT: "300"
+
+# Environment variables for all agents
+env:
+  LOG_LEVEL: INFO
+  GITLAB_ENABLED: "true"
+  GITLAB_URL: https://gitlab.com
+  OUTPUT_FORMAT: md
+  BEDROCK_AUTH_MODE: role

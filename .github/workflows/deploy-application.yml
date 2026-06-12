@@ -36,15 +36,18 @@ on:
           - canvas-collab
           - canvas-opa
           - canvas-web
-          - construct-asl
           - code-structure
           - compliance-generation
+          - construct-asl
           - control-plane-api
           - control-tower
           - databasemcp
           - enterprise-memory
           - golden-fastapi-template
           - helmgenerator-agent
+          - ih-agents-code-builder
+          - ih-agents-code-deployer
+          - ih-agents-multiagent
           - imagegenerator-agent
           - integration-hub
           - lang-translation-agent
@@ -61,8 +64,8 @@ on:
           - tools-api
           - tools-mcp
           - ump-api
-          - ump-canvas-web
           - ump-canvas-backend
+          - ump-canvas-web
           - ump-enterprise-memory
 
       version:
@@ -304,6 +307,17 @@ jobs:
             echo "::error::Please ensure the application has been built with version ${VERSION}"
             exit 1
           fi
+          
+          # Determine deployment type from manifest and ensure it matches application config
+          DEPLOY_TYPE=$(jq -r '.deployment.type // "kustomize"' artifact/artifact-manifest.json)
+          CONFIG_DEPLOY_TYPE=$(yq eval '.deployment.type // "kustomize"' "deployments/applications/${APP}/config.yaml")
+          if [ "$DEPLOY_TYPE" != "$CONFIG_DEPLOY_TYPE" ]; then
+            echo "::error::Deployment type mismatch: config.yaml=${CONFIG_DEPLOY_TYPE}, artifact-manifest.json=${DEPLOY_TYPE}"
+            exit 1
+          fi
+          echo "Deployment type from manifest: $DEPLOY_TYPE"
+          
+          # Download K8s manifests (kustomize/raw)
 
           # Download manifests
           if aws s3 ls "${ARTIFACT_PATH}/k8s-manifests.tar.gz" > /dev/null 2>&1; then
@@ -317,6 +331,30 @@ jobs:
             aws s3 cp "${ARTIFACT_PATH}/helm-chart.tgz" artifact/
             echo "manifests-type=helm" >> $GITHUB_OUTPUT
           fi
+          
+          # Download ECS artifacts if exists
+          if [ "$DEPLOY_TYPE" = "ecs" ]; then
+            echo "Downloading ECS artifacts..."
+            
+            # Download ecs-config.yaml
+            if aws s3 ls "${ARTIFACT_PATH}/ecs-config.yaml" > /dev/null 2>&1; then
+              aws s3 cp "${ARTIFACT_PATH}/ecs-config.yaml" artifact/
+              echo "✅ Downloaded ecs-config.yaml"
+            else
+              echo "::error::ECS config not found: ${ARTIFACT_PATH}/ecs-config.yaml"
+              exit 1
+            fi
+
+            # Download task-definitions directory
+            mkdir -p artifact/task-definitions
+            if aws s3 ls "${ARTIFACT_PATH}/task-definitions/" > /dev/null 2>&1; then
+              aws s3 cp --recursive "${ARTIFACT_PATH}/task-definitions/" artifact/task-definitions/
+              echo "✅ Downloaded task-definitions/"
+            fi
+            
+            echo "manifests-type=ecs" >> $GITHUB_OUTPUT
+          fi
+          
 
           # Download deploy values if exists
           if aws s3 ls "${ARTIFACT_PATH}/deploy-values.yaml" > /dev/null 2>&1; then
@@ -959,16 +997,746 @@ jobs:
           aws_region: ${{ vars.AWS_REGION }}
 
   # ============================================
+  # JOB: DEPLOY (ECS)
+  # ============================================
+  deploy-ecs:
+    name: Deploy (ECS)
+    runs-on: ubuntu-latest
+    needs: prepare
+    if: needs.prepare.outputs.deployment-type == 'ecs'
+    environment: ${{ inputs.environment }}
+    
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+          yq --version
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: deployment-artifacts
+          path: artifact/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Resolve infrastructure values
+        id: infra
+        run: |
+          ENV="${{ inputs.environment }}"
+          ACCOUNT_ID="${{ vars.AWS_ACCOUNT_ID }}"
+          REGION="${{ vars.AWS_REGION }}"
+          
+          echo "Resolving infrastructure for environment: $ENV"
+          echo "Using SSM parameters published by ih-agents Terraform module"
+          echo ""
+          
+          # SSM prefix for ih-agents resources
+          SSM_PREFIX="/${ENV}/riai/integration_hub/ih-agents"
+          
+          # Cluster name from SSM
+          CLUSTER=$(aws ssm get-parameter --name "${SSM_PREFIX}/cluster_name" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$CLUSTER" ]; then
+            echo "::error::Failed to get cluster name from SSM parameter ${SSM_PREFIX}/cluster_name"
+            exit 1
+          fi
+          echo "cluster=${CLUSTER}" >> $GITHUB_OUTPUT
+          
+          # Task role ARN from SSM
+          TASK_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_role_arn" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$TASK_ROLE" ]; then
+            echo "::error::Failed to get task role ARN from SSM parameter ${SSM_PREFIX}/task_role_arn"
+            exit 1
+          fi
+          echo "task-role-arn=${TASK_ROLE}" >> $GITHUB_OUTPUT
+          
+          # Task execution role ARN from SSM
+          EXEC_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_execution_role_arn" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$EXEC_ROLE" ]; then
+            echo "::error::Failed to get task execution role ARN from SSM parameter ${SSM_PREFIX}/task_execution_role_arn"
+            exit 1
+          fi
+          echo "execution-role-arn=${EXEC_ROLE}" >> $GITHUB_OUTPUT
+          
+          # Private subnets from SSM
+          echo "Fetching network configuration from SSM..."
+          SUBNETS=$(aws ssm get-parameter --name "${SSM_PREFIX}/private_subnet_ids" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$SUBNETS" ]; then
+            echo "::error::Failed to get subnets from SSM parameter ${SSM_PREFIX}/private_subnet_ids"
+            exit 1
+          fi
+          echo "private-subnets=${SUBNETS}" >> $GITHUB_OUTPUT
+          
+          VPC_ID=$(aws ssm get-parameter --name "/${ENV}/riai/vpc/id" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$VPC_ID" ]; then
+            echo "::error::Failed to get VPC ID from SSM parameter /${ENV}/riai/vpc/id"
+            exit 1
+          fi
+          echo "vpc-id=${VPC_ID}" >> $GITHUB_OUTPUT
+          
+          # Security group lookup via SSM (published by ih-agents Terraform module)
+          SG_ID=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_security_group_id" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$SG_ID" ]; then
+            echo "::error::Failed to get security group ID from SSM parameter ${SSM_PREFIX}/task_security_group_id"
+            exit 1
+          fi
+          echo "security-group-id=${SG_ID}" >> $GITHUB_OUTPUT
+          
+          # ALB ARN lookup via SSM (published by ih-agents Terraform module)
+          ALB_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_arn" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$ALB_ARN" ]; then
+            echo "::error::Failed to get ALB ARN from SSM parameter ${SSM_PREFIX}/alb_arn"
+            exit 1
+          fi
+          echo "alb-arn=${ALB_ARN}" >> $GITHUB_OUTPUT
+          
+          # HTTPS Listener ARN lookup via SSM (published by ih-agents Terraform module)
+          LISTENER_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_https_listener_arn" \
+            --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+          
+          if [ -z "$LISTENER_ARN" ]; then
+            echo "::error::Failed to get HTTPS listener ARN from SSM parameter ${SSM_PREFIX}/alb_https_listener_arn"
+            exit 1
+          fi
+          echo "listener-arn=${LISTENER_ARN}" >> $GITHUB_OUTPUT
+          
+          echo ""
+          echo "✅ Infrastructure values resolved:"
+          echo "  Cluster: ${CLUSTER}"
+          echo "  VPC: ${VPC_ID}"
+          echo "  Subnets: ${SUBNETS}"
+          echo "  Security Group: ${SG_ID}"
+          echo "  ALB ARN: ${ALB_ARN}"
+          echo "  Listener ARN: ${LISTENER_ARN}"
+
+      - name: Load environment configuration
+        id: env-config
+        run: |
+          APP="${{ inputs.application }}"
+          ENV="${{ inputs.environment }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          
+          BASE_CONFIG="deployments/applications/${APP}/config.yaml"
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          if [ ! -f "$ENV_CONFIG" ]; then
+            echo "::error::Environment config not found: $ENV_CONFIG"
+            exit 1
+          fi
+          
+          echo "Loading environment config: $ENV_CONFIG"
+          
+          # Extract desired count
+          DESIRED_COUNT=$(yq eval '.ecs.desiredCount // 2' "$ENV_CONFIG")
+          echo "desired-count=${DESIRED_COUNT}" >> $GITHUB_OUTPUT
+          
+          # Extract artifact bucket pattern from base config and substitute environment name
+          ARTIFACT_BUCKET_PATTERN=$(yq eval '.deployment.ecs.artifactBucketPattern // ""' "$BASE_CONFIG")
+          if [ -n "$ARTIFACT_BUCKET_PATTERN" ]; then
+            ARTIFACT_BUCKET=$(echo "$ARTIFACT_BUCKET_PATTERN" | sed "s/{env}/${ENV}/g")
+          else
+            ARTIFACT_BUCKET=""
+          fi
+          echo "artifact-bucket=${ARTIFACT_BUCKET}" >> $GITHUB_OUTPUT
+          
+          # Export env vars
+          yq eval '.env // {}' "$ENV_CONFIG" -o=json > /tmp/env-config.json
+          
+          echo "✅ Environment configuration loaded"
+          echo "  Desired Count: ${DESIRED_COUNT}"
+          echo "  Artifact Bucket: ${ARTIFACT_BUCKET}"
+
+      - name: Load environment values
+        id: env-values
+        run: |
+          APP="${{ inputs.application }}"
+          ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
+          
+          # Check for environment-specific config
+          ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+          
+          if [ -f "$ENV_CONFIG" ]; then
+            echo "Loading environment config: $ENV_CONFIG"
+            
+            # Export env vars from the 'env:' section
+            while IFS= read -r line; do
+              if [ -n "$line" ]; then
+                key="${line%%=*}"
+                value="${line#*=}"
+                if echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
+                  echo "${key}=${value}" >> "$GITHUB_ENV"
+                  echo "  Exported: ${key}"
+                fi
+              fi
+            done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
+            
+            # Export agent-specific vars to JSON for later use
+            yq eval '.agents // {}' "$ENV_CONFIG" -o=json > /tmp/agents-vars.json
+          else
+            echo "No environment config found at: $ENV_CONFIG"
+            echo "{}" > /tmp/agents-vars.json
+          fi
+
+      - name: Resolve placeholders from deploy-values.yaml
+        if: needs.prepare.outputs.has-deploy-values == 'true'
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          echo "📋 Processing deploy-values.yaml for ECS placeholder substitution..."
+          
+          VALUES_FILE="artifact/deploy-values.yaml"
+          if [ ! -f "$VALUES_FILE" ]; then
+            echo "::warning::deploy-values.yaml not found in artifacts"
+            exit 0
+          fi
+          
+          # Get all placeholder keys (try both .values and .placeholders for compatibility)
+          PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          if [ -z "$PLACEHOLDERS" ]; then
+            PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+          fi
+          
+          if [ -z "$PLACEHOLDERS" ]; then
+            echo "ℹ️ No placeholders defined in deploy-values.yaml"
+            exit 0
+          fi
+          
+          echo "Found placeholders:"
+          echo "$PLACEHOLDERS"
+          echo ""
+          
+          # Initialize resolved values JSON
+          echo "{}" > /tmp/resolved-values.json
+          
+          # Process each placeholder
+          for KEY in $PLACEHOLDERS; do
+            # Try .values first, then .placeholders for compatibility
+            SOURCE=$(yq eval ".values.\"${KEY}\" // .placeholders.\"${KEY}\"" "$VALUES_FILE")
+            echo "  Processing: ${KEY} (source: ${SOURCE})"
+            
+            # Parse source type and path (handle ?default=value suffix)
+            SOURCE_TYPE=$(echo "$SOURCE" | cut -d':' -f1)
+            SOURCE_PATH_RAW=$(echo "$SOURCE" | sed 's|^[a-z]*://||')
+            SOURCE_PATH=$(echo "$SOURCE_PATH_RAW" | cut -d'?' -f1)
+            DEFAULT_VALUE=$(echo "$SOURCE_PATH_RAW" | grep -oP '(?<=\?default=).*' || echo "")
+            
+            VALUE=""
+            case "$SOURCE_TYPE" in
+              ssm)
+                RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                ;;
+              secret)
+                SECRET_NAME="${SOURCE_PATH}"
+                VALUE=$(echo "$GITHUB_SECRETS_JSON" | jq -r ".\"${SECRET_NAME}\" // empty" 2>/dev/null || echo "")
+                ;;
+              var)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE=$(echo "$GITHUB_VARS_JSON" | jq -r ".\"${VAR_NAME}\" // empty" 2>/dev/null || echo "")
+                ;;
+              env)
+                VAR_NAME="${SOURCE_PATH}"
+                VALUE="${!VAR_NAME:-}"
+                ;;
+              secretsmanager)
+                # AWS Secrets Manager - resolve ${ENVIRONMENT} placeholder
+                SECRET_ID=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                echo "    Fetching Secrets Manager: ${SECRET_ID}"
+                VALUE=$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --query 'SecretString' --output text 2>/dev/null || echo "")
+                ;;
+              *)
+                echo "::warning::Unknown source type: ${SOURCE_TYPE} for ${KEY}"
+                continue
+                ;;
+            esac
+            
+            if [ -n "$VALUE" ]; then
+              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ] || [ "$SOURCE_TYPE" = "secretsmanager" ]; then
+                echo "::add-mask::${VALUE}"
+              fi
+              # Add to resolved values JSON
+              jq --arg key "$KEY" --arg value "$VALUE" '. + {($key): $value}' /tmp/resolved-values.json > /tmp/resolved-values.tmp.json
+              mv /tmp/resolved-values.tmp.json /tmp/resolved-values.json
+              # Also export to GITHUB_ENV for backward compatibility
+              {
+                echo "${KEY}<<__EOF__"
+                echo "${VALUE}"
+                echo "__EOF__"
+              } >> "$GITHUB_ENV"
+              echo "    ✅ Resolved ${KEY}"
+            else
+              if [ -n "$DEFAULT_VALUE" ]; then
+                jq --arg key "$KEY" --arg value "$DEFAULT_VALUE" '. + {($key): $value}' /tmp/resolved-values.json > /tmp/resolved-values.tmp.json
+                mv /tmp/resolved-values.tmp.json /tmp/resolved-values.json
+                echo "${KEY}=${DEFAULT_VALUE}" >> "$GITHUB_ENV"
+                echo "    ⚠️ Using default for ${KEY}: ${DEFAULT_VALUE}"
+              else
+                echo "    ❌ No value resolved for ${KEY}"
+              fi
+            fi
+          done
+          
+          echo ""
+          echo "✅ Placeholder resolution complete"
+          echo "Resolved values:"
+          jq 'keys' /tmp/resolved-values.json
+
+      - name: Deploy ECS agents
+        env:
+          CLUSTER: ${{ steps.infra.outputs.cluster }}
+          TASK_ROLE_ARN: ${{ steps.infra.outputs.task-role-arn }}
+          EXECUTION_ROLE_ARN: ${{ steps.infra.outputs.execution-role-arn }}
+          SUBNETS: ${{ steps.infra.outputs.private-subnets }}
+          SECURITY_GROUP: ${{ steps.infra.outputs.security-group-id }}
+          ALB_ARN: ${{ steps.infra.outputs.alb-arn }}
+          LISTENER_ARN: ${{ steps.infra.outputs.listener-arn }}
+          VPC_ID: ${{ steps.infra.outputs.vpc-id }}
+          DESIRED_COUNT: ${{ steps.env-config.outputs.desired-count }}
+          ARTIFACT_BUCKET: ${{ steps.env-config.outputs.artifact-bucket }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          IMAGE_TAG: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -e
+          
+          ENV="${{ inputs.environment }}"
+          ECR_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${{ needs.prepare.outputs.image-repository }}:${IMAGE_TAG}"
+          
+          echo "============================================"
+          echo "ECS Deployment Configuration"
+          echo "============================================"
+          echo "Environment: $ENV"
+          echo "Cluster: $CLUSTER"
+          echo "Image: $ECR_IMAGE"
+          echo "Desired Count: $DESIRED_COUNT"
+          echo "Dry Run: $DRY_RUN"
+          echo ""
+          
+          # Parse agents from ecs-config.yaml
+          if [ ! -f "artifact/ecs-config.yaml" ]; then
+            echo "::error::ecs-config.yaml not found in artifacts"
+            exit 1
+          fi
+          
+          # Get task defaults
+          TASK_CPU=$(yq eval '.taskDefaults.cpu // "4096"' artifact/ecs-config.yaml)
+          TASK_MEMORY=$(yq eval '.taskDefaults.memory // "8192"' artifact/ecs-config.yaml)
+          CONTAINER_PORT=$(yq eval '.taskDefaults.containerPort // 8000' artifact/ecs-config.yaml)
+          UVICORN_WORKERS=$(yq eval '.taskDefaults.uvicornWorkers // "9"' artifact/ecs-config.yaml)
+          
+          # Health check config
+          HEALTH_PATH=$(yq eval '.routing.healthCheckPath // "/health"' artifact/ecs-config.yaml)
+          HEALTH_INTERVAL=$(yq eval '.routing.healthCheckInterval // 30' artifact/ecs-config.yaml)
+          HEALTH_TIMEOUT=$(yq eval '.routing.healthCheckTimeout // 5' artifact/ecs-config.yaml)
+          
+          echo "Task Defaults: CPU=${TASK_CPU}, Memory=${TASK_MEMORY}, Port=${CONTAINER_PORT}"
+          echo ""
+          
+          # Process each agent
+          AGENT_COUNT=$(yq eval '.agents | length' artifact/ecs-config.yaml)
+          echo "Deploying ${AGENT_COUNT} agents..."
+          echo ""
+          
+          for i in $(seq 0 $((AGENT_COUNT - 1))); do
+            NAME=$(yq eval ".agents[$i].name" artifact/ecs-config.yaml)
+            PRIORITY=$(yq eval ".agents[$i].priority" artifact/ecs-config.yaml)
+            
+            echo "=========================================="
+            echo "Agent: $NAME (priority: $PRIORITY)"
+            echo "=========================================="
+            
+            # Target group name (max 32 chars)
+            TG_NAME="${ENV}-ih-$(echo $NAME | tr -d '-')"
+            TG_NAME="${TG_NAME:0:32}"
+            
+            # Task definition family
+            TASK_FAMILY="${ENV}-ih-agent-${NAME}"
+            
+            # Service name
+            SERVICE_NAME="${ENV}-ih-agent-${NAME}-service"
+            
+            # Log group
+            LOG_GROUP="/ecs/${CLUSTER}/${NAME}"
+            
+            # --- 1. Ensure Target Group exists ---
+            echo "  Checking target group: $TG_NAME"
+            TG_ARN=$(aws elbv2 describe-target-groups --names "$TG_NAME" \
+              --query "TargetGroups[0].TargetGroupArn" --output text 2>/dev/null || echo "None")
+            
+            if [ "$TG_ARN" = "None" ] || [ -z "$TG_ARN" ]; then
+              echo "  Creating target group: $TG_NAME"
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY-RUN] Would create target group"
+                TG_ARN="arn:aws:elasticloadbalancing:${AWS_REGION}:${AWS_ACCOUNT_ID}:targetgroup/${TG_NAME}/dry-run"
+              else
+                TG_ARN=$(aws elbv2 create-target-group \
+                  --name "$TG_NAME" \
+                  --protocol HTTP \
+                  --port "$CONTAINER_PORT" \
+                  --vpc-id "$VPC_ID" \
+                  --target-type ip \
+                  --health-check-path "$HEALTH_PATH" \
+                  --health-check-interval-seconds "$HEALTH_INTERVAL" \
+                  --health-check-timeout-seconds "$HEALTH_TIMEOUT" \
+                  --healthy-threshold-count 2 \
+                  --unhealthy-threshold-count 3 \
+                  --query "TargetGroups[0].TargetGroupArn" --output text)
+              fi
+            else
+              # Update health check settings for existing target group
+              echo "  Updating health check for existing target group: $TG_NAME"
+              if [ "$DRY_RUN" != "true" ]; then
+                aws elbv2 modify-target-group \
+                  --target-group-arn "$TG_ARN" \
+                  --health-check-path "$HEALTH_PATH" \
+                  --health-check-interval-seconds "$HEALTH_INTERVAL" \
+                  --health-check-timeout-seconds "$HEALTH_TIMEOUT" \
+                  --healthy-threshold-count 2 \
+                  --unhealthy-threshold-count 3 > /dev/null
+              fi
+            fi
+            echo "  Target Group ARN: $TG_ARN"
+            
+            # --- 2. Ensure Listener Rule exists ---
+            PATH_PATTERN="/riai/agent/${NAME}/*"
+            echo "  Checking listener rule for: $PATH_PATTERN"
+            
+            RULE_ARN=$(aws elbv2 describe-rules --listener-arn "$LISTENER_ARN" \
+              --query "Rules[?Conditions[?Values[?contains(@, '${PATH_PATTERN}')]]].RuleArn | [0]" \
+              --output text 2>/dev/null || echo "None")
+            
+            if [ "$RULE_ARN" = "None" ] || [ -z "$RULE_ARN" ]; then
+              echo "  Creating listener rule for $PATH_PATTERN (priority: $PRIORITY)"
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY-RUN] Would create listener rule with URL rewrite transform"
+              else
+                # Create transforms JSON for URL rewrite (strips /riai/agent/<agentType> prefix)
+                # e.g., /riai/agent/architect/api/health -> /api/health
+                echo '[{"Type":"url-rewrite","UrlRewriteConfig":{"Rewrites":[{"Regex":"^/riai/agent/'"${NAME}"'(/.*)?$","Replace":"$1"}]}}]' > /tmp/transforms-${NAME}.json
+                
+                aws elbv2 create-rule \
+                  --listener-arn "$LISTENER_ARN" \
+                  --priority "$PRIORITY" \
+                  --conditions "Field=path-pattern,Values=${PATH_PATTERN}" \
+                  --actions "Type=forward,TargetGroupArn=${TG_ARN}" \
+                  --transforms "file:///tmp/transforms-${NAME}.json" > /dev/null
+              fi
+            else
+              echo "  Listener rule exists: $RULE_ARN"
+            fi
+            
+            # --- 3. Ensure CloudWatch Log Group exists ---
+            if [ "$DRY_RUN" != "true" ]; then
+              aws logs create-log-group --log-group-name "$LOG_GROUP" 2>/dev/null || true
+            fi
+            
+            # --- 4. Build Task Definition ---
+            echo "  Building task definition: $TASK_FAMILY"
+            
+            # Initialize environment array with runtime-injected values
+            echo "[
+              {\"name\": \"AWS_REGION\", \"value\": \"${AWS_REGION}\"},
+              {\"name\": \"AGENT_TYPE\", \"value\": \"${NAME}\"}
+            ]" > /tmp/env-vars-${NAME}.json
+            
+            # Add base environment variables from ecs-config.yaml (if defined)
+            BASE_ENV_COUNT=$(yq eval '.taskDefaults.environment | length // 0' artifact/ecs-config.yaml)
+            if [ "$BASE_ENV_COUNT" -gt 0 ]; then
+              echo "  Adding ${BASE_ENV_COUNT} base env vars from ecs-config.yaml"
+              yq eval '.taskDefaults.environment' artifact/ecs-config.yaml -o=json | \
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' > /tmp/base-env.json
+              jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/base-env.json > /tmp/env-vars-${NAME}.tmp.json
+              mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+            fi
+            
+            # Add agent-specific environment variables from ecs-config.yaml
+            AGENT_ENV_COUNT=$(yq eval ".agents[$i].environment | length // 0" artifact/ecs-config.yaml)
+            if [ "$AGENT_ENV_COUNT" -gt 0 ]; then
+              echo "  Adding ${AGENT_ENV_COUNT} agent-specific env vars"
+              yq eval ".agents[$i].environment" artifact/ecs-config.yaml -o=json | \
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' > /tmp/agent-env.json
+              jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/agent-env.json > /tmp/env-vars-${NAME}.tmp.json
+              mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+            fi
+            
+            # Add environment-specific values from ci-cd config (env section)
+            if [ -f /tmp/env-config.json ]; then
+              ENV_CONFIG_COUNT=$(jq 'length' /tmp/env-config.json)
+              if [ "$ENV_CONFIG_COUNT" -gt 0 ]; then
+                echo "  Adding ${ENV_CONFIG_COUNT} env vars from ci-cd environment config"
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' /tmp/env-config.json > /tmp/cicd-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/cicd-env.json > /tmp/env-vars-${NAME}.tmp.json
+                mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              fi
+            fi
+            
+            # Add agent-specific values from ci-cd config (agents section)
+            if [ -f /tmp/agents-vars.json ]; then
+              CICD_AGENT_COUNT=$(jq ".\"${NAME}\" | length // 0" /tmp/agents-vars.json 2>/dev/null || echo "0")
+              if [ "$CICD_AGENT_COUNT" -gt 0 ]; then
+                echo "  Adding ${CICD_AGENT_COUNT} agent vars from ci-cd config for: ${NAME}"
+                jq ".\"${NAME}\" | to_entries | map({name: .key, value: (.value | tostring)})" /tmp/agents-vars.json > /tmp/cicd-agent-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/cicd-agent-env.json > /tmp/env-vars-${NAME}.tmp.json
+                mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              fi
+            fi
+            
+            # Add resolved placeholder values (from deploy-values.yaml)
+            if [ -f /tmp/resolved-values.json ]; then
+              RESOLVED_COUNT=$(jq 'length' /tmp/resolved-values.json)
+              if [ "$RESOLVED_COUNT" -gt 0 ]; then
+                echo "  Adding ${RESOLVED_COUNT} resolved placeholder values"
+                jq 'to_entries | map({name: .key, value: (.value | tostring)})' /tmp/resolved-values.json > /tmp/resolved-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/resolved-env.json > /tmp/env-vars-${NAME}.tmp.json
+                mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              fi
+            fi
+            
+            # Add artifact bucket if agent has S3_BUILDS_PREFIX (e.g., builder agents)
+            HAS_S3_PREFIX=$(yq eval ".agents[$i].environment.S3_BUILDS_PREFIX // \"\"" artifact/ecs-config.yaml)
+            if [ -n "$HAS_S3_PREFIX" ] && [ -n "$ARTIFACT_BUCKET" ]; then
+              echo "  Adding S3_BUCKET_NAME for agent with S3 integration"
+              BUCKET_VARS='[{"name": "S3_BUCKET_NAME", "value": "'${ARTIFACT_BUCKET}'"}]'
+              jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json <(echo "$BUCKET_VARS") > /tmp/env-vars-${NAME}.tmp.json
+              mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+            fi
+            
+            # Deduplicate env vars (later values override earlier ones)
+            jq 'sort_by(.name) | group_by(.name) | map(last)' /tmp/env-vars-${NAME}.json > /tmp/env-vars-${NAME}.tmp.json
+            mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+            
+            ENV_VARS=$(cat /tmp/env-vars-${NAME}.json)
+            echo "  Total env vars: $(echo "$ENV_VARS" | jq 'length')"
+            
+            # Build secrets array from agent config in ecs-config.yaml
+            SECRETS="[]"
+            AGENT_SECRETS_COUNT=$(yq eval ".agents[$i].secrets | length // 0" artifact/ecs-config.yaml)
+            if [ "$AGENT_SECRETS_COUNT" -gt 0 ]; then
+              echo "  Adding ${AGENT_SECRETS_COUNT} secrets for agent: ${NAME}"
+              # Secrets are defined as: name -> secretsmanager ARN pattern
+              # Pattern can use {env}, {region}, {account} placeholders
+              yq eval ".agents[$i].secrets" artifact/ecs-config.yaml -o=json | \
+                jq --arg env "$ENV" --arg region "$AWS_REGION" --arg account "$AWS_ACCOUNT_ID" '
+                  to_entries | map({
+                    name: .key,
+                    valueFrom: (.value | gsub("{env}"; $env) | gsub("{region}"; $region) | gsub("{account}"; $account))
+                  })
+                ' > /tmp/secrets-${NAME}.json
+              SECRETS=$(cat /tmp/secrets-${NAME}.json)
+            fi
+            
+            # Create task definition JSON using jq (avoids heredoc indentation issues)
+            jq -n \
+              --arg family "${TASK_FAMILY}" \
+              --arg taskRoleArn "${TASK_ROLE_ARN}" \
+              --arg executionRoleArn "${EXECUTION_ROLE_ARN}" \
+              --arg cpu "${TASK_CPU}" \
+              --arg memory "${TASK_MEMORY}" \
+              --arg image "${ECR_IMAGE}" \
+              --argjson containerPort "${CONTAINER_PORT}" \
+              --arg port "${CONTAINER_PORT}" \
+              --arg workers "${UVICORN_WORKERS}" \
+              --argjson environment "${ENV_VARS}" \
+              --argjson secrets "${SECRETS}" \
+              --arg logGroup "${LOG_GROUP}" \
+              --arg region "${AWS_REGION}" \
+              '{
+                family: $family,
+                taskRoleArn: $taskRoleArn,
+                executionRoleArn: $executionRoleArn,
+                networkMode: "awsvpc",
+                requiresCompatibilities: ["FARGATE"],
+                cpu: $cpu,
+                memory: $memory,
+                containerDefinitions: [
+                  {
+                    name: "agent",
+                    image: $image,
+                    cpu: 0,
+                    essential: true,
+                    portMappings: [
+                      {
+                        containerPort: $containerPort,
+                        hostPort: $containerPort,
+                        protocol: "tcp"
+                      }
+                    ],
+                    command: [
+                      "uvicorn",
+                      "app:app",
+                      "--host", "0.0.0.0",
+                      "--port", $port,
+                      "--workers", $workers
+                    ],
+                    environment: $environment,
+                    secrets: $secrets,
+                    logConfiguration: {
+                      logDriver: "awslogs",
+                      options: {
+                        "awslogs-group": $logGroup,
+                        "awslogs-region": $region,
+                        "awslogs-stream-prefix": "ecs",
+                        "awslogs-create-group": "true"
+                      }
+                    }
+                  }
+                ]
+              }' > /tmp/task-def-${NAME}.json
+            
+            # --- 5. Register Task Definition ---
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "  [DRY-RUN] Would register task definition"
+              echo "  Task definition JSON:"
+              cat /tmp/task-def-${NAME}.json | jq .
+              TASK_DEF_ARN="arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:task-definition/${TASK_FAMILY}:dry-run"
+            else
+              TASK_DEF_ARN=$(aws ecs register-task-definition \
+                --cli-input-json file:///tmp/task-def-${NAME}.json \
+                --query "taskDefinition.taskDefinitionArn" --output text)
+            fi
+            echo "  Task Definition: $TASK_DEF_ARN"
+            
+            # --- 6. Update/Create Service ---
+            echo "  Checking service: $SERVICE_NAME"
+            SERVICE_STATUS=$(aws ecs describe-services --cluster "$CLUSTER" \
+              --services "$SERVICE_NAME" \
+              --query "services[0].status" --output text 2>/dev/null || echo "MISSING")
+            
+            if [ "$SERVICE_STATUS" = "ACTIVE" ]; then
+              echo "  Updating existing service..."
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY-RUN] Would update service with new task definition"
+              else
+                aws ecs update-service \
+                  --cluster "$CLUSTER" \
+                  --service "$SERVICE_NAME" \
+                  --task-definition "$TASK_DEF_ARN" \
+                  --desired-count "$DESIRED_COUNT" \
+                  --force-new-deployment > /dev/null
+              fi
+            else
+              echo "  Creating new service..."
+              # Ensure CSV values have no whitespace
+              SUBNETS_CSV=$(echo "$SUBNETS" | tr -d '[:space:]')
+              
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY-RUN] Would create service"
+              else
+                aws ecs create-service \
+                  --cluster "$CLUSTER" \
+                  --service-name "$SERVICE_NAME" \
+                  --task-definition "$TASK_DEF_ARN" \
+                  --desired-count "$DESIRED_COUNT" \
+                  --launch-type FARGATE \
+                  --network-configuration "awsvpcConfiguration={subnets=[${SUBNETS_CSV}],securityGroups=[${SECURITY_GROUP}],assignPublicIp=DISABLED}" \
+                  --load-balancers "targetGroupArn=${TG_ARN},containerName=agent,containerPort=${CONTAINER_PORT}" \
+                  --deployment-configuration "deploymentCircuitBreaker={enable=true,rollback=true},maximumPercent=200,minimumHealthyPercent=100" \
+                  --enable-ecs-managed-tags \
+                  --propagate-tags TASK_DEFINITION > /dev/null
+              fi
+            fi
+            
+            echo "  ✅ Agent $NAME deployed"
+            echo ""
+          done
+          
+          echo "============================================"
+          echo "All agents deployed successfully!"
+          echo "============================================"
+
+      - name: Wait for services to stabilize
+        if: inputs.dry-run == false
+        env:
+          CLUSTER: ${{ steps.infra.outputs.cluster }}
+        run: |
+          ENV="${{ inputs.environment }}"
+          
+          echo "Waiting for ECS services to stabilize..."
+          
+          # Get all service names from ecs-config.yaml
+          SERVICES=""
+          AGENT_COUNT=$(yq eval '.agents | length' artifact/ecs-config.yaml)
+          
+          for i in $(seq 0 $((AGENT_COUNT - 1))); do
+            NAME=$(yq eval ".agents[$i].name" artifact/ecs-config.yaml)
+            SERVICE_NAME="${ENV}-ih-agent-${NAME}-service"
+            SERVICES="$SERVICES $SERVICE_NAME"
+          done
+          
+          echo "Services to wait for: $SERVICES"
+          
+          # Wait for all services to stabilize (timeout: 10 minutes)
+          aws ecs wait services-stable \
+            --cluster "$CLUSTER" \
+            --services $SERVICES || {
+              echo "::warning::Some services may not have stabilized within timeout"
+              echo "Checking service status..."
+              for SVC in $SERVICES; do
+                STATUS=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SVC" \
+                  --query "services[0].deployments[0].rolloutState" --output text 2>/dev/null || echo "UNKNOWN")
+                echo "  $SVC: $STATUS"
+              done
+            }
+          
+          echo "✅ ECS services deployment complete"
+
+      - name: Verify deployment
+        if: inputs.dry-run == false
+        env:
+          CLUSTER: ${{ steps.infra.outputs.cluster }}
+        run: |
+          ENV="${{ inputs.environment }}"
+          
+          echo "============================================"
+          echo "Deployment Verification"
+          echo "============================================"
+          echo ""
+          
+          echo "ECS Services Status:"
+          aws ecs list-services --cluster "$CLUSTER" --output table
+          
+          echo ""
+          echo "Running Tasks:"
+          aws ecs list-tasks --cluster "$CLUSTER" --desired-status RUNNING \
+            --query "taskArns" --output table
+
+  # ============================================
   # JOB: UPDATE STATE
   # ============================================
   update-state:
     name: Update Deployment State
     runs-on: ubuntu-latest
-    needs: [prepare, deploy-kustomize, deploy-helm]
+    needs: [prepare, deploy-kustomize, deploy-helm, deploy-ecs]
     if: |
-      always() &&
-      inputs.dry-run == false &&
-      (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success')
+      always() && 
+      inputs.dry-run == false && 
+      (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success' || needs.deploy-ecs.result == 'success')
     environment: ${{ inputs.environment }}
 
     steps:
@@ -1030,7 +1798,7 @@ jobs:
   summary:
     name: Deployment Summary
     runs-on: ubuntu-latest
-    needs: [prepare, deploy-kustomize, deploy-helm, update-state]
+    needs: [prepare, deploy-kustomize, deploy-helm, deploy-ecs, update-state]
     if: always()
     environment: ${{ inputs.environment }}
 
