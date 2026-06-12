@@ -81,6 +81,7 @@ The environments are distributed across four dedicated AWS accounts to provide s
 | `952787156724` | `312826-engineering` | Development | `dev01`, `test01`                  | `us-east-1` |
 | `787673060237` | `312826-sandbox`     | Sandbox     | `devops11`, `devops15`, `devops16`, `devops17`, `devops18`, `devops19` | `us-east-1` |
 | `557629718895` | `RIAI_PG1`           | adobe?       | `adobe` | `us-east-1` |
+| `341796273831` | `RIAI_PG3`           | adgp?       | `adgp` | `us-east-1` |
 
 ---
 
