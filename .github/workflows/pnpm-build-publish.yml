@@ -309,6 +309,21 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: ${{ inputs.lockfile-path }}
 
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Authenticate npm with CodeArtifact
+        run: |
+          aws codeartifact login \
+            --tool npm \
+            --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --region ${{ env.AWS_REGION }}
+
       - name: Install dependencies
         working-directory: ${{ inputs.working-directory }}
         run: pnpm install --frozen-lockfile
@@ -519,10 +534,8 @@ jobs:
             --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
             --domain ${{ env.CODEARTIFACT_DOMAIN }} \
             --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
-            --region ${{ env.AWS_REGION }}
-
-      - name: Copy .npmrc to Docker build context
-        run: cp ~/.npmrc "${{ inputs.working-directory }}/.npmrc"
+            --region ${{ env.AWS_REGION }} \
+            --duration-seconds 900
 
       - name: Build and Push to ECR
         id: build-push
@@ -534,6 +547,7 @@ jobs:
           dockerfile: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
           context: ${{ inputs.working-directory }}/${{ inputs.docker-context }}
           build-args: ${{ inputs.docker-build-args }}
+          secrets: npmrc=$HOME/.npmrc
           target: ${{ inputs.docker-target }}
           image-tag: ${{ needs.version.outputs.version }}
           additional-tags: sha-${{ inputs.caller-sha || github.sha }}

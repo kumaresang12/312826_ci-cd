@@ -90,6 +90,11 @@ inputs:
     required: false
     default: 'true'
 
+  secrets:
+    description: 'BuildKit secrets to pass to the build (one per line: id=name,src=path or id=name,env=VAR). Use for credentials that must not appear in layers or build context.'
+    required: false
+    default: ''
+
 outputs:
   image-uri:
     description: 'Full ECR image URI with tag'
@@ -269,6 +274,7 @@ runs:
         platforms: ${{ inputs.platforms }}
         target: ${{ inputs.target }}
         build-args: ${{ inputs.build-args }}
+        secrets: ${{ inputs.secrets }}
         cache-from: ${{ inputs.cache-from == 'true' && format('type=registry,ref={0}/{1}:cache', steps.ecr-login.outputs.registry, inputs.ecr-repository) || '' }}
         cache-to: ${{ inputs.push == 'true' && format('type=registry,ref={0}/{1}:cache,mode=max', steps.ecr-login.outputs.registry, inputs.ecr-repository) || '' }}
         provenance: false
