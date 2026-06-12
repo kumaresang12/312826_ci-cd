@@ -719,7 +719,7 @@ jobs:
 
           if [ -n "$DEPLOYMENT" ]; then
             echo "Waiting for rollout: $DEPLOYMENT"
-            kubectl rollout status "$DEPLOYMENT" -n "$NAMESPACE" --timeout=300s
+            kubectl rollout status "$DEPLOYMENT" -n "$NAMESPACE" --timeout=600s
             echo "✅ Rollout completed"
           else
             echo "::warning::Could not find deployment matching '$APP' in namespace '$NAMESPACE'"
