@@ -1,15 +1,17 @@
 # =============================================================================
-# Reusable Workflow: Promote Artifact Between AWS Accounts
+# Reusable Workflow: Promote Artifact to Target Cloud
 # =============================================================================
-# This workflow promotes an application artifact from one AWS account to another
-# by replicating the Docker image from the source ECR to the target ECR.
+# This workflow promotes an application artifact from the source container registry
+# to a target container registry in AWS, Azure, or other supported clouds.
+#
+# Supports cross-cloud deployment: artifacts stored in AWS S3, deployed to any cloud.
 #
 # This implements the "build-once-deploy-many" pattern by ensuring the same
 # immutable image (verified by digest) is available in each account.
 #
 # The workflow:
-# 1. Reads artifact manifest from S3 (includes source ECR info)
-# 2. Copies the image to the target account's ECR using crane
+# 1. Reads artifact manifest from S3 (includes source registry info)
+# 2. Copies the image to the target account's container registry using crane
 # 3. Verifies the image digest matches after copy
 # 4. Records the promotion for audit purposes
 #
@@ -49,7 +51,7 @@ on:
         description: 'Target environment (must match a GitHub Environment name)'
         required: true
         type: string
-      
+
       dry-run:
         description: 'Dry run - validate only, do not copy'
         required: false
@@ -91,41 +93,141 @@ jobs:
     outputs:
       image-digest: ${{ steps.validate.outputs.digest }}
       image-repository: ${{ steps.validate.outputs.repository }}
-      source-ecr: ${{ steps.validate.outputs.source-ecr }}
+      source-cr: ${{ steps.validate.outputs.source-cr }}
       source-account-id: ${{ steps.validate.outputs.source-account-id }}
       source-region: ${{ steps.validate.outputs.source-region }}
-      target-ecr: ${{ steps.target.outputs.ecr }}
+      target-cr: ${{ steps.target.outputs.cr }}
       target-account-id: ${{ steps.target.outputs.account-id }}
       target-region: ${{ steps.target.outputs.region }}
       skip-copy: ${{ steps.check-target.outputs.skip }}
     
     steps:
-      - name: Validate target environment configuration
+      - name: Detect target cloud and enforce security policy
+        id: detect-cloud
         run: |
           echo "Target Environment: ${{ inputs.target-environment }}"
-          echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
-          echo "AWS Region: ${{ vars.AWS_REGION }}"
-          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
           
-          # Validate required environment variables
-          if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
-            echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.target-environment }}'"
+          # ===========================================
+          # SECURITY: Block secret-based authentication
+          # ===========================================
+          # Enforce OIDC/federated identity only - no stored secrets
+          if [ -n "${{ secrets.AZURE_CLIENT_SECRET || '' }}" ]; then
+            echo "::error::AZURE_CLIENT_SECRET detected. Secret-based auth is not allowed."
+            echo "::error::Use Workload Identity Federation (OIDC) instead."
             exit 1
           fi
-          
-          if [ -z "${{ vars.AWS_REGION }}" ]; then
-            echo "::error::AWS_REGION not configured for environment '${{ inputs.target-environment }}'"
+          if [ -n "${{ secrets.AWS_ACCESS_KEY_ID || '' }}" ]; then
+            echo "::error::AWS_ACCESS_KEY_ID detected. Secret-based auth is not allowed."
+            echo "::error::Use IAM role assumption with OIDC instead."
             exit 1
+          fi
+          if [ -n "${{ secrets.GCP_SERVICE_ACCOUNT_KEY || '' }}" ]; then
+            echo "::error::GCP_SERVICE_ACCOUNT_KEY detected. Secret-based auth is not allowed."
+            echo "::error::Use Workload Identity Federation instead."
+            exit 1
+          fi
+          echo "✅ Security policy: No secret-based credentials detected"
+          
+          # ===========================================
+          # Detect target cloud from environment vars
+          # ===========================================
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            TARGET_CLOUD="azure"
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            TARGET_CLOUD="gcp"
+          else
+            TARGET_CLOUD="aws"
+          fi
+          echo "target-cloud=${TARGET_CLOUD}" >> $GITHUB_OUTPUT
+          echo "Target Cloud: ${TARGET_CLOUD}"
+
+          if [ "${TARGET_CLOUD}" = "aws" ]; then
+            echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
+            echo "AWS Region: ${{ vars.AWS_REGION }}"
+            echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
+
+            # Validate required environment variables
+            if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
+              echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.AWS_REGION }}" ]; then
+              echo "::error::AWS_REGION not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+          elif [ "${TARGET_CLOUD}" = "azure" ]; then
+            echo "Azure Subscription ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}"
+            echo "Azure Tenant ID: ${{ vars.AZURE_TENANT_ID }}"
+            echo "ACR Login Server: ${{ vars.ACR_LOGIN_SERVER }}"
+
+            if [ -z "${{ vars.AZURE_CLIENT_ID }}" ]; then
+              echo "::error::AZURE_CLIENT_ID not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.AZURE_TENANT_ID }}" ]; then
+              echo "::error::AZURE_TENANT_ID not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+              echo "::error::AZURE_SUBSCRIPTION_ID not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.ACR_LOGIN_SERVER }}" ]; then
+              echo "::error::ACR_LOGIN_SERVER not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+          elif [ "${TARGET_CLOUD}" = "gcp" ]; then
+            echo "GCP Project ID: ${{ vars.GCP_PROJECT_ID }}"
+            echo "GCP Region: ${{ vars.GCP_REGION }}"
+            echo "GCR/Artifact Registry: ${{ vars.GCP_ARTIFACT_REGISTRY }}"
+            
+            # GCP validation - Workload Identity Federation required
+            if [ -z "${{ vars.GCP_PROJECT_ID }}" ]; then
+              echo "::error::GCP_PROJECT_ID not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+            
+            if [ -z "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}" ]; then
+              echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+            
+            if [ -z "${{ vars.GCP_SERVICE_ACCOUNT }}" ]; then
+              echo "::error::GCP_SERVICE_ACCOUNT not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
+            
+            if [ -z "${{ vars.GCP_ARTIFACT_REGISTRY }}" ]; then
+              echo "::error::GCP_ARTIFACT_REGISTRY not configured for environment '${{ inputs.target-environment }}'"
+              exit 1
+            fi
           fi
           
           echo "✅ Target environment configuration valid"
 
-      - name: Set target ECR
+      - name: Set target CR
         id: target
         run: |
-          echo "ecr=${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com" >> $GITHUB_OUTPUT
-          echo "account-id=${{ vars.AWS_ACCOUNT_ID }}" >> $GITHUB_OUTPUT
-          echo "region=${{ vars.AWS_REGION }}" >> $GITHUB_OUTPUT
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            echo "cr=${{ vars.ACR_LOGIN_SERVER }}" >> $GITHUB_OUTPUT
+            echo "account-id=${{ vars.AZURE_SUBSCRIPTION_ID }}" >> $GITHUB_OUTPUT
+            echo "region=${{ vars.AZURE_LOCATION || 'n/a' }}" >> $GITHUB_OUTPUT
+            echo "cloud=azure" >> $GITHUB_OUTPUT
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            echo "cr=${{ vars.GCP_ARTIFACT_REGISTRY }}" >> $GITHUB_OUTPUT
+            echo "account-id=${{ vars.GCP_PROJECT_ID }}" >> $GITHUB_OUTPUT
+            echo "region=${{ vars.GCP_REGION || 'n/a' }}" >> $GITHUB_OUTPUT
+            echo "cloud=gcp" >> $GITHUB_OUTPUT
+          else
+            echo "cr=${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com" >> $GITHUB_OUTPUT
+            echo "account-id=${{ vars.AWS_ACCOUNT_ID }}" >> $GITHUB_OUTPUT
+            echo "region=${{ vars.AWS_REGION }}" >> $GITHUB_OUTPUT
+            echo "cloud=aws" >> $GITHUB_OUTPUT
+          fi
 
       - name: Configure AWS credentials (Master account for S3)
         uses: aws-actions/configure-aws-credentials@v6
@@ -154,7 +256,7 @@ jobs:
           # Extract image details
           DIGEST=$(echo "$MANIFEST" | jq -r '.images[0].digest')
           REPOSITORY=$(echo "$MANIFEST" | jq -r '.images[0].repository')
-          SOURCE_ECR=$(echo "$MANIFEST" | jq -r '.images[0].registry // .build.ecrUri')
+          SOURCE_CR=$(echo "$MANIFEST" | jq -r '.images[0].registry // .build.crUri // .build.ecrUri')
           SOURCE_ACCOUNT=$(echo "$MANIFEST" | jq -r '.build.awsAccountId // empty')
           SOURCE_REGION=$(echo "$MANIFEST" | jq -r '.build.awsRegion // empty')
           
@@ -163,36 +265,36 @@ jobs:
             exit 1
           fi
           
-          # If source ECR not in manifest, try to construct from account/region
-          if [ -z "$SOURCE_ECR" ] || [ "$SOURCE_ECR" == "null" ]; then
+          # If source registry not in manifest, try to construct from account/region
+          if [ -z "$SOURCE_CR" ] || [ "$SOURCE_CR" == "null" ]; then
             if [ -n "$SOURCE_ACCOUNT" ] && [ -n "$SOURCE_REGION" ]; then
-              SOURCE_ECR="${SOURCE_ACCOUNT}.dkr.ecr.${SOURCE_REGION}.amazonaws.com"
+              SOURCE_CR="${SOURCE_ACCOUNT}.dkr.ecr.${SOURCE_REGION}.amazonaws.com"
             else
-              echo "::error::Cannot determine source ECR from artifact manifest"
+              echo "::error::Cannot determine source registry from artifact manifest"
               exit 1
             fi
           fi
           
-          # Extract account ID from ECR URI if not in manifest
+          # Extract account ID from registry URI if not in manifest
           if [ -z "$SOURCE_ACCOUNT" ] || [ "$SOURCE_ACCOUNT" == "null" ]; then
-            SOURCE_ACCOUNT=$(echo "$SOURCE_ECR" | cut -d'.' -f1)
+            SOURCE_ACCOUNT=$(echo "$SOURCE_CR" | cut -d'.' -f1)
           fi
           
-          # Extract region from ECR URI if not in manifest
+          # Extract region from registry URI if not in manifest
           if [ -z "$SOURCE_REGION" ] || [ "$SOURCE_REGION" == "null" ]; then
-            SOURCE_REGION=$(echo "$SOURCE_ECR" | cut -d'.' -f4)
+            SOURCE_REGION=$(echo "$SOURCE_CR" | cut -d'.' -f4)
           fi
           
           echo "digest=$DIGEST" >> $GITHUB_OUTPUT
           echo "repository=$REPOSITORY" >> $GITHUB_OUTPUT
-          echo "source-ecr=$SOURCE_ECR" >> $GITHUB_OUTPUT
+          echo "source-cr=$SOURCE_CR" >> $GITHUB_OUTPUT
           echo "source-account-id=$SOURCE_ACCOUNT" >> $GITHUB_OUTPUT
           echo "source-region=$SOURCE_REGION" >> $GITHUB_OUTPUT
           
           echo "✅ Artifact validated"
           echo "   Repository: $REPOSITORY"
           echo "   Digest: $DIGEST"
-          echo "   Source ECR: $SOURCE_ECR"
+          echo "   Source CR: $SOURCE_CR"
 
       - name: Install crane
         run: |
@@ -209,21 +311,49 @@ jobs:
           sudo mv crane /usr/local/bin/
           crane version
 
-      - name: Configure AWS credentials (target account for ECR check)
+      - name: Configure credentials (target account for registry check)
+        if: vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Login to target ECR for check
+      - name: Azure login (target registry check)
+        if: vars.AZURE_ACCOUNT_NAME != '' || vars.AZURE_SUBSCRIPTION_ID != ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: GCP login (target registry check)
+        if: vars.GCP_PROJECT_ID != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Login to target CR for check
         run: |
-          aws ecr get-login-password --region ${{ vars.AWS_REGION }} | \
-            crane auth login ${{ steps.target.outputs.ecr }} -u AWS --password-stdin
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            ACR_LOGIN_SERVER="${{ steps.target.outputs.cr }}"
+            ACR_NAME="${ACR_LOGIN_SERVER%%.*}"
+            ACR_TOKEN=$(az acr login --name "$ACR_NAME" --expose-token --output tsv --query accessToken)
+            crane auth login "$ACR_LOGIN_SERVER" -u 00000000-0000-0000-0000-000000000000 --password "$ACR_TOKEN"
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            # GCP Artifact Registry - use gcloud credential helper
+            gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+            # crane can use Docker config after gcloud auth
+            crane auth login "${{ steps.target.outputs.cr }}" -u oauth2accesstoken --password "$(gcloud auth print-access-token)"
+          else
+            aws ecr get-login-password --region ${{ vars.AWS_REGION }} | \
+              crane auth login ${{ steps.target.outputs.cr }} -u AWS --password-stdin
+          fi
 
       - name: Check if image already exists in target
         id: check-target
         run: |
-          TARGET_IMAGE="${{ steps.target.outputs.ecr }}/${{ steps.validate.outputs.repository }}:${{ inputs.version }}"
+          TARGET_IMAGE="${{ steps.target.outputs.cr }}/${{ steps.validate.outputs.repository }}:${{ inputs.version }}"
           EXPECTED_DIGEST="${{ steps.validate.outputs.digest }}"
           
           echo "Checking for existing image: $TARGET_IMAGE"
@@ -249,7 +379,7 @@ jobs:
   # JOB: REPLICATE IMAGE
   # ============================================
   replicate-image:
-    name: Replicate Image to Target ECR
+    name: Replicate Image to Target CR
     runs-on: ubuntu-latest
     needs: validate
     if: inputs.dry-run == false && needs.validate.outputs.skip-copy != 'true'
@@ -272,21 +402,21 @@ jobs:
           sudo mv crane /usr/local/bin/
           crane version
 
-      - name: Configure AWS credentials (source account for ECR read)
+      - name: Configure AWS credentials (source account for registry read)
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ needs.validate.outputs.source-account-id }}:role/github-actions-ecr-read
           aws-region: ${{ needs.validate.outputs.source-region }}
 
-      - name: Login to source ECR
+      - name: Login to source CR
         run: |
           aws ecr get-login-password --region ${{ needs.validate.outputs.source-region }} | \
-            crane auth login ${{ needs.validate.outputs.source-ecr }} -u AWS --password-stdin
-          echo "✅ Logged in to source ECR: ${{ needs.validate.outputs.source-ecr }}"
+            crane auth login ${{ needs.validate.outputs.source-cr }} -u AWS --password-stdin
+          echo "✅ Logged in to source CR: ${{ needs.validate.outputs.source-cr }}"
 
       - name: Verify source image exists
         run: |
-          SOURCE_IMAGE="${{ needs.validate.outputs.source-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
+          SOURCE_IMAGE="${{ needs.validate.outputs.source-cr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
           
           echo "Verifying source image: $SOURCE_IMAGE"
           
@@ -308,19 +438,46 @@ jobs:
           
           echo "✅ Source image verified with digest: $ACTUAL_DIGEST"
 
-      - name: Configure AWS credentials (target account for ECR push)
+      - name: Configure AWS credentials (target account for registry push)
+        if: vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Login to target ECR
-        run: |
-          aws ecr get-login-password --region ${{ vars.AWS_REGION }} | \
-            crane auth login ${{ needs.validate.outputs.target-ecr }} -u AWS --password-stdin
-          echo "✅ Logged in to target ECR: ${{ needs.validate.outputs.target-ecr }}"
+      - name: Azure login (target registry push)
+        if: vars.AZURE_ACCOUNT_NAME != '' || vars.AZURE_SUBSCRIPTION_ID != ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Ensure ECR repository exists in target
+      - name: GCP login (target registry push)
+        if: vars.GCP_PROJECT_ID != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Login to target CR
+        run: |
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            ACR_LOGIN_SERVER="${{ needs.validate.outputs.target-cr }}"
+            ACR_NAME="${ACR_LOGIN_SERVER%%.*}"
+            ACR_TOKEN=$(az acr login --name "$ACR_NAME" --expose-token --output tsv --query accessToken)
+            crane auth login "$ACR_LOGIN_SERVER" -u 00000000-0000-0000-0000-000000000000 --password "$ACR_TOKEN"
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+            crane auth login "${{ needs.validate.outputs.target-cr }}" -u oauth2accesstoken --password "$(gcloud auth print-access-token)"
+          else
+            aws ecr get-login-password --region ${{ vars.AWS_REGION }} | \
+              crane auth login ${{ needs.validate.outputs.target-cr }} -u AWS --password-stdin
+          fi
+          echo "✅ Logged in to target registry: ${{ needs.validate.outputs.target-cr }}"
+
+      - name: Ensure registry repository exists in target
+        if: vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         run: |
           REPO="${{ needs.validate.outputs.image-repository }}"
           
@@ -330,12 +487,12 @@ jobs:
               --image-scanning-configuration scanOnPush=true \
               --encryption-configuration encryptionType=AES256
           
-          echo "✅ ECR repository ready: $REPO"
+          echo "✅ Registry repository ready: $REPO"
 
       - name: Copy image to target account
         run: |
-          SOURCE_IMAGE="${{ needs.validate.outputs.source-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
-          TARGET_IMAGE="${{ needs.validate.outputs.target-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
+          SOURCE_IMAGE="${{ needs.validate.outputs.source-cr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
+          TARGET_IMAGE="${{ needs.validate.outputs.target-cr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
           
           echo "Copying image..."
           echo "  Source: $SOURCE_IMAGE"
@@ -347,7 +504,7 @@ jobs:
 
       - name: Verify target image digest
         run: |
-          TARGET_IMAGE="${{ needs.validate.outputs.target-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
+          TARGET_IMAGE="${{ needs.validate.outputs.target-cr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
           
           TARGET_DIGEST=$(crane digest "$TARGET_IMAGE")
           EXPECTED_DIGEST="${{ needs.validate.outputs.image-digest }}"
@@ -379,7 +536,7 @@ jobs:
           echo ""
           echo "Application: ${{ inputs.application }}"
           echo "Version: ${{ inputs.version }}"
-          echo "Target: ${{ needs.validate.outputs.target-ecr }}/${{ needs.validate.outputs.image-repository }}"
+          echo "Target: ${{ needs.validate.outputs.target-cr }}/${{ needs.validate.outputs.image-repository }}"
           echo "Digest: ${{ needs.validate.outputs.image-digest }}"
           echo ""
           echo "✅ No promotion needed - image already available"
@@ -397,6 +554,20 @@ jobs:
     steps:
       - name: Display dry run summary
         run: |
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            TARGET_CLOUD="azure"
+            TARGET_ACCOUNT="${{ vars.AZURE_SUBSCRIPTION_ID }}"
+            TARGET_REGION="${{ vars.AZURE_LOCATION || 'n/a' }}"
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            TARGET_CLOUD="gcp"
+            TARGET_ACCOUNT="${{ vars.GCP_PROJECT_ID }}"
+            TARGET_REGION="${{ vars.GCP_REGION || 'n/a' }}"
+          else
+            TARGET_CLOUD="aws"
+            TARGET_ACCOUNT="${{ vars.AWS_ACCOUNT_ID }}"
+            TARGET_REGION="${{ vars.AWS_REGION }}"
+          fi
+          
           echo "============================================"
           echo "DRY RUN - No changes will be made"
           echo "============================================"
@@ -405,16 +576,17 @@ jobs:
           echo "  Application: ${{ inputs.application }}"
           echo "  Version: ${{ inputs.version }}"
           echo "  Target Environment: ${{ inputs.target-environment }}"
-          echo "  Target Account: ${{ vars.AWS_ACCOUNT_ID }}"
-          echo "  Target Region: ${{ vars.AWS_REGION }}"
+          echo "  Target Cloud: ${TARGET_CLOUD}"
+          echo "  Target Account: ${TARGET_ACCOUNT}"
+          echo "  Target Region: ${TARGET_REGION}"
           echo ""
           echo "Image Details:"
           echo "  Repository: ${{ needs.validate.outputs.image-repository }}"
           echo "  Digest: ${{ needs.validate.outputs.image-digest }}"
           echo ""
           echo "Would copy:"
-          echo "  From: ${{ needs.validate.outputs.source-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
-          echo "  To:   ${{ needs.validate.outputs.target-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
+          echo "  From: ${{ needs.validate.outputs.source-cr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
+          echo "  To:   ${{ needs.validate.outputs.target-cr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
           echo ""
           echo "✅ Validation passed - promotion would succeed"
 
@@ -446,10 +618,11 @@ jobs:
             "promotion": {
               "application": "${{ inputs.application }}",
               "version": "${{ inputs.version }}",
+              "targetCloud": "${{ vars.AZURE_ACCOUNT_NAME != '' || vars.AZURE_SUBSCRIPTION_ID != '' && 'azure' || 'aws' }}",
               "sourceAccountId": "${{ needs.validate.outputs.source-account-id }}",
               "targetEnvironment": "${{ inputs.target-environment }}",
-              "targetAccountId": "${{ vars.AWS_ACCOUNT_ID }}",
-              "targetRegion": "${{ vars.AWS_REGION }}",
+              "targetAccountId": "${{ needs.validate.outputs.target-account-id }}",
+              "targetRegion": "${{ needs.validate.outputs.target-region }}",
               "imageDigest": "${{ needs.validate.outputs.image-digest }}"
             },
             "metadata": {
@@ -483,15 +656,26 @@ jobs:
     steps:
       - name: Generate summary
         run: |
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            TARGET_CLOUD="azure"
+            TARGET_ACCOUNT="${{ vars.AZURE_SUBSCRIPTION_ID }}"
+            TARGET_REGION="${{ vars.AZURE_LOCATION || 'n/a' }}"
+          else
+            TARGET_CLOUD="aws"
+            TARGET_ACCOUNT="${{ vars.AWS_ACCOUNT_ID }}"
+            TARGET_REGION="${{ vars.AWS_REGION }}"
+          fi
+
           echo "## Artifact Promotion Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ inputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Cloud | \`${TARGET_CLOUD}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Target Environment | \`${{ inputs.target-environment }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Target Account | ${{ vars.AWS_ACCOUNT_ID }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Target Region | ${{ vars.AWS_REGION }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Account | ${TARGET_ACCOUNT} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Region | ${TARGET_REGION} |" >> $GITHUB_STEP_SUMMARY
           echo "| Image Digest | \`${{ needs.validate.outputs.image-digest }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

@@ -1,8 +1,11 @@
 # =============================================================================
 # Reusable Workflow: Deploy Application to Environment
 # =============================================================================
-# This workflow deploys an application to a specific Kubernetes environment
-# using pre-built artifacts from S3 and images from the account's ECR.
+# This workflow deploys an application to a Kubernetes environment (EKS, AKS, GKE)
+# using pre-built artifacts from S3 and images from the target container registry.
+#
+# Supports cross-cloud deployment: artifacts stored in AWS S3, deployed to any cloud.
+# Security: Uses OIDC/Workload Identity Federation only - no stored secrets allowed.
 #
 # Environment Configuration (GitHub Environments):
 # Each environment (e.g., devops11, dev01, prod01) must define:
@@ -206,22 +209,119 @@ jobs:
           sudo chmod +x /usr/local/bin/yq
           yq --version
 
-      - name: Validate environment configuration
+      - name: Detect target cloud and enforce security policy
+        id: detect-cloud
         run: |
           echo "Environment: ${{ inputs.environment }}"
-          echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
-          echo "AWS Region: ${{ vars.AWS_REGION }}"
-          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
-
-          # Validate required environment variables are set
-          if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
-            echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.environment }}'"
+          
+          # ===========================================
+          # SECURITY: Block secret-based authentication
+          # ===========================================
+          if [ -n "${{ secrets.AZURE_CLIENT_SECRET || '' }}" ]; then
+            echo "::error::AZURE_CLIENT_SECRET detected. Use Workload Identity Federation (OIDC) instead."
             exit 1
           fi
-
-          if [ -z "${{ vars.AWS_REGION }}" ]; then
-            echo "::error::AWS_REGION not configured for environment '${{ inputs.environment }}'"
+          if [ -n "${{ secrets.AWS_ACCESS_KEY_ID || '' }}" ]; then
+            echo "::error::AWS_ACCESS_KEY_ID detected. Use IAM role assumption with OIDC instead."
             exit 1
+          fi
+          if [ -n "${{ secrets.GCP_SERVICE_ACCOUNT_KEY || '' }}" ]; then
+            echo "::error::GCP_SERVICE_ACCOUNT_KEY detected. Use Workload Identity Federation instead."
+            exit 1
+          fi
+          echo "✅ Security policy: OIDC-only authentication enforced"
+          
+          # Detect target cloud
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            TARGET_CLOUD="azure"
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            TARGET_CLOUD="gcp"
+          else
+            TARGET_CLOUD="aws"
+          fi
+          echo "target-cloud=${TARGET_CLOUD}" >> $GITHUB_OUTPUT
+          echo "Target Cloud: ${TARGET_CLOUD}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
+
+          if [ "${TARGET_CLOUD}" = "aws" ]; then
+            echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
+            echo "AWS Region: ${{ vars.AWS_REGION }}"
+
+            if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
+              echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.AWS_REGION }}" ]; then
+              echo "::error::AWS_REGION not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+          elif [ "${TARGET_CLOUD}" = "azure" ]; then
+            echo "Azure Subscription ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}"
+            echo "Azure Tenant ID: ${{ vars.AZURE_TENANT_ID }}"
+            echo "Azure Resource Group: ${{ vars.AZURE_RESOURCE_GROUP }}"
+            echo "AKS Cluster Name: ${{ vars.AKS_CLUSTER_NAME }}"
+            echo "ACR Login Server: ${{ vars.ACR_LOGIN_SERVER }}"
+
+            if [ -z "${{ vars.AZURE_CLIENT_ID }}" ]; then
+              echo "::error::AZURE_CLIENT_ID not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.AZURE_TENANT_ID }}" ]; then
+              echo "::error::AZURE_TENANT_ID not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+              echo "::error::AZURE_SUBSCRIPTION_ID not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.AZURE_RESOURCE_GROUP }}" ]; then
+              echo "::error::AZURE_RESOURCE_GROUP not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.AKS_CLUSTER_NAME }}" ]; then
+              echo "::error::AKS_CLUSTER_NAME not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.ACR_LOGIN_SERVER }}" ]; then
+              echo "::error::ACR_LOGIN_SERVER not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+          elif [ "${TARGET_CLOUD}" = "gcp" ]; then
+            echo "GCP Project ID: ${{ vars.GCP_PROJECT_ID }}"
+            echo "GCP Region: ${{ vars.GCP_REGION }}"
+            echo "GKE Cluster: ${{ vars.GKE_CLUSTER_NAME }}"
+            echo "Artifact Registry: ${{ vars.GCP_ARTIFACT_REGISTRY }}"
+
+            if [ -z "${{ vars.GCP_PROJECT_ID }}" ]; then
+              echo "::error::GCP_PROJECT_ID not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}" ]; then
+              echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.GCP_SERVICE_ACCOUNT }}" ]; then
+              echo "::error::GCP_SERVICE_ACCOUNT not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.GKE_CLUSTER_NAME }}" ]; then
+              echo "::error::GKE_CLUSTER_NAME not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
+
+            if [ -z "${{ vars.GCP_ARTIFACT_REGISTRY }}" ]; then
+              echo "::error::GCP_ARTIFACT_REGISTRY not configured for environment '${{ inputs.environment }}'"
+              exit 1
+            fi
           fi
 
           if [ -z "${{ vars.ENVIRONMENT_TYPE }}" ]; then
@@ -372,18 +472,51 @@ jobs:
           path: artifact/
 
       - name: Configure AWS credentials
+        if: vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Setup EKS Access
+        if: vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         id: eks-access
         uses: ./.github/actions/setup-eks-access
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
           whitelist-runner-ip: 'true'
+
+      - name: Azure login
+        if: vars.AZURE_ACCOUNT_NAME != '' || vars.AZURE_SUBSCRIPTION_ID != ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup AKS Access
+        if: vars.AZURE_ACCOUNT_NAME != '' || vars.AZURE_SUBSCRIPTION_ID != ''
+        run: |
+          az aks get-credentials \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --name "${{ vars.AKS_CLUSTER_NAME }}" \
+            --overwrite-existing
+
+      - name: GCP login
+        if: vars.GCP_PROJECT_ID != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Setup GKE Access
+        if: vars.GCP_PROJECT_ID != ''
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER_NAME }}
+          location: ${{ vars.GCP_REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Load environment values
         id: env-values
@@ -460,14 +593,23 @@ jobs:
             case "$SOURCE_TYPE" in
               ssm)
                 # Fetch from AWS SSM Parameter Store
-                # Replace environment placeholder in the path
                 RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
-
                 echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
                 VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
                 if [ -z "$VALUE" ]; then
                   echo "::warning::SSM parameter not found: ${RESOLVED_PATH}"
+                fi
+                ;;
+
+              keyvault|kv)
+                # Fetch from Azure Key Vault
+                # Format: keyvault://vault-name/secret-name or kv://vault-name/secret-name
+                VAULT_NAME=$(echo "$SOURCE_PATH" | cut -d'/' -f1)
+                SECRET_NAME=$(echo "$SOURCE_PATH" | cut -d'/' -f2- | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                echo "    Fetching Key Vault secret: ${VAULT_NAME}/${SECRET_NAME}"
+                VALUE=$(az keyvault secret show --vault-name "${VAULT_NAME}" --name "${SECRET_NAME}" --query 'value' -o tsv 2>/dev/null || echo "")
+                if [ -z "$VALUE" ]; then
+                  echo "::warning::Key Vault secret not found: ${VAULT_NAME}/${SECRET_NAME}"
                 fi
                 ;;
 
@@ -531,9 +673,15 @@ jobs:
 
       - name: Render manifests
         run: |
-          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            REGISTRY_URI="${{ vars.ACR_LOGIN_SERVER }}"
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            REGISTRY_URI="${{ vars.GCP_ARTIFACT_REGISTRY }}"
+          else
+            REGISTRY_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+          fi
           IMAGE_REPO="${{ needs.prepare.outputs.image-repository }}"
-          IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${{ inputs.version }}"
+          IMAGE_REF="${REGISTRY_URI}/${IMAGE_REPO}:${{ inputs.version }}"
           MANIFESTS_PATH="${{ needs.prepare.outputs.manifests-path }}"
           APP_NAME="${{ inputs.application }}"
           ARTIFACT_DIR="${GITHUB_WORKSPACE}/artifact"
@@ -699,7 +847,7 @@ jobs:
           kubectl get services -n "$NAMESPACE"
 
       - name: Remove Runner IP from EKS whitelist
-        if: always()
+        if: always() && vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         uses: ./.github/actions/eks-ip-whitelist
         with:
           action: remove
@@ -732,12 +880,14 @@ jobs:
           path: artifact/
 
       - name: Configure AWS credentials
+        if: vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Setup EKS Access
+        if: vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         id: eks-access
         uses: ./.github/actions/setup-eks-access
         with:
@@ -745,6 +895,36 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           whitelist-runner-ip: 'true'
 
+      - name: Azure login
+        if: vars.AZURE_ACCOUNT_NAME != '' || vars.AZURE_SUBSCRIPTION_ID != ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup AKS Access
+        if: vars.AZURE_ACCOUNT_NAME != '' || vars.AZURE_SUBSCRIPTION_ID != ''
+        run: |
+          az aks get-credentials \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --name "${{ vars.AKS_CLUSTER_NAME }}" \
+            --overwrite-existing
+
+      - name: GCP login
+        if: vars.GCP_PROJECT_ID != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Setup GKE Access
+        if: vars.GCP_PROJECT_ID != ''
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER_NAME }}
+          location: ${{ vars.GCP_REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Install Helm
         uses: azure/setup-helm@v3
@@ -783,12 +963,18 @@ jobs:
         run: |
           APP="${{ inputs.application }}"
           ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
-          ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            REGISTRY_URI="${{ vars.ACR_LOGIN_SERVER }}"
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            REGISTRY_URI="${{ vars.GCP_ARTIFACT_REGISTRY }}"
+          else
+            REGISTRY_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+          fi
 
           # Create values override file
           cat > helm-values.yaml << EOF
           image:
-            repository: ${ECR_URI}/${{ needs.prepare.outputs.image-repository }}
+            repository: ${REGISTRY_URI}/${{ needs.prepare.outputs.image-repository }}
             tag: "${{ inputs.version }}"
           EOF
 
@@ -853,6 +1039,13 @@ jobs:
                 echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
                 VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
                 ;;
+              keyvault|kv)
+                # Azure Key Vault: keyvault://vault-name/secret-name
+                VAULT_NAME=$(echo "$SOURCE_PATH" | cut -d'/' -f1)
+                SECRET_NAME=$(echo "$SOURCE_PATH" | cut -d'/' -f2- | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+                echo "    Fetching Key Vault secret: ${VAULT_NAME}/${SECRET_NAME}"
+                VALUE=$(az keyvault secret show --vault-name "${VAULT_NAME}" --name "${SECRET_NAME}" --query 'value' -o tsv 2>/dev/null || echo "")
+                ;;
               secret)
                 SECRET_NAME="${SOURCE_PATH}"
                 VALUE=$(echo "$GITHUB_SECRETS_JSON" | jq -r ".\"${SECRET_NAME}\" // empty" 2>/dev/null || echo "")
@@ -868,7 +1061,7 @@ jobs:
             esac
 
             if [ -n "$VALUE" ]; then
-              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ]; then
+              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ] || [ "$SOURCE_TYPE" = "keyvault" ] || [ "$SOURCE_TYPE" = "kv" ]; then
                 echo "::add-mask::${VALUE}"
               fi
               echo "  ${KEY}: \"${VALUE}\"" >> resolved-values.yaml
@@ -933,7 +1126,7 @@ jobs:
           kubectl get pods -n "$NAMESPACE"
 
       - name: Remove Runner IP from EKS whitelist
-        if: always()
+        if: always() && vars.AZURE_ACCOUNT_NAME == '' && vars.AZURE_SUBSCRIPTION_ID == '' && vars.GCP_PROJECT_ID == ''
         uses: ./.github/actions/eks-ip-whitelist
         with:
           action: remove
@@ -969,6 +1162,21 @@ jobs:
           TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           DATE=$(date +%Y-%m-%d)
 
+          # Detect target cloud for record
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            TARGET_CLOUD="azure"
+            TARGET_ACCOUNT="${{ vars.AZURE_SUBSCRIPTION_ID }}"
+            TARGET_REGION="${{ vars.AZURE_LOCATION || 'n/a' }}"
+          elif [ -n "${{ vars.GCP_PROJECT_ID }}" ]; then
+            TARGET_CLOUD="gcp"
+            TARGET_ACCOUNT="${{ vars.GCP_PROJECT_ID }}"
+            TARGET_REGION="${{ vars.GCP_REGION || 'n/a' }}"
+          else
+            TARGET_CLOUD="aws"
+            TARGET_ACCOUNT="${{ vars.AWS_ACCOUNT_ID }}"
+            TARGET_REGION="${{ vars.AWS_REGION }}"
+          fi
+          
           # Create deployment record
           cat > deployment-record.json << EOF
           {
@@ -977,6 +1185,9 @@ jobs:
               "version": "${VERSION}",
               "environment": "${ENV}",
               "environmentType": "${ENV_TYPE}",
+              "targetCloud": "${TARGET_CLOUD}",
+              "targetAccount": "${TARGET_ACCOUNT}",
+              "targetRegion": "${TARGET_REGION}",
               "namespace": "${{ needs.prepare.outputs.k8s-namespace }}",
               "deploymentType": "${{ needs.prepare.outputs.deployment-type }}"
             },
@@ -1019,6 +1230,16 @@ jobs:
     steps:
       - name: Generate summary
         run: |
+          if [ -n "${{ vars.AZURE_ACCOUNT_NAME || vars.AZURE_SUBSCRIPTION_ID }}" ]; then
+            TARGET_CLOUD="azure"
+            TARGET_ACCOUNT="${{ vars.AZURE_SUBSCRIPTION_ID }}"
+            TARGET_REGION="${{ vars.AZURE_LOCATION || 'n/a' }}"
+          else
+            TARGET_CLOUD="aws"
+            TARGET_ACCOUNT="${{ vars.AWS_ACCOUNT_ID }}"
+            TARGET_REGION="${{ vars.AWS_REGION }}"
+          fi
+
           echo "## Deployment Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
@@ -1026,9 +1247,10 @@ jobs:
           echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ inputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Cloud | \`${TARGET_CLOUD}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment Type | ${{ vars.ENVIRONMENT_TYPE }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| AWS Account | ${{ vars.AWS_ACCOUNT_ID }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| AWS Region | ${{ vars.AWS_REGION }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Account | ${TARGET_ACCOUNT} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target Region | ${TARGET_REGION} |" >> $GITHUB_STEP_SUMMARY
           echo "| Namespace | \`${{ needs.prepare.outputs.k8s-namespace }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Deployment Type | ${{ needs.prepare.outputs.deployment-type }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
