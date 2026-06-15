@@ -740,9 +740,9 @@ jobs:
 
           if [ -n "$DEPLOYMENT" ]; then
             echo "Waiting for rollout: $DEPLOYMENT"
-            ELAPSED=0
+            ROLLOUT_SUCCESS=false
 
-            while [ "$ELAPSED" -lt "$TIMEOUT_SECONDS" ]; do
+            for ((ELAPSED=0; ELAPSED<=TIMEOUT_SECONDS; ELAPSED+=POLL_INTERVAL)); do
               STATUS=$(kubectl get "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.status.replicas} {.status.updatedReplicas} {.status.availableReplicas}' 2>/dev/null || echo "0 0 0")
               read -r DESIRED UPDATED AVAILABLE <<< "$STATUS"
               DESIRED=${DESIRED:-0}; UPDATED=${UPDATED:-0}; AVAILABLE=${AVAILABLE:-0}
@@ -751,18 +751,16 @@ jobs:
 
               if [ "$DESIRED" -gt 0 ] && [ "$UPDATED" -eq "$DESIRED" ] && [ "$AVAILABLE" -eq "$DESIRED" ]; then
                 echo "✅ Rollout completed"
+                ROLLOUT_SUCCESS=true
                 break
               fi
 
-              if [ $((ELAPSED + POLL_INTERVAL)) -ge "$TIMEOUT_SECONDS" ]; then
-                break
+              if [ "$ELAPSED" -lt "$TIMEOUT_SECONDS" ]; then
+                sleep "$POLL_INTERVAL"
               fi
-
-              sleep "$POLL_INTERVAL"
-              ELAPSED=$((ELAPSED + POLL_INTERVAL))
             done
 
-            if [ "$ELAPSED" -ge "$TIMEOUT_SECONDS" ]; then
+            if [ "$ROLLOUT_SUCCESS" != "true" ]; then
               echo "::error::Rollout did not become healthy within ${TIMEOUT_SECONDS}s"
               kubectl describe "$DEPLOYMENT" -n "$NAMESPACE"
               kubectl get events -n "${NAMESPACE}" --sort-by='.lastTimestamp' | tail -20
