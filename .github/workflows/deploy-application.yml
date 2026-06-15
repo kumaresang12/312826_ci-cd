@@ -743,18 +743,18 @@ jobs:
             ELAPSED=0
 
             while [ "$ELAPSED" -lt "$TIMEOUT_SECONDS" ]; do
-              DESIRED=$(kubectl get "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.status.replicas}' 2>/dev/null || echo 0)
-              UPDATED=$(kubectl get "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.status.updatedReplicas}' 2>/dev/null || echo 0)
-              AVAILABLE=$(kubectl get "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.status.availableReplicas}' 2>/dev/null || echo 0)
-
-              DESIRED=${DESIRED:-0}
-              UPDATED=${UPDATED:-0}
-              AVAILABLE=${AVAILABLE:-0}
+              STATUS=$(kubectl get "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.status.replicas} {.status.updatedReplicas} {.status.availableReplicas}' 2>/dev/null || echo "0 0 0")
+              read -r DESIRED UPDATED AVAILABLE <<< "$STATUS"
+              DESIRED=${DESIRED:-0}; UPDATED=${UPDATED:-0}; AVAILABLE=${AVAILABLE:-0}
 
               echo "Rollout progress (${ELAPSED}s/${TIMEOUT_SECONDS}s): desired=${DESIRED}, updated=${UPDATED}, available=${AVAILABLE}"
 
               if [ "$DESIRED" -gt 0 ] && [ "$UPDATED" -eq "$DESIRED" ] && [ "$AVAILABLE" -eq "$DESIRED" ]; then
                 echo "✅ Rollout completed"
+                break
+              fi
+
+              if [ $((ELAPSED + POLL_INTERVAL)) -ge "$TIMEOUT_SECONDS" ]; then
                 break
               fi
 
