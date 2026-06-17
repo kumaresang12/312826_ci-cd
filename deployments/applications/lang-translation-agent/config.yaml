@@ -12,7 +12,7 @@ namespace: marketplace
 
 # Source repository information
 source:
-  repository: Accenture-NEU/312826_mkp-lang_translation_agent
+  repository: Accenture-NEU/312826_mkp-lang-translation-agent
   path: .
   buildWorkflow: ci-cd.yml
 
