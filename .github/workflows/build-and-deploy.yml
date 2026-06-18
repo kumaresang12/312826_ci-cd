@@ -35,6 +35,7 @@ on:
           - code-structure
           - compliance-generation
           - construct-asl
+          - construct-ui
           - control-plane-api
           - control-tower
           - databasemcp
