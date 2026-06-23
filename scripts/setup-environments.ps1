@@ -97,12 +97,17 @@ $environments = @(
     @{ Name = "demo01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
     @{ Name = "demo02";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "demo03";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
+    @{ Name = "demo04";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
     @{ Name = "train";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "uat01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
+    @{ Name = "uat02";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
     @{ Name = "perf01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
+    @{ Name = "perf02";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "performance" }
     @{ Name = "sec01";   AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
     @{ Name = "dev01";    AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
+    @{ Name = "dev02";    AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
     @{ Name = "test01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
+    @{ Name = "test02";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "test" }
     @{ Name = "umpdev01";   AwsAccountId = "952787156724";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
     @{ Name = "devops11"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "devops15"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
