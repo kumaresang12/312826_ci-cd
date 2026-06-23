@@ -41,11 +41,16 @@ This document provides a detailed view of all deployment environments, their cur
 | `demo01`    | Staging     | Customer demos                     | https://demo01.riai-le.accenture.com            | 🟢 In Use     | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `demo02`    | Staging     | Customer demos                     | https://demo02.riai-le.accenture.com            | 🟢 In Use     | `production`  | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `demo03`    | Staging     | Customer demos                     | https://demo03.riai-le.accenture.com            | 🟡 In Setup   | `production`  | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `demo04`    | Staging     | Customer demos                     | https://demo04.riai-le.accenture.com            | 🔵 Planned    | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `sec01`     | Staging     | Scheduled security scans           | https://sec01.riai-le.accenture.com             | 🟢 Available  | `development` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `uat01`     | Staging     | User acceptance testing            | https://uat01.riai-le.accenture.com             | 🟢 In Use     | `test`        | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `uat02`     | Staging     | User acceptance testing            | https://uat02.riai-le.accenture.com             | 🔵 Planned    | `test`        | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `perf01`    | Staging     | Performance testing                | https://perf01.riai-le.accenture.com            | 🟢 In Use     | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
+| `perf02`    | Staging     | Performance testing                | https://perf02.riai-le.accenture.com            | 🔵 Planned    | `performance` | `219024422597` | `STAGING`     | ❌           | ✅ 1 reviewer      |
 | `dev01`     | Development | Active development integration     | https://dev01.riai-le.accenture.com             | 🟢 In Use     | `development` | `952787156724` | `DEV&TEST`    | ✅           | ❌                 |
+| `dev02`     | Development | Active development integration     | https://dev02.riai-le.accenture.com             | 🔵 Planned    | `development` | `952787156724` | `DEV&TEST`    | ✅           | ❌                 |
 | `test01`    | Development | Automated integration testing      | https://test01.riai-le.accenture.com            | 🟢 Available  | `test`        | `952787156724` | `DEV&TEST`    | ✅ (on PR)   | ❌                 |
+| `test02`    | Development | Automated integration testing      | https://test02.riai-le.accenture.com            | 🔵 Planned    | `test`        | `952787156724` | `DEV&TEST`    | ✅ (on PR)   | ❌                 |
 | `devops11`  | Sandbox     | PE-devops Team                     | https://devops11.riai-le.accenture.com          | 🟢 In Use     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops14`  | Sandbox     | IaC Test Sandbox 1                 | https://devops14.riai-le.accenture.com          | 🟡 In Setup   | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `devops15`  | Sandbox     | IaC Test Sandbox 2 - partly deleted| https://devops15.riai-le.accenture.com          | 🟡 In Setup   | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
@@ -77,8 +82,8 @@ The environments are distributed across four dedicated AWS accounts to provide s
 | AWS Account ID | Account Name         | Tier        | Environments                       | Region      |
 | -------------- | -------------------- | ----------- | ---------------------------------- | ----------- |
 | `405226342779` | `312826-prod`        | Production  | `prod01`                           | `us-east-1` |
-| `219024422597` | `312826-staging`     | Staging     | `demo01`, `uat01`, `perf01`, `demo02`, `sec01`        | `us-east-1` |
-| `952787156724` | `312826-engineering` | Development | `dev01`, `test01`                  | `us-east-1` |
+| `219024422597` | `312826-staging`     | Staging     | `demo01`, `uat01`, `perf01`, `demo02`, `demo03`, `demo04`, `uat02`, `perf02`, `sec01`        | `us-east-1` |
+| `952787156724` | `312826-engineering` | Development | `dev01`, `dev02`, `test01`, `test02`                  | `us-east-1` |
 | `787673060237` | `312826-sandbox`     | Sandbox     | `devops11`, `devops15`, `devops16`, `devops17`, `devops18`, `devops19` | `us-east-1` |
 | `557629718895` | `RIAI_PG1`           | adobe?       | `adobe` | `us-east-1` |
 | `341796273831` | `RIAI_PG3`           | adgp?       | `adgp` | `us-east-1` |
