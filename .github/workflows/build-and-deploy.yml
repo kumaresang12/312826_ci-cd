@@ -40,6 +40,7 @@ on:
           - databasemcp
           - enterprise-memory
           - golden-fastapi-template
+          - guardrail
           - helmgenerator-agent
           - ih-agents-code-builder
           - ih-agents-code-deployer
