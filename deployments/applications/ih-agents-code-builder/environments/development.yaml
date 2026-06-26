@@ -12,15 +12,15 @@ ecs:
 agents:
   builder:
     MODEL_ID: us.anthropic.claude-sonnet-4-20250514-v1:0
-    MAX_TOKENS: "16384"
-    BUILD_MAX_TOKENS: "65536"
-    BEDROCK_TIMEOUT: "300"
-    BEDROCK_READ_TIMEOUT: "300"
+    MAX_TOKENS: "50000"
+    BUILD_MAX_TOKENS: "64000"
+    BEDROCK_TIMEOUT: "600"
+    BEDROCK_READ_TIMEOUT: "600"
 
 # Environment variables for all agents
 env:
   LOG_LEVEL: DEBUG
   GITLAB_ENABLED: "true"
   GITLAB_URL: https://gitlab.com
-  OUTPUT_FORMAT: md
+  OUTPUT_FORMAT: both
   BEDROCK_AUTH_MODE: role
