@@ -1,0 +1,5 @@
+# Sandbox Configuration
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "true"
