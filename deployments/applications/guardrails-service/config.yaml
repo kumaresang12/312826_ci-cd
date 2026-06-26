@@ -8,12 +8,12 @@ apiVersion: riai.accenture.com/v1
 kind: ApplicationConfig
 
 metadata:
-  name: guardrail
+  name: guardrails-service
   team: reinvention-ai
   description: Guardrail - Python-based guardrails service for the ReInvention.AI platform
 
 # Default namespace (can be overridden per environment)
-namespace: guardrail
+namespace: canvas
 
 # Source repository information
 source:
@@ -23,7 +23,7 @@ source:
 
 # Docker image configuration
 image:
-  repository: reinvention-ai/guardrail
+  repository: reinvention-ai/guardrails-service
   # Tag is set during deployment based on version
 
 # Deployment configuration
@@ -35,7 +35,7 @@ deployment:
   manifestsPath: k8s/
 
   # Deployment resource name (for rollout status)
-  deploymentName: guardrail
+  deploymentName: guardrails-service
 
 # Health check configuration
 health:
