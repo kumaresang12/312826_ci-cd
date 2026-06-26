@@ -1,0 +1,51 @@
+apiVersion: riai.accenture.com/v1
+kind: PlaceholderValues
+metadata:
+  name: superadmin-ui
+
+values:
+  # ── From SSM Parameter Store ───────────────────────────────────────────
+  # Pattern: "ssm:///${ENVIRONMENT}/<path>" where ${ENVIRONMENT} is replaced
+  # with the actual environment name (e.g., devops11, dev01, prod01)
+  HOST: "ssm:///${ENVIRONMENT}/riai/environment/base_url"
+  KEYCLOAK_URL: "ssm:///${ENVIRONMENT}/riai/keycloak/external_url"
+  KEYCLOAK_REALM: "ssm:///${ENVIRONMENT}/riai/keycloak/realm_name"
+  KEYCLOAK_CLIENT_ID: "ssm:///${ENVIRONMENT}/riai/marketplace/keycloak/client_id"
+
+  # ── From GitHub Secrets ──────────────────────────────────────────────────
+  # Pattern: "secret://<SECRET_NAME>"
+  MYWD_IV: "secret://MYWD_IV"
+  MYWD_KEY: "secret://MYWD_KEY"
+  CDN_URL: "secret://CDN_URL"
+  KEYCLOAK_IP_ALIAS: "secret://KEYCLOAK_IP_ALIAS"
+  AUTH_BASE_PATH: "secret://AUTH_BASE_PATH"
+  BRAND_EXTRACTION_URL: "secret://BRAND_EXTRACTION_URL"
+  CHILD_SCOPE: "secret://CHILD_SCOPE"
+  CLIENT_ID: "secret://CLIENT_ID"
+  IMGDIRPATH: "secret://IMGDIRPATH"
+  TENANT_ID: "secret://TENANT_ID"
+  VIDEODIRPATH: "secret://VIDEODIRPATH"
+
+  # ── From workflow environment ────────────────────────────────────────────
+  # Pattern: "env://<ENV_VAR_NAME>"
+  # These come from the environment config files in 312826_ci-cd
+  ENVIRONMENT: "env://ENVIRONMENT"
+
+# Optional: suggested values for local development
+localDefaults:
+  HOST: "http://localhost:3000"
+  KEYCLOAK_URL: "http://localhost:8080/realms/dev"
+  KEYCLOAK_REALM: "riai"
+  KEYCLOAK_CLIENT_ID: "superadmin-ui-local"
+  MYWD_IV: "local-iv-placeholder"
+  MYWD_KEY: "local-key-placeholder"
+  CDN_URL: "http://localhost:3000/cdn"
+  KEYCLOAK_IP_ALIAS: "localhost"
+  AUTH_BASE_PATH: "/auth"
+  BRAND_EXTRACTION_URL: "http://localhost:8000/brand-extraction"
+  CHILD_SCOPE: "openid profile email"
+  CLIENT_ID: "local-client-id"
+  IMGDIRPATH: "/tmp/images"
+  TENANT_ID: "local-tenant-id"
+  VIDEODIRPATH: "/tmp/videos"
+  ENVIRONMENT: "local"

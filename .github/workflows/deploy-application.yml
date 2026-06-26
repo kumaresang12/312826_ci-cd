@@ -62,6 +62,8 @@ on:
           - scm-mcp
           - secretstore-mcp
           - security-agent
+          - superadmin-ui
+          - golden-fastapi-template
           - tools-api
           - tools-mcp
           - ump-api
