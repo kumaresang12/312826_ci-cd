@@ -1,0 +1,41 @@
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: notification-service
+  team: reinvention-ai
+  description: Notification Service - Unified notification REST API and WebSocket service
+
+namespace: canvas
+
+source:
+  repository: Accenture-NEU/312826_notifications-lib
+  path: .
+  buildWorkflow: build-notification-service.yml
+
+image:
+  repository: reinvention-ai/notification-service
+
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: notification-service
+
+health:
+  endpoint: /health
+  port: 8000
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: 500m
+    memory: 1Gi
+
+scaling:
+  minReplicas: 2
+  maxReplicas: 10
+
+dependencies: []

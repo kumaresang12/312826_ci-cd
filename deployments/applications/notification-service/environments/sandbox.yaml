@@ -1,0 +1,12 @@
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environment.
+# Maps to backend environment settings for sandbox testing.
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: dev
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  DEBUG: "true"
