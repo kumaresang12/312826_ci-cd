@@ -60,7 +60,6 @@ on:
           - security-agent
           - superadmin-ui
           - superadmin-api
-          - golden-fastapi-template
           - tools-api
           - tools-mcp
           - ump-api
