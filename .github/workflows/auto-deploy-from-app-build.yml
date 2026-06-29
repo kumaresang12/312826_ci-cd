@@ -50,8 +50,8 @@ on:
           - scm-mcp
           - secretstore-mcp
           - security-agent
-          - superadmin-ui
           - superadmin-api
+          - superadmin-ui
           - tools-api
           - tools-mcp
           - ump-api
