@@ -236,6 +236,8 @@ env:
   AWS_REGION: us-east-1
   AWS_ACCOUNT_ID: '952787156724'
   S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+  CODEARTIFACT_DOMAIN: 'riai'
+  CODEARTIFACT_REPOSITORY: 'pypi-internal'
 
 
 jobs:
@@ -289,6 +291,21 @@ jobs:
     
     steps:
       - uses: actions/checkout@v6
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Authenticate pip with CodeArtifact
+        run: |
+          aws codeartifact login \
+            --tool pip \
+            --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --region ${{ env.AWS_REGION }}
 
       - name: Determine install method
         id: install-method
@@ -349,6 +366,31 @@ jobs:
           role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
           aws-region: ${{ env.AWS_REGION }}
 
+      - name: Get CodeArtifact pip index URL
+        id: codeartifact
+        run: |
+          PIP_INDEX_URL=$(aws codeartifact get-repository-endpoint \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
+            --format pypi \
+            --query repositoryEndpoint \
+            --output text)
+          
+          CODEARTIFACT_TOKEN=$(aws codeartifact get-authorization-token \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --query authorizationToken \
+            --output text \
+            --duration-seconds 900)
+          
+          # Build authenticated URL
+          PIP_INDEX_URL_AUTH="${PIP_INDEX_URL}simple/"
+          PIP_INDEX_URL_AUTH=$(echo "$PIP_INDEX_URL_AUTH" | sed "s|https://|https://aws:${CODEARTIFACT_TOKEN}@|")
+          
+          echo "pip-index-url=${PIP_INDEX_URL_AUTH}" >> $GITHUB_OUTPUT
+          echo "✅ CodeArtifact pip index URL configured"
+
       - name: Build and Push to ECR
         id: build-push
         uses: Accenture-NEU/312826_ci-cd/.github/actions/docker-build-push-ecr@dev
@@ -358,7 +400,9 @@ jobs:
           aws-account-id: ${{ env.AWS_ACCOUNT_ID }}
           dockerfile: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
           context: ${{ inputs.working-directory }}/${{ inputs.docker-context }}
-          build-args: ${{ inputs.docker-build-args }}
+          build-args: |
+            ${{ inputs.docker-build-args }}
+            PIP_INDEX_URL=${{ steps.codeartifact.outputs.pip-index-url }}
           target: ${{ inputs.docker-target }}
           image-tag: ${{ needs.version.outputs.version }}
           additional-tags: sha-${{ inputs.caller-sha || github.sha }}
