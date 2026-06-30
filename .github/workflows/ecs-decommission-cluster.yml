@@ -1,0 +1,279 @@
+# =============================================================================
+# Codegen-apps — Decommission Cluster (All Codegen-apps Services)
+# =============================================================================
+# Tear down all codegen-apps ECS services in the cluster for a given environment.
+# This is a destructive operation intended for environment teardown or cleanup.
+#
+# Safety guards:
+#   1. `confirm` input MUST equal "DECOMMISSION-ALL/<environment>" literally
+#   2. `dry_run` mode previews services without deleting (default: true)
+#   3. Optional `filter_prefix` to limit to services matching a pattern
+#   4. Summary report before and after execution
+#
+# Each individual service teardown is idempotent.
+# =============================================================================
+
+name: Codegen-apps — Decommission Cluster
+run-name: "Codegen-apps — Decommission Cluster [${{ inputs.environment }}${{ inputs.dry_run == true && ' (DRY RUN)' || '' }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment (e.g. dev01, sandbox)'
+        required: true
+        type: string
+      filter_prefix:
+        description: 'Only decommission services matching this prefix (optional, e.g. "dev01-canvas")'
+        required: false
+        type: string
+        default: ''
+      exclude_pattern:
+        description: 'Exclude services matching this pattern (regex, optional)'
+        required: false
+        type: string
+        default: ''
+      delete_ecr:
+        description: 'Also delete ECR repositories (irreversible!)'
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Preview mode — list services but do NOT delete (default: true)'
+        required: false
+        type: boolean
+        default: true
+      confirm:
+        description: 'Must equal "DECOMMISSION-ALL/<environment>" exactly (required for live mode)'
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: decommission-cluster-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Discovery — List all services in the cluster
+  # ---------------------------------------------------------------------------
+  discover:
+    name: Discover Services
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      services_json: ${{ steps.list.outputs.services_json }}
+      services_count: ${{ steps.list.outputs.services_count }}
+    steps:
+      - name: Checkout 312826_ci-cd
+        uses: actions/checkout@v6
+
+      - name: Guard check (confirm input)
+        if: ${{ inputs.dry_run == false }}
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          EXPECTED="DECOMMISSION-ALL/${ENVIRONMENT}"
+          if [[ "$CONFIRM" != "$EXPECTED" ]]; then
+            echo "::error::confirm input does not match"
+            echo "  expected: ${EXPECTED}"
+            echo "  got:      ${CONFIRM}"
+            echo ""
+            echo "Pass exactly '${EXPECTED}' as the confirm input to proceed."
+            exit 1
+          fi
+          echo "✅ Confirm guard passed: ${EXPECTED}"
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-name: github-actions-deploy
+          environment: ${{ inputs.environment }}
+
+      - name: Setup ECS access
+        uses: ./.github/actions/setup-ecs-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: List all services in cluster
+        id: list
+        shell: bash
+        env:
+          FILTER_PREFIX: ${{ inputs.filter_prefix }}
+          EXCLUDE_PATTERN: ${{ inputs.exclude_pattern }}
+          AWS_REGION_INPUT: ${{ vars.AWS_REGION }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+
+          echo "📋 Discovering services in cluster: ${ECS_CLUSTER_NAME}"
+          echo ""
+
+          # Get all services in the cluster
+          ALL_SERVICES=$(aws ecs list-services \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --region "$AWS_REGION_INPUT" \
+            --query 'serviceArns' \
+            --output json)
+
+          # Extract service names from ARNs
+          SERVICE_NAMES=$(echo "$ALL_SERVICES" | jq -r '.[] | split("/")[-1]' | sort)
+
+          # Build array of service objects with parsed user/application
+          SERVICES_ARRAY='[]'
+          while IFS= read -r svc; do
+            [[ -z "$svc" ]] && continue
+
+            # Apply prefix filter if specified
+            if [[ -n "$FILTER_PREFIX" && ! "$svc" == "$FILTER_PREFIX"* ]]; then
+              echo "  ⏭️  Skipping (no prefix match): $svc"
+              continue
+            fi
+
+            # Apply exclude pattern if specified
+            if [[ -n "$EXCLUDE_PATTERN" && "$svc" =~ $EXCLUDE_PATTERN ]]; then
+              echo "  ⏭️  Skipping (exclude match): $svc"
+              continue
+            fi
+
+            # Parse codegen-apps pattern: {env}-canvas-codegen-apps-{user}-{app}
+            prefix="${ENVIRONMENT}-canvas-codegen-apps-"
+            if [[ "$svc" == "$prefix"* ]]; then
+              rest="${svc#${prefix}}"
+              if [[ "$rest" == *-* ]]; then
+                USER_SLUG="${rest%%-*}"
+                APPLICATION="${rest#*-}"
+              else
+                echo "  ⏭️  Skipping (unexpected service name format): $svc"
+                continue
+              fi
+            else
+              echo "  ⏭️  Skipping (not a codegen-apps service): $svc"
+              continue
+            fi
+
+            SERVICES_ARRAY=$(echo "$SERVICES_ARRAY" | jq -c \
+              --arg svc "$svc" \
+              --arg user "$USER_SLUG" \
+              --arg app "$APPLICATION" \
+              '. + [{service: $svc, user: $user, application: $app}]')
+
+          done <<< "$SERVICE_NAMES"
+
+          SERVICES_COUNT=$(echo "$SERVICES_ARRAY" | jq 'length')
+
+          echo ""
+          echo "════════════════════════════════════════════════════════════════"
+          echo "📊 DISCOVERY SUMMARY"
+          echo "════════════════════════════════════════════════════════════════"
+          echo "Cluster:          ${ECS_CLUSTER_NAME}"
+          echo "Environment:      ${ENVIRONMENT}"
+          echo "Filter prefix:    ${FILTER_PREFIX:-<none>}"
+          echo "Exclude pattern:  ${EXCLUDE_PATTERN:-<none>}"
+          echo "Services found:   ${SERVICES_COUNT}"
+          echo ""
+
+          if [[ "$SERVICES_COUNT" -gt 0 ]]; then
+            echo "Services to decommission:"
+            echo "$SERVICES_ARRAY" | jq -r '.[] | "  • " + .service + " (user=" + .user + ", app=" + .application + ")"'
+          else
+            echo "⚠️  No services found matching the criteria."
+          fi
+          echo "════════════════════════════════════════════════════════════════"
+
+          echo "services_json=$SERVICES_ARRAY" >> "$GITHUB_OUTPUT"
+          echo "services_count=$SERVICES_COUNT" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # 2. Decommission — Process each service using matrix strategy
+  # ---------------------------------------------------------------------------
+  decommission:
+    name: "Decommission: ${{ matrix.service.application }} (${{ matrix.service.user }})"
+    needs: discover
+    if: ${{ needs.discover.outputs.services_count != '0' && inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        service: ${{ fromJson(needs.discover.outputs.services_json) }}
+    steps:
+      - name: Checkout 312826_ci-cd
+        uses: actions/checkout@v6
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-name: github-actions-deploy
+          environment: ${{ inputs.environment }}
+
+      - name: Setup ECS access
+        uses: ./.github/actions/setup-ecs-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Decommission service
+        uses: ./.github/actions/ecs-decommission-service
+        with:
+          application: ${{ matrix.service.application }}
+          user: ${{ matrix.service.user }}
+          environment: ${{ inputs.environment }}
+          delete-ecr: ${{ inputs.delete_ecr }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+  # ---------------------------------------------------------------------------
+  # 3. Summary — Final report
+  # ---------------------------------------------------------------------------
+  summary:
+    name: Summary
+    needs: [discover, decommission]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate summary
+        shell: bash
+        env:
+          SERVICES_JSON: ${{ needs.discover.outputs.services_json }}
+          SERVICES_COUNT: ${{ needs.discover.outputs.services_count }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DISCOVER_RESULT: ${{ needs.discover.result }}
+          DECOMMISSION_RESULT: ${{ needs.decommission.result }}
+        run: |
+          echo "## 🗑️ Cluster Decommission Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${ENVIRONMENT}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Mode | $([ "$DRY_RUN" == "true" ] && echo '🔍 Dry Run' || echo '🚨 Live') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Services Found | ${SERVICES_COUNT} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Discovery | ${DISCOVER_RESULT} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Decommission | ${DECOMMISSION_RESULT:-skipped} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [[ "${SERVICES_COUNT:-0}" -gt 0 ]]; then
+            echo "### Services" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "| Service | User | Application |" >> $GITHUB_STEP_SUMMARY
+            echo "|---------|------|-------------|" >> $GITHUB_STEP_SUMMARY
+            echo "$SERVICES_JSON" | jq -r '.[] | "| \(.service) | \(.user) | \(.application) |"' >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "> **ℹ️ Note:** This was a dry run. No services were actually deleted." >> $GITHUB_STEP_SUMMARY
+            echo "> To perform the actual decommission, run again with \`dry_run: false\` and provide the confirmation string." >> $GITHUB_STEP_SUMMARY
+          fi
