@@ -51,9 +51,9 @@ on:
           - integration-hub
           - lang-translation-agent
           - marketplace-ui
+          - microsite
           - milvus-mcp
           - mkp-api
-          - microsite
           - neumpmcp
           - objectstoremcp
           - responsible-ai
