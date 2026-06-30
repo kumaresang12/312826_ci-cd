@@ -39,6 +39,7 @@ on:
           - code-structure
           - compliance-generation
           - construct-asl
+          - construct-asl-build-service
           - control-plane-api
           - control-tower
           - databasemcp
