@@ -44,7 +44,7 @@ on:
         type: boolean
         default: true
       confirm:
-        description: 'Must equal "DECOMMISSION-ALL/<environment>" exactly (ignored in dry_run mode)'
+        description: 'Must equal "DECOMMISSION-ALL/<environment>" exactly (required for live mode)'
         required: false
         type: string
         default: ''
@@ -56,9 +56,6 @@ concurrency:
 permissions:
   id-token: write
   contents: read
-
-env:
-  DRY_RUN: ${{ inputs.dry_run }}
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -114,6 +111,7 @@ jobs:
           FILTER_PREFIX: ${{ inputs.filter_prefix }}
           EXCLUDE_PATTERN: ${{ inputs.exclude_pattern }}
           AWS_REGION_INPUT: ${{ vars.AWS_REGION }}
+          ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
 
@@ -126,11 +124,12 @@ jobs:
             --region "$AWS_REGION_INPUT" \
             --query 'serviceArns' \
             --output json)
+
           # Extract service names from ARNs
           SERVICE_NAMES=$(echo "$ALL_SERVICES" | jq -r '.[] | split("/")[-1]' | sort)
 
-          # Apply filters
-          FILTERED_SERVICES=()
+          # Build array of service objects with parsed user/application
+          SERVICES_ARRAY='[]'
           while IFS= read -r svc; do
             [[ -z "$svc" ]] && continue
 
@@ -146,19 +145,32 @@ jobs:
               continue
             fi
 
-            FILTERED_SERVICES+=("$svc")
+            # Parse codegen-apps pattern: {env}-canvas-codegen-apps-{user}-{app}
+            if [[ "$svc" =~ ^${ENVIRONMENT}-canvas-codegen-apps-([^-]+)-(.+)$ ]]; then
+              USER_SLUG="${BASH_REMATCH[1]}"
+              APPLICATION="${BASH_REMATCH[2]}"
+            else
+              # For other services, use defaults (action will handle gracefully)
+              USER_SLUG="default"
+              APPLICATION="$svc"
+            fi
+
+            SERVICES_ARRAY=$(echo "$SERVICES_ARRAY" | jq -c \
+              --arg svc "$svc" \
+              --arg user "$USER_SLUG" \
+              --arg app "$APPLICATION" \
+              '. + [{service: $svc, user: $user, application: $app}]')
+
           done <<< "$SERVICE_NAMES"
 
-          # Build JSON array
-          SERVICES_JSON=$(printf '%s\n' "${FILTERED_SERVICES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
-          SERVICES_COUNT=$(echo "$SERVICES_JSON" | jq 'length')
+          SERVICES_COUNT=$(echo "$SERVICES_ARRAY" | jq 'length')
 
           echo ""
           echo "════════════════════════════════════════════════════════════════"
           echo "📊 DISCOVERY SUMMARY"
           echo "════════════════════════════════════════════════════════════════"
           echo "Cluster:          ${ECS_CLUSTER_NAME}"
-          echo "Environment:      ${{ inputs.environment }}"
+          echo "Environment:      ${ENVIRONMENT}"
           echo "Filter prefix:    ${FILTER_PREFIX:-<none>}"
           echo "Exclude pattern:  ${EXCLUDE_PATTERN:-<none>}"
           echo "Services found:   ${SERVICES_COUNT}"
@@ -166,24 +178,29 @@ jobs:
 
           if [[ "$SERVICES_COUNT" -gt 0 ]]; then
             echo "Services to decommission:"
-            echo "$SERVICES_JSON" | jq -r '.[] | "  • " + .'
+            echo "$SERVICES_ARRAY" | jq -r '.[] | "  • " + .service + " (user=" + .user + ", app=" + .application + ")"'
           else
             echo "⚠️  No services found matching the criteria."
           fi
           echo "════════════════════════════════════════════════════════════════"
 
-          echo "services_json=$SERVICES_JSON" >> "$GITHUB_OUTPUT"
+          echo "services_json=$SERVICES_ARRAY" >> "$GITHUB_OUTPUT"
           echo "services_count=$SERVICES_COUNT" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
-  # 2. Decommission — Process each service
+  # 2. Decommission — Process each service using matrix strategy
   # ---------------------------------------------------------------------------
   decommission:
-    name: Decommission Services
+    name: "Decommission: ${{ matrix.service.application }} (${{ matrix.service.user }})"
     needs: discover
-    if: ${{ needs.discover.outputs.services_count != '0' }}
+    if: ${{ needs.discover.outputs.services_count != '0' && inputs.dry_run == false }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        service: ${{ fromJson(needs.discover.outputs.services_json) }}
     steps:
       - name: Checkout 312826_ci-cd
         uses: actions/checkout@v6
@@ -202,269 +219,14 @@ jobs:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Decommission all services
-        shell: bash
-        env:
-          SERVICES_JSON: ${{ needs.discover.outputs.services_json }}
-          SERVICES_COUNT: ${{ needs.discover.outputs.services_count }}
-          DELETE_ECR: ${{ inputs.delete_ecr }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          ENVIRONMENT: ${{ inputs.environment }}
-          AWS_REGION_INPUT: ${{ vars.AWS_REGION }}
-        run: |
-          set -euo pipefail
-
-          echo ""
-          echo "════════════════════════════════════════════════════════════════"
-          if [[ "$DRY_RUN" == "true" ]]; then
-            echo "🔍 DRY RUN MODE — No changes will be made"
-          else
-            echo "🚨 LIVE MODE — Services will be DELETED"
-          fi
-          echo "════════════════════════════════════════════════════════════════"
-          echo ""
-
-          declare -a SUCCEEDED FAILED SKIPPED
-
-          # Process each service
-          SERVICES=$(echo "$SERVICES_JSON" | jq -r '.[]')
-          INDEX=0
-          TOTAL=$SERVICES_COUNT
-
-          while IFS= read -r SERVICE_NAME; do
-            [[ -z "$SERVICE_NAME" ]] && continue
-            INDEX=$((INDEX + 1))
-
-            echo ""
-            echo "────────────────────────────────────────────────────────────────"
-            echo "[$INDEX/$TOTAL] Processing: $SERVICE_NAME"
-            echo "────────────────────────────────────────────────────────────────"
-
-            # Extract user and application from service name
-            # Expected format: {environment}-canvas-codegen-apps-{user}-{application}
-            # or other patterns like: {environment}-{service-name}
-            
-            # Try to parse codegen-apps pattern first
-            if [[ "$SERVICE_NAME" =~ ^${ENVIRONMENT}-canvas-codegen-apps-([^-]+)-(.+)$ ]]; then
-              USER_SLUG="${BASH_REMATCH[1]}"
-              APPLICATION="${BASH_REMATCH[2]}"
-              IS_CODEGEN_APP=true
-            else
-              # For other service patterns, use the full service name
-              USER_SLUG="default"
-              APPLICATION="$SERVICE_NAME"
-              IS_CODEGEN_APP=false
-            fi
-
-            echo "  Service:     $SERVICE_NAME"
-            echo "  User:        $USER_SLUG"
-            echo "  Application: $APPLICATION"
-            echo "  Type:        $([ "$IS_CODEGEN_APP" = true ] && echo 'codegen-app' || echo 'other')"
-
-            if [[ "$DRY_RUN" == "true" ]]; then
-              echo "  ℹ️  [DRY RUN] Would decommission this service"
-              SKIPPED+=("$SERVICE_NAME (dry run)")
-              continue
-            fi
-
-            # ===== Scale down and delete service =====
-            echo "  🛑 Scaling service to 0..."
-            if aws ecs update-service \
-                --cluster "$ECS_CLUSTER_NAME" \
-                --service "$SERVICE_NAME" \
-                --desired-count 0 \
-                --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
-              echo "  ⏳ Waiting for service to stabilize..."
-              aws ecs wait services-stable \
-                --cluster "$ECS_CLUSTER_NAME" \
-                --services "$SERVICE_NAME" \
-                --region "$AWS_REGION_INPUT" 2>/dev/null || true
-
-              echo "  🗑️  Deleting service..."
-              if aws ecs delete-service \
-                  --cluster "$ECS_CLUSTER_NAME" \
-                  --service "$SERVICE_NAME" \
-                  --force \
-                  --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
-                echo "  ✅ Service deleted"
-              else
-                echo "  ⚠️  Service delete command returned error (may already be gone)"
-              fi
-            else
-              echo "  ⚠️  Service update failed (may already be inactive)"
-            fi
-
-            # ===== Deregister task definitions =====
-            FAMILY="$SERVICE_NAME"
-            REVS=$(aws ecs list-task-definitions \
-              --family-prefix "$FAMILY" \
-              --region "$AWS_REGION_INPUT" \
-              --query 'taskDefinitionArns' \
-              --output text 2>/dev/null || true)
-
-            if [[ -n "$REVS" && "$REVS" != "None" ]]; then
-              REV_COUNT=0
-              for arn in $REVS; do
-                [[ -z "$arn" ]] && continue
-                if aws ecs deregister-task-definition \
-                    --task-definition "$arn" \
-                    --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
-                  REV_COUNT=$((REV_COUNT + 1))
-                fi
-              done
-              echo "  📋 Deregistered $REV_COUNT task definition revision(s)"
-            fi
-
-            # ===== Clean up ALB listener rules and target groups =====
-            if [[ -n "${ECS_ALB_HTTPS_LISTENER_ARN:-}" ]]; then
-              # Find and delete listener rule by service name tag
-              ALL_RULES=$(aws elbv2 describe-rules \
-                --listener-arn "$ECS_ALB_HTTPS_LISTENER_ARN" \
-                --region "$AWS_REGION_INPUT" \
-                --query 'Rules[?IsDefault==`false`].RuleArn' \
-                --output text 2>/dev/null || true)
-
-              for rule_arn in $ALL_RULES; do
-                [[ -z "$rule_arn" || "$rule_arn" == "None" ]] && continue
-                tags=$(aws elbv2 describe-tags \
-                  --resource-arns "$rule_arn" \
-                  --region "$AWS_REGION_INPUT" \
-                  --query 'TagDescriptions[0].Tags' \
-                  --output json 2>/dev/null || echo "[]")
-
-                # Check if rule belongs to this service (by Application tag or Service tag)
-                if echo "$tags" | jq -e \
-                    --arg app "$APPLICATION" \
-                    --arg svc "$SERVICE_NAME" '
-                  (any(.[]; .Key=="Application" and .Value==$app)) or
-                  (any(.[]; .Key=="ServiceName" and .Value==$svc))
-                ' >/dev/null 2>&1; then
-                  # Get target group ARN before deleting rule
-                  TG_ARN=$(echo "$tags" | jq -r '(.[] | select(.Key=="TargetGroupArn") | .Value) // ""')
-
-                  if aws elbv2 delete-rule \
-                      --rule-arn "$rule_arn" \
-                      --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
-                    echo "  🔗 Deleted listener rule"
-                  fi
-
-                  # Delete target group if found
-                  if [[ -n "$TG_ARN" ]]; then
-                    sleep 2  # Brief delay for rule deletion to propagate
-                    for i in 1 2 3; do
-                      if aws elbv2 delete-target-group \
-                          --target-group-arn "$TG_ARN" \
-                          --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
-                        echo "  🎯 Deleted target group"
-                        break
-                      fi
-                      sleep 3
-                    done
-                  fi
-                  break
-                fi
-              done
-            fi
-
-            # ===== Delete CloudWatch log streams =====
-            if [[ -n "${ECS_LOG_GROUP_NAME:-}" && "$IS_CODEGEN_APP" == true ]]; then
-              STREAM_PREFIX="${USER_SLUG}/${APPLICATION}/"
-              STREAMS=$(aws logs describe-log-streams \
-                --log-group-name "$ECS_LOG_GROUP_NAME" \
-                --log-stream-name-prefix "$STREAM_PREFIX" \
-                --region "$AWS_REGION_INPUT" \
-                --query 'logStreams[].logStreamName' \
-                --output text 2>/dev/null || true)
-
-              STREAM_COUNT=0
-              for stream in $STREAMS; do
-                [[ -z "$stream" || "$stream" == "None" ]] && continue
-                if aws logs delete-log-stream \
-                    --log-group-name "$ECS_LOG_GROUP_NAME" \
-                    --log-stream-name "$stream" \
-                    --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
-                  STREAM_COUNT=$((STREAM_COUNT + 1))
-                fi
-              done
-              [[ $STREAM_COUNT -gt 0 ]] && echo "  📝 Deleted $STREAM_COUNT log stream(s)"
-            fi
-
-            # ===== Delete SSM parameters =====
-            if [[ "$IS_CODEGEN_APP" == true ]]; then
-              SSM_NS="/${ENVIRONMENT}/riai/canvas/codegen-apps/userapps/${USER_SLUG}/${APPLICATION}"
-              PARAMS=$(aws ssm get-parameters-by-path \
-                --path "$SSM_NS" \
-                --recursive \
-                --region "$AWS_REGION_INPUT" \
-                --query 'Parameters[].Name' \
-                --output text 2>/dev/null || true)
-
-              PARAM_COUNT=0
-              for param in $PARAMS; do
-                [[ -z "$param" || "$param" == "None" ]] && continue
-                if aws ssm delete-parameter \
-                    --name "$param" \
-                    --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
-                  PARAM_COUNT=$((PARAM_COUNT + 1))
-                fi
-              done
-              [[ $PARAM_COUNT -gt 0 ]] && echo "  🔐 Deleted $PARAM_COUNT SSM parameter(s)"
-            fi
-
-            # ===== Delete ECR repository (if requested) =====
-            if [[ "$DELETE_ECR" == "true" && "$IS_CODEGEN_APP" == true ]]; then
-              ECR_REPO="canvas-codegen-apps/${USER_SLUG}/${APPLICATION}"
-              if aws ecr delete-repository \
-                  --repository-name "$ECR_REPO" \
-                  --force \
-                  --region "$AWS_REGION_INPUT" >/dev/null 2>&1; then
-                echo "  🐳 Deleted ECR repository: $ECR_REPO"
-              fi
-            fi
-
-            SUCCEEDED+=("$SERVICE_NAME")
-            echo "  ✅ Decommissioned successfully"
-
-          done <<< "$SERVICES"
-
-          # ===== Final Summary =====
-          echo ""
-          echo "════════════════════════════════════════════════════════════════"
-          echo "📊 DECOMMISSION SUMMARY"
-          echo "════════════════════════════════════════════════════════════════"
-          echo "Cluster:      ${ECS_CLUSTER_NAME}"
-          echo "Environment:  ${ENVIRONMENT}"
-          echo "Mode:         $([ "$DRY_RUN" == "true" ] && echo 'DRY RUN' || echo 'LIVE')"
-          echo "Delete ECR:   ${DELETE_ECR}"
-          echo ""
-          echo "Results:"
-          echo "  ✅ Succeeded: ${#SUCCEEDED[@]}"
-          echo "  ❌ Failed:    ${#FAILED[@]}"
-          echo "  ⏭️  Skipped:   ${#SKIPPED[@]}"
-          echo ""
-
-          if [[ ${#SUCCEEDED[@]} -gt 0 ]]; then
-            echo "Succeeded:"
-            printf '  • %s\n' "${SUCCEEDED[@]}"
-          fi
-
-          if [[ ${#FAILED[@]} -gt 0 ]]; then
-            echo "Failed:"
-            printf '  • %s\n' "${FAILED[@]}"
-          fi
-
-          if [[ ${#SKIPPED[@]} -gt 0 ]]; then
-            echo "Skipped:"
-            printf '  • %s\n' "${SKIPPED[@]}"
-          fi
-
-          echo "════════════════════════════════════════════════════════════════"
-
-          # Exit with error if any failures occurred
-          if [[ ${#FAILED[@]} -gt 0 ]]; then
-            echo "::error::Some services failed to decommission"
-            exit 1
-          fi
+      - name: Decommission service
+        uses: ./.github/actions/ecs-decommission-service
+        with:
+          application: ${{ matrix.service.application }}
+          user: ${{ matrix.service.user }}
+          environment: ${{ inputs.environment }}
+          delete-ecr: ${{ inputs.delete_ecr }}
+          aws-region: ${{ vars.AWS_REGION }}
 
   # ---------------------------------------------------------------------------
   # 3. Summary — Final report
@@ -478,6 +240,7 @@ jobs:
       - name: Generate summary
         shell: bash
         env:
+          SERVICES_JSON: ${{ needs.discover.outputs.services_json }}
           SERVICES_COUNT: ${{ needs.discover.outputs.services_count }}
           DRY_RUN: ${{ inputs.dry_run }}
           ENVIRONMENT: ${{ inputs.environment }}
@@ -494,6 +257,15 @@ jobs:
           echo "| Discovery | ${DISCOVER_RESULT} |" >> $GITHUB_STEP_SUMMARY
           echo "| Decommission | ${DECOMMISSION_RESULT:-skipped} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [[ "${SERVICES_COUNT:-0}" -gt 0 ]]; then
+            echo "### Services" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "| Service | User | Application |" >> $GITHUB_STEP_SUMMARY
+            echo "|---------|------|-------------|" >> $GITHUB_STEP_SUMMARY
+            echo "$SERVICES_JSON" | jq -r '.[] | "| \(.service) | \(.user) | \(.application) |"' >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
 
           if [[ "$DRY_RUN" == "true" ]]; then
             echo "> **ℹ️ Note:** This was a dry run. No services were actually deleted." >> $GITHUB_STEP_SUMMARY
