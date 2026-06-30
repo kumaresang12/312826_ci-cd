@@ -29,6 +29,8 @@ on:
         options:
           - a2avalidator
           - canvas-backend
+          - canvas-em-backend
+          - canvas-em-web
           - canvas-collab
           - canvas-opa
           - canvas-web
