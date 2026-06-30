@@ -125,8 +125,7 @@ jobs:
             --cluster "$ECS_CLUSTER_NAME" \
             --region "$AWS_REGION_INPUT" \
             --query 'serviceArns' \
-            --output json 2>/dev/null || echo "[]")
-
+            --output json)
           # Extract service names from ARNs
           SERVICE_NAMES=$(echo "$ALL_SERVICES" | jq -r '.[] | split("/")[-1]' | sort)
 
