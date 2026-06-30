@@ -45,8 +45,9 @@ on:
         default: true
       confirm:
         description: 'Must equal "DECOMMISSION-ALL/<environment>" exactly (ignored in dry_run mode)'
-        required: true
+        required: false
         type: string
+        default: ''
 
 concurrency:
   group: decommission-cluster-${{ inputs.environment }}
