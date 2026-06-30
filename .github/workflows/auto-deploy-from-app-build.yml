@@ -43,6 +43,7 @@ on:
           - marketplace-ui
           - milvus-mcp
           - mkp-api
+          - microsite
           - neumpmcp
           - objectstoremcp
           - responsible-ai
