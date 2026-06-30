@@ -1,7 +1,7 @@
 # =============================================================================
-# Codegen-apps — Decommission Cluster (All Services)
+# Codegen-apps — Decommission Cluster (All Codegen-apps Services)
 # =============================================================================
-# Tear down ALL services running in the ECS cluster for a given environment.
+# Tear down all codegen-apps ECS services in the cluster for a given environment.
 # This is a destructive operation intended for environment teardown or cleanup.
 #
 # Safety guards:
@@ -146,13 +146,19 @@ jobs:
             fi
 
             # Parse codegen-apps pattern: {env}-canvas-codegen-apps-{user}-{app}
-            if [[ "$svc" =~ ^${ENVIRONMENT}-canvas-codegen-apps-([^-]+)-(.+)$ ]]; then
-              USER_SLUG="${BASH_REMATCH[1]}"
-              APPLICATION="${BASH_REMATCH[2]}"
+            prefix="${ENVIRONMENT}-canvas-codegen-apps-"
+            if [[ "$svc" == "$prefix"* ]]; then
+              rest="${svc#${prefix}}"
+              if [[ "$rest" == *-* ]]; then
+                USER_SLUG="${rest%%-*}"
+                APPLICATION="${rest#*-}"
+              else
+                echo "  ⏭️  Skipping (unexpected service name format): $svc"
+                continue
+              fi
             else
-              # For other services, use defaults (action will handle gracefully)
-              USER_SLUG="default"
-              APPLICATION="$svc"
+              echo "  ⏭️  Skipping (not a codegen-apps service): $svc"
+              continue
             fi
 
             SERVICES_ARRAY=$(echo "$SERVICES_ARRAY" | jq -c \
