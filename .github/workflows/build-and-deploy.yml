@@ -66,6 +66,7 @@ on:
           - ump-canvas-backend
           - ump-canvas-web
           - ump-enterprise-memory
+          - ump-integration-hub
 
       ref:
         description: 'Git ref to build (branch, tag, or SHA)'

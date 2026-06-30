@@ -58,6 +58,7 @@ on:
           - ump-canvas-backend
           - ump-canvas-web
           - ump-enterprise-memory
+          - ump-integration-hub
 
       version:
         description: 'Version to deploy (e.g., sha-abc1234 or v1.2.3)'

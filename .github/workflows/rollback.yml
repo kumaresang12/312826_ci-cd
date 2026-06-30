@@ -68,6 +68,7 @@ on:
           - ump-canvas-backend
           - ump-canvas-web
           - ump-enterprise-memory
+          - ump-integration-hub
       
       environment:
         description: 'Environment to rollback (must match a GitHub Environment name)'

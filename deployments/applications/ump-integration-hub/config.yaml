@@ -1,0 +1,71 @@
+# Application Deployment Configuration
+# =====================================
+# UMP Integration Hub - FastAPI service for skill orchestration, ITSM and
+# Temporal-backed agent execution.
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: ump-integration-hub
+  team: reinvention-ai
+  description: UMP Integration Hub - FastAPI orchestration / agent service
+
+# Default namespace (can be overridden per environment)
+namespace: integration-hub
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_Integration-Hub
+  path: .
+  buildWorkflow: integrationhub.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/ump-integration-hub
+  # Tag is set during deployment based on version
+
+# Deployment configuration
+deployment:
+  # Type: kustomize, helm, or raw
+  type: kustomize
+
+  # Path to manifests in the artifact (relative to extracted artifact)
+  manifestsPath: k8s/
+
+  # Deployment resource name (for rollout status)
+  deploymentName: integration-hub
+
+# Health check configuration
+health:
+  # Endpoint to check after deployment
+  endpoint: /health
+  # Port to check
+  port: 8000
+  # Timeout for health check
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: 2000m
+    memory: 4Gi
+
+# Scaling defaults
+scaling:
+  minReplicas: 2
+  maxReplicas: 10
+
+# Allowed environments (if set, deployment is rejected for any other environment)
+allowedEnvironments:
+  - umpsbx01
+  - umpdev01
+  # - umpdem01   # planned
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []
