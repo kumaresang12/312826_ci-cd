@@ -213,7 +213,7 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           AWS_REGION_INPUT: ${{ vars.AWS_REGION }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
 
           echo ""
           echo "════════════════════════════════════════════════════════════════"
