@@ -1,0 +1,51 @@
+# Application Deployment Configuration
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: superadmin-api
+  team: marketplace
+  description: Superadmin API for marketplace management
+
+# Default Kubernetes namespace
+namespace: marketplace
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_mkp-superadmin-api
+  path: source
+  buildWorkflow: ci-cd.yml
+
+# Docker image
+image:
+  repository: reinvention-ai/superadmin-api
+
+# Deployment configuration
+deployment:
+  type: helm
+  manifestsPath: helmcharts/superadminapichart/
+  deploymentName: superadmin-api
+  helmReleaseName: superadmin-api
+
+# Health check
+health:
+  endpoint: /health
+  port: 8000
+  timeout: 30s
+
+# Resource defaults
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+# Scaling defaults
+scaling:
+  minReplicas: 2
+  maxReplicas: 5
+
+# Dependencies (apps that must be deployed before this one)
+dependencies: []
