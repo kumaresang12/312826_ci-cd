@@ -67,9 +67,13 @@ This document provides a detailed view of all deployment environments, their cur
 | `sbeng10`   | Sandbox     | Integration Hub                    | https://sbeng10.riai-le.accenture.com           | 🟢 In Use     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `sbeng20`   | Sandbox     | Enterprise Memory                  | https://sbeng20.riai-le.accenture.com           | 🟢 In Use     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `sbeng30`   | Sandbox     | Tools & Control Tower              | https://sbeng30.riai-le.accenture.com           | 🟢 In Use     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `sbeng41`   | Sandbox     | Marketplace Super Admin            | https://sbeng41.riai-le.accenture.com           | 🟡 In Setup   | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `sbeng42`   | Sandbox     | Marketplace - test adobe bg        | https://sbeng42.riai-le.accenture.com           | 🟡 In Setup   | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `adobe`     | Production  | Adobe                              | https://adobe.riai-le.accenture.com             | 🟡 In Setup   | `production`  | `557629718895` | `ADOBE`       | ❌           | ❌                 |
+| `sbeng41`   | Sandbox     | Marketplace Super Admin            | https://sbeng41.riai-le.accenture.com           | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `sbeng42`   | Sandbox     | Marketplace - test adobe bg        | https://sbeng42.riai-le.accenture.com           | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `adobe`     | Production  | Adobe  BG                          | https://adobe-bg.reinventionai.accenture.com             | 🟢 Available  | `production`  | `557629718895` | `ADOBE`       | ❌           | ❌                 |
+| `oracle`    | Production  | Oracle BG                          | https://oracle-bg.reinventionai.accenture.com             | 🟢 Available  | `production`  | `965859022872` | `ORACLE`      | ❌           | ❌                 |
+| `sap`       | Production  | SAP BG                             | https://sap-bg.reinventionai.accenture.com             | 🟢 Available  | `production`  | `089266763605` | `SAP`         | ❌           | ❌                 |
+| `pega`      | Production  | Pega BG                            | https://pega-bg.reinventionai.accenture.com             | 🟢 Available  | `production`  | `719152986677` | `PEGA`        | ❌           | ❌                 |
+| `myisp`     | Production  | MyISP                              | https://myisp.reinventionai.accenture.com             | 🟢 Available  | `production`  | `659916668623` | `MYISP`       | ❌           | ❌                 |
 
 > The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
 
@@ -87,6 +91,10 @@ The environments are distributed across four dedicated AWS accounts to provide s
 | `787673060237` | `312826-sandbox`     | Sandbox     | `devops11`, `devops15`, `devops16`, `devops17`, `devops18`, `devops19` | `us-east-1` |
 | `557629718895` | `RIAI_PG1`           | adobe?       | `adobe` | `us-east-1` |
 | `341796273831` | `RIAI_PG3`           | adgp?       | `adgp` | `us-east-1` |
+| `965859022872` | `RIAI_PG4`           | oracle?       | `oracle` | `us-east-1` |
+| `089266763605` | `RIAI_PG6`           | sap?       | `sap` | `us-east-1` |
+| `719152986677` | `RIAI_PG2`           | pega?       | `pega` | `us-east-1` |
+| `659916668623` | `RIAI_PG5`           | myisp?       | `myisp` | `us-east-1` |
 
 ---
 
