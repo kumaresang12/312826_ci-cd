@@ -69,11 +69,11 @@ This document provides a detailed view of all deployment environments, their cur
 | `sbeng30`   | Sandbox     | Tools & Control Tower              | https://sbeng30.riai-le.accenture.com           | 🟢 In Use     | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `sbeng41`   | Sandbox     | Marketplace Super Admin            | https://sbeng41.riai-le.accenture.com           | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `sbeng42`   | Sandbox     | Marketplace - test adobe bg        | https://sbeng42.riai-le.accenture.com           | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `adobe`     | Production  | Adobe  BG                          | https://adobe.riai-le.accenture.com             | 🟢 Available  | `production`  | `557629718895` | `ADOBE`       | ❌           | ❌                 |
-| `oracle`    | Production  | Oracle BG                          | https://adobe.riai-le.accenture.com             | 🟢 Available  | `production`  | `965859022872` | `ORACLE`      | ❌           | ❌                 |
-| `sap`       | Production  | SAP BG                             | https://adobe.riai-le.accenture.com             | 🟢 Available  | `production`  | `089266763605` | `SAP`         | ❌           | ❌                 |
-| `pega`      | Production  | Pega BG                            | https://adobe.riai-le.accenture.com             | 🟢 Available  | `production`  | `719152986677` | `PEGA`        | ❌           | ❌                 |
-| `myisp`     | Production  | MyISP                              | https://adobe.riai-le.accenture.com             | 🟢 Available  | `production`  | `659916668623` | `MYISP`       | ❌           | ❌                 |
+| `adobe`     | Production  | Adobe  BG                          | https://adobe-bg.reinventionai.accenture.com             | 🟢 Available  | `production`  | `557629718895` | `ADOBE`       | ❌           | ❌                 |
+| `oracle`    | Production  | Oracle BG                          | https://oracle-bg.reinventionai.accenture.com             | 🟢 Available  | `production`  | `965859022872` | `ORACLE`      | ❌           | ❌                 |
+| `sap`       | Production  | SAP BG                             | https://sap-bg.reinventionai.accenture.com             | 🟢 Available  | `production`  | `089266763605` | `SAP`         | ❌           | ❌                 |
+| `pega`      | Production  | Pega BG                            | https://pega-bg.reinventionai.accenture.com             | 🟢 Available  | `production`  | `719152986677` | `PEGA`        | ❌           | ❌                 |
+| `myisp`     | Production  | MyISP                              | https://myisp.reinventionai.accenture.com             | 🟢 Available  | `production`  | `659916668623` | `MYISP`       | ❌           | ❌                 |
 
 > The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
 
