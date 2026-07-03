@@ -22,6 +22,8 @@ on:
           - a2avalidator
           - canvas-backend
           - canvas-collab
+          - canvas-em-backend
+          - canvas-em-web
           - canvas-opa
           - canvas-web
           - code-structure
