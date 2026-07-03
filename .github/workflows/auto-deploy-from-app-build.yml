@@ -43,6 +43,7 @@ on:
           - milvus-mcp
           - mkp-api
           - neumpmcp
+          - notification-service
           - objectstoremcp
           - responsible-ai
           - runagent
