@@ -91,7 +91,12 @@ inputs:
     default: 'true'
 
   secrets:
-    description: 'BuildKit secrets to pass to the build (one per line: id=name,src=path or id=name,env=VAR). Use for credentials that must not appear in layers or build context.'
+    description: 'BuildKit secrets to pass to the build (inline values, one per line: NAME=value).'
+    required: false
+    default: ''
+
+  secret-files:
+    description: 'BuildKit file-based secrets (one per line: id=/path/to/file). Use for .npmrc, .netrc, etc.'
     required: false
     default: ''
 
@@ -275,6 +280,7 @@ runs:
         target: ${{ inputs.target }}
         build-args: ${{ inputs.build-args }}
         secrets: ${{ inputs.secrets }}
+        secret-files: ${{ inputs.secret-files }}
         cache-from: ${{ inputs.cache-from == 'true' && format('type=registry,ref={0}/{1}:cache', steps.ecr-login.outputs.registry, inputs.ecr-repository) || '' }}
         cache-to: ${{ inputs.push == 'true' && format('type=registry,ref={0}/{1}:cache,mode=max', steps.ecr-login.outputs.registry, inputs.ecr-repository) || '' }}
         provenance: false
