@@ -547,7 +547,7 @@ jobs:
           dockerfile: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
           context: ${{ inputs.working-directory }}/${{ inputs.docker-context }}
           build-args: ${{ inputs.docker-build-args }}
-          secrets: npmrc=${{ env.HOME }}/.npmrc
+          secrets: id=npmrc,src=${{ env.HOME }}/.npmrc
           target: ${{ inputs.docker-target }}
           image-tag: ${{ needs.version.outputs.version }}
           additional-tags: sha-${{ inputs.caller-sha || github.sha }}
