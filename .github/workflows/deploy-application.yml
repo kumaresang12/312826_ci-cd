@@ -401,6 +401,10 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.deployment-type == 'kustomize'
     environment: ${{ inputs.environment }}
+    concurrency:
+      group: "deploy-${{ inputs.environment }}"
+      cancel-in-progress: false
+      queue: max
 
     steps:
       - uses: actions/checkout@v6
@@ -778,6 +782,11 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.deployment-type == 'helm'
     environment: ${{ inputs.environment }}
+
+    concurrency:
+      group: "deploy-${{ inputs.environment }}"
+      cancel-in-progress: false
+      queue: max
 
     steps:
       - uses: actions/checkout@v6
@@ -1807,7 +1816,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: [prepare, deploy-kustomize, deploy-helm, deploy-ecs, update-state]
     if: always()
-    environment: ${{ inputs.environment }}
 
     steps:
       - name: Generate summary
@@ -1819,9 +1827,6 @@ jobs:
           echo "| Application | \`${{ inputs.application }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ inputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Environment Type | ${{ vars.ENVIRONMENT_TYPE }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| AWS Account | ${{ vars.AWS_ACCOUNT_ID }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| AWS Region | ${{ vars.AWS_REGION }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Namespace | \`${{ needs.prepare.outputs.k8s-namespace }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Deployment Type | ${{ needs.prepare.outputs.deployment-type }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY

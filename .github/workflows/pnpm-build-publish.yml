@@ -242,6 +242,8 @@ env:
   AWS_REGION: us-east-1
   AWS_ACCOUNT_ID: '952787156724'
   S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+  CODEARTIFACT_DOMAIN: 'riai'
+  CODEARTIFACT_REPOSITORY: 'npm-internal'
 
 jobs:
   # ============================================
@@ -306,6 +308,21 @@ jobs:
           node-version: ${{ inputs.node-version }}
           cache: 'pnpm'
           cache-dependency-path: ${{ inputs.lockfile-path }}
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Authenticate npm with CodeArtifact
+        run: |
+          aws codeartifact login \
+            --tool npm \
+            --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --region ${{ env.AWS_REGION }}
 
       - name: Install dependencies
         working-directory: ${{ inputs.working-directory }}
@@ -504,11 +521,21 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Configure AWS credentials
+      - name: Configure AWS credentials for ECR and CodeArtifact (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Authenticate npm with CodeArtifact
+        run: |
+          aws codeartifact login \
+            --tool npm \
+            --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --region ${{ env.AWS_REGION }} \
+            --duration-seconds 900
 
       - name: Build and Push to ECR
         id: build-push
@@ -520,6 +547,8 @@ jobs:
           dockerfile: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
           context: ${{ inputs.working-directory }}/${{ inputs.docker-context }}
           build-args: ${{ inputs.docker-build-args }}
+          secret-files: |
+            npmrc=/home/runner/.npmrc
           target: ${{ inputs.docker-target }}
           image-tag: ${{ needs.version.outputs.version }}
           additional-tags: sha-${{ inputs.caller-sha || github.sha }}

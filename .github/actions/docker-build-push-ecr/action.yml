@@ -90,6 +90,16 @@ inputs:
     required: false
     default: 'true'
 
+  secrets:
+    description: 'BuildKit secrets to pass to the build (inline values, one per line: NAME=value).'
+    required: false
+    default: ''
+
+  secret-files:
+    description: 'BuildKit file-based secrets (one per line: id=/path/to/file). Use for .npmrc, .netrc, etc.'
+    required: false
+    default: ''
+
 outputs:
   image-uri:
     description: 'Full ECR image URI with tag'
@@ -269,6 +279,8 @@ runs:
         platforms: ${{ inputs.platforms }}
         target: ${{ inputs.target }}
         build-args: ${{ inputs.build-args }}
+        secrets: ${{ inputs.secrets }}
+        secret-files: ${{ inputs.secret-files }}
         cache-from: ${{ inputs.cache-from == 'true' && format('type=registry,ref={0}/{1}:cache', steps.ecr-login.outputs.registry, inputs.ecr-repository) || '' }}
         cache-to: ${{ inputs.push == 'true' && format('type=registry,ref={0}/{1}:cache,mode=max', steps.ecr-login.outputs.registry, inputs.ecr-repository) || '' }}
         provenance: false

@@ -259,6 +259,12 @@ on:
         description: 'Deployment result (success/failure/skipped)'
         value: ${{ jobs.deploy.outputs.result || 'skipped' }}
 
+env:
+  AWS_REGION: us-east-1
+  AWS_ACCOUNT_ID: '952787156724'
+  CODEARTIFACT_DOMAIN: 'riai'
+  CODEARTIFACT_REPOSITORY: 'pypi-internal'
+
 jobs:
   # ============================================
   # JOB 1: TEST & LINT
@@ -270,6 +276,21 @@ jobs:
     steps:
       - name: Checkout Calling Repository
         uses: actions/checkout@v6
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Authenticate pip with CodeArtifact
+        run: |
+          aws codeartifact login \
+            --tool pip \
+            --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --region ${{ env.AWS_REGION }}
 
       - name: Test & Lint (Reusable Action)
         uses: Accenture-NEU/312826_ci-cd/.github/actions/test-lint-python@dev
@@ -352,6 +373,31 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           environment: ${{ needs.determine-context.outputs.environment }}
 
+      - name: Get CodeArtifact pip index URL
+        id: codeartifact
+        run: |
+          PIP_INDEX_URL=$(aws codeartifact get-repository-endpoint \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --repository ${{ env.CODEARTIFACT_REPOSITORY }} \
+            --format pypi \
+            --query repositoryEndpoint \
+            --output text)
+          
+          CODEARTIFACT_TOKEN=$(aws codeartifact get-authorization-token \
+            --domain ${{ env.CODEARTIFACT_DOMAIN }} \
+            --domain-owner ${{ env.AWS_ACCOUNT_ID }} \
+            --query authorizationToken \
+            --output text \
+            --duration-seconds 900)
+          
+          # Build authenticated URL
+          PIP_INDEX_URL_AUTH="${PIP_INDEX_URL}simple/"
+          PIP_INDEX_URL_AUTH=$(echo "$PIP_INDEX_URL_AUTH" | sed "s|https://|https://aws:${CODEARTIFACT_TOKEN}@|")
+          
+          echo "pip-index-url=${PIP_INDEX_URL_AUTH}" >> $GITHUB_OUTPUT
+          echo "✅ CodeArtifact pip index URL configured"
+
       - name: Compute effective build paths
         id: build-paths
         shell: bash
@@ -381,7 +427,9 @@ jobs:
           dockerfile: ${{ steps.build-paths.outputs.dockerfile }}
           context: ${{ steps.build-paths.outputs.context }}
           target: ${{ inputs.docker-target }}
-          build-args: ${{ inputs.docker-build-args }}
+          build-args: |
+            ${{ inputs.docker-build-args }}
+            PIP_INDEX_URL=${{ steps.codeartifact.outputs.pip-index-url }}
           image-tag: ${{ inputs.image-tag || needs.determine-context.outputs.primary_tag }}
           additional-tags: ${{ inputs.additional-tags || needs.determine-context.outputs.additional_tags }}
 
