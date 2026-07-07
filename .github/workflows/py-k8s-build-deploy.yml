@@ -354,7 +354,7 @@ jobs:
 
       - name: Build and Push to ECR
         id: build-push
-        uses: Accenture-NEU/312826_ci-cd/.github/actions/docker-build-push-ecr@feat/RIAI-9999-BODMForIHAgents
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/docker-build-push-ecr@dev
         with:
           ecr-repository: ${{ inputs.ecr-repository }}
           aws-region: ${{ vars.AWS_REGION }}
