@@ -128,6 +128,7 @@ $environments = @(
     @{ Name = "sap"; AwsAccountId = "089266763605";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "pega"; AwsAccountId = "719152986677";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "myisp"; AwsAccountId = "659916668623";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
+    @{ Name = "adgp"; AwsAccountId = "341796273831";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
 )
 
 # -----------------------------------------------------------------------------
