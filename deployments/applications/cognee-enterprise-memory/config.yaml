@@ -5,7 +5,7 @@ kind: ApplicationConfig
 metadata:
   name: enterprise-memory-cognee-ui
   team: reinvention-ai
-  description: Enterprise Memory Cognee UI frontend service for the ReInvention.AI platform
+  description: Enterprise Memory Cognee UI for the ReInvention.AI platform
 
 namespace: enterprise-memory-cognee
 
