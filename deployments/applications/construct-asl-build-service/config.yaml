@@ -41,7 +41,7 @@ health:
   # Endpoint to check after deployment
   endpoint: /health
   # Port to check
-  port: 8000
+  port: 8003
   # Timeout for health check
   timeout: 30s
 

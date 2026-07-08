@@ -1,0 +1,11 @@
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environments.
+# Resource limits and scaling are defined in k8s/overlays/sandbox/
+# Maps to APP_ENVIRONMENT=dev in the application
+
+# Environment variables for placeholder substitution
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "true"

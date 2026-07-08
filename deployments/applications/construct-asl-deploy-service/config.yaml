@@ -1,0 +1,55 @@
+# Application Deployment Configuration
+# =====================================
+# This file defines how the construct-asl deploy-service should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: construct-asl-deploy-service
+  team: reinvention-ai
+  description: Adaptive Agent Deploy Service - manages agent pod lifecycle on behalf of ASL
+
+# Default namespace (can be overridden per environment)
+namespace: construct-asl
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_Construct_VSCode
+  path: auxiliary-services-layer/src/services/adaptive_agents/deploy-service
+  buildWorkflow: build-construct-asl-deploy-service.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/construct-asl-deploy-service
+  # Tag is set during deployment based on version
+
+# Deployment configuration
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: construct-asl-deploy-service
+
+# Health check configuration
+health:
+  endpoint: /health
+  port: 8004
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Scaling defaults
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []
