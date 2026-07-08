@@ -41,6 +41,8 @@ on:
           - construct-asl
           - control-plane-api
           - control-tower
+          - cognee-enterprise-memory
+          - cognee-upstream
           - databasemcp
           - enterprise-memory
           - golden-fastapi-template
