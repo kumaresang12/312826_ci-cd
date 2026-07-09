@@ -29,7 +29,7 @@ on:
           - code-structure
           - compliance-generation
           - construct-asl
-          - control-plane-api
+          - sec-gov-control-plane-api
           - control-tower
           - databasemcp
           - enterprise-memory
