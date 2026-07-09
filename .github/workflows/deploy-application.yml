@@ -43,10 +43,10 @@ on:
           - construct-asl
           - control-plane-api
           - control-tower
-          - cognee-upstream
           - databasemcp
           - enterprise-memory
           - enterprise-memory-cognee-ui
+          - enterprise-memory-cognee-upstream
           - golden-fastapi-template
           - guardrails-service
           - helmgenerator-agent
