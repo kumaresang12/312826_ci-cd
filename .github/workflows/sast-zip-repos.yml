@@ -144,6 +144,9 @@ jobs:
             EXCLUDES+=("${pat}")
           done <<< "${EXCLUDE_GLOBS}"
 
+          # Basic-auth header value; keeps the token out of the clone URL.
+          AUTH_HEADER="Authorization: Basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+
           build_bundle() {
             local bundle="$1"
             local repos="$2"
@@ -155,17 +158,17 @@ jobs:
               repo="$(echo "${repo}" | xargs)"
               [ -z "${repo}" ] && continue
 
+              local url="https://github.com/${GITHUB_ORG}/${repo}.git"
+
               echo "::group::Cloning ${repo}"
               # Try requested ref first; fall back to the default branch.
-              if git clone --depth 1 --branch "${REF}" \
-                  "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_ORG}/${repo}.git" \
-                  "${bundle}/${repo}"; then
+              if git -c http.extraheader="${AUTH_HEADER}" clone --depth 1 --branch "${REF}" \
+                  "${url}" "${bundle}/${repo}"; then
                 echo "Cloned ${repo} at ref ${REF}"
               else
                 echo "Ref '${REF}' not found for ${repo}; cloning default branch."
-                git clone --depth 1 \
-                  "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_ORG}/${repo}.git" \
-                  "${bundle}/${repo}"
+                git -c http.extraheader="${AUTH_HEADER}" clone --depth 1 \
+                  "${url}" "${bundle}/${repo}"
               fi
 
               rm -rf "${bundle}/${repo}/.git"
