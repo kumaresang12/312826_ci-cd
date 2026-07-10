@@ -1,0 +1,64 @@
+# Application Deployment Configuration
+# =====================================
+# Code Server - VS Code hosted environment
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: code-server
+  team: reinvention-ai
+  description: Code Server - VS Code hosted environment
+
+# Default namespace (can be overridden per environment)
+namespace: construct
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_Construct_VSCode
+  path: hosted
+  buildWorkflow: build-construct-asl.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/code-server
+  # Tag is set during deployment based on version
+
+# Deployment configuration
+deployment:
+  # Type: kustomize, helm, or raw
+  type: kustomize
+
+  # Path to manifests in the artifact (relative to extracted artifact)
+  manifestsPath: k8s/
+
+  # Deployment resource name (for rollout status)
+  deploymentName: code-server
+
+# Health check configuration
+health:
+  # Endpoint to check after deployment
+  endpoint: /healthz
+  # Port to check
+  port: 8080
+  # Timeout for health check
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment)
+resources:
+  requests:
+    cpu: 200m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# Scaling defaults
+scaling:
+  minReplicas: 2
+  maxReplicas: 10
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []

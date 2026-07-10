@@ -26,6 +26,7 @@ on:
           - canvas-em-web
           - canvas-opa
           - canvas-web
+          - code-server
           - code-structure
           - compliance-generation
           - construct-asl
