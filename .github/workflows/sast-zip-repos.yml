@@ -18,10 +18,10 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git ref to clone from each repository (branch, tag, or SHA)'
+        description: 'Git ref to clone from each repository (dev branch)'
         required: false
         type: string
-        default: 'main'
+        default: 'dev'
 
 permissions:
   contents: read
