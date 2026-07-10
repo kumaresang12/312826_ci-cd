@@ -19,7 +19,7 @@ namespace: construct
 source:
   repository: Accenture-NEU/312826_Construct_VSCode
   path: hosted
-  buildWorkflow: build-construct-asl.yml
+  buildWorkflow: build-code-server.yml
 
 # Docker image configuration
 image:
