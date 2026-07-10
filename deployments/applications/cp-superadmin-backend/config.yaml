@@ -3,33 +3,33 @@ apiVersion: riai.accenture.com/v1
 kind: ApplicationConfig
 
 metadata:
-  name: controlplane-superadmin
+  name: cp-superadmin-backend
   team: reinvention-ai
-  description: Controlplane Superadmin Service
+  description: Controlplane Superadmin Backend API
 
 # Default Kubernetes namespace
-namespace: controlplane-superadmin
+namespace: control-plane
 
 # Source repository information
 source:
   repository: Accenture-NEU/312826_controlplane-superadmin
-  path: .
-  buildWorkflow: build-controlplane-superadmin.yml
+  path: backend
+  buildWorkflow: build-cp-superadmin-backend.yml
 
 # Docker image
 image:
-  repository: reinvention-ai/controlplane-superadmin
+  repository: reinvention-ai/cp-superadmin-backend
 
 # Deployment configuration
 deployment:
   type: kustomize
   manifestsPath: k8s/
-  deploymentName: controlplane-superadmin
+  deploymentName: cp-superadmin-backend
 
 # Health check
 health:
-  endpoint: /health
-  port: 8000
+  endpoint: /v1/health/
+  port: 8010
   timeout: 30s
 
 # Resource defaults
