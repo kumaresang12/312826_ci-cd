@@ -193,7 +193,7 @@ jobs:
 
       - name: Upload ${{ env.NEU_ZIP_NAME }}.zip artifact
         id: upload-neu
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ env.NEU_ZIP_NAME }}
           path: ${{ env.NEU_ZIP_NAME }}.zip
