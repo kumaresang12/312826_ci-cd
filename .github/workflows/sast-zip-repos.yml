@@ -1,0 +1,214 @@
+# =============================================================================
+# Workflow: Create Repository ZIPs for SAST (Checkmarx) Scan
+# =============================================================================
+# Manually clones repositories and bundles them into two ZIP archives for SAST:
+#   - RIAI-MKP.zip : Marketplace (mkp) repositories
+#   - RIAI-NEU.zip : core RIAI/NEU platform repositories
+#
+# Edit ZIP names, repo lists and exclude patterns in the `env:` block below.
+#
+# Auth: GitHub App "checkmarx-scan-content-read-app" (App ID 3242686), installed
+# on Accenture-NEU with "Contents: read". Store the App's PEM private key in the
+# secret CHECKMARX_APP_PRIVATE_KEY (the OAuth client secret will NOT work).
+# =============================================================================
+
+name: SAST - OSS Repositories
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Git ref to clone from each repository (branch, tag, or SHA)'
+        required: false
+        type: string
+        default: 'main'
+
+permissions:
+  contents: read
+
+env:
+  APP_ID: '3242686'
+  GITHUB_ORG: 'Accenture-NEU'
+
+  # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
+  EXCLUDE_GLOBS: |
+    *.md
+    *.mdx
+    *.txt
+    *.yaml
+    *.yml
+    */CODEOWNERS
+    */.gitignore
+    */.gitattributes
+    *.log
+    *.map
+    *.min.js
+    *.min.css
+    *.test.*
+    *.spec.*
+    *.snap
+
+  # Bundle 1
+  MKP_ZIP_NAME: 'RIAI-MKP'
+  MKP_REPOS: |
+    312826_Marketplace
+    312826_mkp-a2avalidator
+    312826_mkp-agent-framework
+    312826_mkp-api
+    312826_mkp-branding-agent
+    312826_mkp-code-compliance
+    312826_mkp-code-structure
+    312826_mkp-compliance-generation
+    312826_mkp-containerregistry-mcp
+    312826_mkp-databasemcp
+    312826_mkp-db
+    312826_mkp-devops-pipeline-migration-bot
+    312826_mkp-gitlab
+    312826_mkp-helmgenerator-agent
+    312826_mkp-imagegenerator-agent
+    312826_mkp-lang-translation-agent
+    312826_mkp-mcp
+    312826_mkp-objectstoremcp
+    312826_mkp-responsible-ai
+    312826_mkp-runagent
+    312826_mkp-scmmcp
+    312826_mkp-secretstoremcp
+    312826_mkp-security-agent
+    312826_mkp-superadmin-api
+    312826_mkp-superadmin-ui
+    312826_mkp-ui
+    312826_mkp-vectormcp
+    312826_mkp-velero
+
+  # Bundle 2
+  NEU_ZIP_NAME: 'RIAI-NEU'
+  NEU_REPOS: |
+    312826_AMS-Modules
+    312826_api-agent
+    312826_assets
+    312826_audit-lib
+    312826_Canvas
+    312826_Canvas-Agents
+    312826_canvas-enterprise-memory
+    312826_Construct_VSCode
+    312826_controlplane-api
+    312826_controlplane-superadmin
+    312826_controlplane-ui
+    312826_Control-Tower
+    312826_Enterprise-Memory
+    312826_Enterprise-Memory-Cognee
+    312826_Enterprise-Memory-Eval
+    312826_Enterprise-Memory-Spikes
+    312826_events-producer
+    312826_Framework
+    312826_Guardrails
+    312826_Integration-Hub
+    312826_Integration-Hub-Agents
+    312826_Integration-Hub-Reverse-Agent
+    312826_notifications-lib
+    312826_OPA
+    312826_OPA_Policies
+    312826_OPA-Management
+    312826_sre-sec-and-gov-control-plane-api
+    312826_sre-sec-and-gov-control-plane-audit-consumer
+    312826_sre-sec-and-gov-control-plane-consumer
+    312826_sre-sec-and-gov-control-plane-maintenance-jobs
+    312826_sre-sec-and-gov-control-plane-otel-consumer
+    312826_Tools
+    312826_microsite
+
+jobs:
+  zip-repos:
+    name: Zip Repositories for SAST and OSS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ env.APP_ID }}
+          private-key: ${{ secrets.CHECKMARX_APP_PRIVATE_KEY }}
+          owner: ${{ env.GITHUB_ORG }}
+
+      - name: Clone repositories and create ZIP archives
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+
+          declare -a EXCLUDES=()
+          while IFS= read -r pat; do
+            pat="$(echo "${pat}" | xargs)"
+            [ -z "${pat}" ] && continue
+            EXCLUDES+=("${pat}")
+          done <<< "${EXCLUDE_GLOBS}"
+
+          build_bundle() {
+            local bundle="$1"
+            local repos="$2"
+
+            echo "==== Building bundle: ${bundle} ===="
+            mkdir -p "${bundle}"
+
+            while IFS= read -r repo; do
+              repo="$(echo "${repo}" | xargs)"
+              [ -z "${repo}" ] && continue
+
+              echo "::group::Cloning ${repo}"
+              # Try requested ref first; fall back to the default branch.
+              if git clone --depth 1 --branch "${REF}" \
+                  "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_ORG}/${repo}.git" \
+                  "${bundle}/${repo}"; then
+                echo "Cloned ${repo} at ref ${REF}"
+              else
+                echo "Ref '${REF}' not found for ${repo}; cloning default branch."
+                git clone --depth 1 \
+                  "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_ORG}/${repo}.git" \
+                  "${bundle}/${repo}"
+              fi
+
+              rm -rf "${bundle}/${repo}/.git"
+              echo "::endgroup::"
+            done <<< "${repos}"
+
+            zip -r -q "${bundle}.zip" "${bundle}" -x "${EXCLUDES[@]}"
+            echo "Created ${bundle}.zip:"
+            ls -lh "${bundle}.zip"
+          }
+
+          build_bundle "${MKP_ZIP_NAME}" "${MKP_REPOS}"
+          build_bundle "${NEU_ZIP_NAME}" "${NEU_REPOS}"
+
+      - name: Upload ${{ env.MKP_ZIP_NAME }}.zip artifact
+        id: upload-mkp
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.MKP_ZIP_NAME }}
+          path: ${{ env.MKP_ZIP_NAME }}.zip
+          if-no-files-found: error
+
+      - name: Upload ${{ env.NEU_ZIP_NAME }}.zip artifact
+        id: upload-neu
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NEU_ZIP_NAME }}
+          path: ${{ env.NEU_ZIP_NAME }}.zip
+          if-no-files-found: error
+
+      - name: Publish download links to summary
+        env:
+          MKP_URL: ${{ steps.upload-mkp.outputs.artifact-url }}
+          NEU_URL: ${{ steps.upload-neu.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## SAST Repository ZIP Artifacts"
+            echo ""
+            echo "| Bundle | Download |"
+            echo "| ------ | -------- |"
+            echo "| \`${MKP_ZIP_NAME}.zip\` | [Download ${MKP_ZIP_NAME}](${MKP_URL}) |"
+            echo "| \`${NEU_ZIP_NAME}.zip\` | [Download ${NEU_ZIP_NAME}](${NEU_URL}) |"
+            echo ""
+            echo "> Links require sign-in and expire per the repository's default artifact retention policy."
+          } >> "${GITHUB_STEP_SUMMARY}"
