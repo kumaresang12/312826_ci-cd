@@ -185,7 +185,7 @@ jobs:
 
       - name: Upload ${{ env.MKP_ZIP_NAME }}.zip artifact
         id: upload-mkp
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ env.MKP_ZIP_NAME }}
           path: ${{ env.MKP_ZIP_NAME }}.zip
