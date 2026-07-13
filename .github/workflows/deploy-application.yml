@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       application:
-        description: 'Application to deploy'
+        description: "Application to deploy"
         required: true
         type: choice
         options:
@@ -51,6 +51,9 @@ on:
           - ih-agents-code-builder
           - ih-agents-code-deployer
           - ih-agents-multiagent
+          - ih-agents-figma-processor-agent
+          - ih-agents-specification-agent
+          - ih-agents-solution-architect-agent
           - imagegenerator-agent
           - integration-hub
           - lang-translation-agent
@@ -76,23 +79,23 @@ on:
           - ump-enterprise-memory
 
       version:
-        description: 'Version to deploy (e.g., v1.2.3 or sha-abc1234)'
+        description: "Version to deploy (e.g., v1.2.3 or sha-abc1234)"
         required: true
         type: string
 
       environment:
-        description: 'Target environment (must match a GitHub Environment name)'
+        description: "Target environment (must match a GitHub Environment name)"
         required: true
         type: string
 
       namespace:
-        description: 'Kubernetes namespace (leave empty to use default from config)'
+        description: "Kubernetes namespace (leave empty to use default from config)"
         required: false
         type: string
-        default: ''
+        default: ""
 
       dry-run:
-        description: 'Dry run - preview changes only'
+        description: "Dry run - preview changes only"
         required: false
         type: boolean
         default: false
@@ -101,24 +104,24 @@ on:
   workflow_call:
     inputs:
       application:
-        description: 'Application to deploy'
+        description: "Application to deploy"
         required: true
         type: string
       version:
-        description: 'Version to deploy'
+        description: "Version to deploy"
         required: true
         type: string
       environment:
-        description: 'Target environment'
+        description: "Target environment"
         required: true
         type: string
       namespace:
-        description: 'Kubernetes namespace'
+        description: "Kubernetes namespace"
         required: false
         type: string
-        default: ''
+        default: ""
       dry-run:
-        description: 'Dry run mode'
+        description: "Dry run mode"
         required: false
         type: boolean
         default: false
@@ -314,7 +317,7 @@ jobs:
             echo "::error::Please ensure the application has been built with version ${VERSION}"
             exit 1
           fi
-          
+
           # Determine deployment type from manifest and ensure it matches application config
           DEPLOY_TYPE=$(jq -r '.deployment.type // "kustomize"' artifact/artifact-manifest.json)
           CONFIG_DEPLOY_TYPE=$(yq eval '.deployment.type // "kustomize"' "deployments/applications/${APP}/config.yaml")
@@ -323,7 +326,7 @@ jobs:
             exit 1
           fi
           echo "Deployment type from manifest: $DEPLOY_TYPE"
-          
+
           # Download K8s manifests (kustomize/raw)
 
           # Download manifests
@@ -338,7 +341,7 @@ jobs:
             aws s3 cp "${ARTIFACT_PATH}/helm-chart.tgz" artifact/
             echo "manifests-type=helm" >> $GITHUB_OUTPUT
           fi
-          
+
           # Download ECS artifacts if exists
           if [ "$DEPLOY_TYPE" = "ecs" ]; then
             echo "Downloading ECS artifacts..."
@@ -361,7 +364,7 @@ jobs:
             
             echo "manifests-type=ecs" >> $GITHUB_OUTPUT
           fi
-          
+
 
           # Download deploy values if exists
           if aws s3 ls "${ARTIFACT_PATH}/deploy-values.yaml" > /dev/null 2>&1; then
@@ -433,7 +436,7 @@ jobs:
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
-          whitelist-runner-ip: 'true'
+          whitelist-runner-ip: "true"
 
       - name: Load environment values
         id: env-values
@@ -815,13 +818,12 @@ jobs:
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
-          whitelist-runner-ip: 'true'
-
+          whitelist-runner-ip: "true"
 
       - name: Install Helm
         uses: azure/setup-helm@v3
         with:
-          version: 'v4.2.2'
+          version: "v4.2.2"
 
       - name: Load environment values
         id: env-values
@@ -1021,7 +1023,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.deployment-type == 'ecs'
     environment: ${{ inputs.environment }}
-    
+
     steps:
       - uses: actions/checkout@v6
 
@@ -1049,94 +1051,94 @@ jobs:
           ENV="${{ inputs.environment }}"
           ACCOUNT_ID="${{ vars.AWS_ACCOUNT_ID }}"
           REGION="${{ vars.AWS_REGION }}"
-          
+
           echo "Resolving infrastructure for environment: $ENV"
           echo "Using SSM parameters published by ih-agents Terraform module"
           echo ""
-          
+
           # SSM prefix for ih-agents resources
           SSM_PREFIX="/${ENV}/riai/integration_hub/ih-agents"
-          
+
           # Cluster name from SSM
           CLUSTER=$(aws ssm get-parameter --name "${SSM_PREFIX}/cluster_name" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-          
+
           if [ -z "$CLUSTER" ]; then
             echo "::error::Failed to get cluster name from SSM parameter ${SSM_PREFIX}/cluster_name"
             exit 1
           fi
           echo "cluster=${CLUSTER}" >> $GITHUB_OUTPUT
-          
+
           # Task role ARN from SSM
           TASK_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_role_arn" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-          
+
           if [ -z "$TASK_ROLE" ]; then
             echo "::error::Failed to get task role ARN from SSM parameter ${SSM_PREFIX}/task_role_arn"
             exit 1
           fi
           echo "task-role-arn=${TASK_ROLE}" >> $GITHUB_OUTPUT
-          
+
           # Task execution role ARN from SSM
           EXEC_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_execution_role_arn" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-          
+
           if [ -z "$EXEC_ROLE" ]; then
             echo "::error::Failed to get task execution role ARN from SSM parameter ${SSM_PREFIX}/task_execution_role_arn"
             exit 1
           fi
           echo "execution-role-arn=${EXEC_ROLE}" >> $GITHUB_OUTPUT
-          
+
           # Private subnets from SSM
           echo "Fetching network configuration from SSM..."
           SUBNETS=$(aws ssm get-parameter --name "${SSM_PREFIX}/private_subnet_ids" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-          
+
           if [ -z "$SUBNETS" ]; then
             echo "::error::Failed to get subnets from SSM parameter ${SSM_PREFIX}/private_subnet_ids"
             exit 1
           fi
           echo "private-subnets=${SUBNETS}" >> $GITHUB_OUTPUT
-          
+
           VPC_ID=$(aws ssm get-parameter --name "/${ENV}/riai/vpc/id" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-          
+
           if [ -z "$VPC_ID" ]; then
             echo "::error::Failed to get VPC ID from SSM parameter /${ENV}/riai/vpc/id"
             exit 1
           fi
           echo "vpc-id=${VPC_ID}" >> $GITHUB_OUTPUT
-          
+
           # Security group lookup via SSM (published by ih-agents Terraform module)
           SG_ID=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_security_group_id" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-          
+
           if [ -z "$SG_ID" ]; then
             echo "::error::Failed to get security group ID from SSM parameter ${SSM_PREFIX}/task_security_group_id"
             exit 1
           fi
           echo "security-group-id=${SG_ID}" >> $GITHUB_OUTPUT
-          
+
           # ALB ARN lookup via SSM (published by ih-agents Terraform module)
           ALB_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_arn" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-          
+
           if [ -z "$ALB_ARN" ]; then
             echo "::error::Failed to get ALB ARN from SSM parameter ${SSM_PREFIX}/alb_arn"
             exit 1
           fi
           echo "alb-arn=${ALB_ARN}" >> $GITHUB_OUTPUT
-          
+
           # HTTPS Listener ARN lookup via SSM (published by ih-agents Terraform module)
           LISTENER_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_https_listener_arn" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-          
+
           if [ -z "$LISTENER_ARN" ]; then
             echo "::error::Failed to get HTTPS listener ARN from SSM parameter ${SSM_PREFIX}/alb_https_listener_arn"
             exit 1
           fi
           echo "listener-arn=${LISTENER_ARN}" >> $GITHUB_OUTPUT
-          
+
           echo ""
           echo "✅ Infrastructure values resolved:"
           echo "  Cluster: ${CLUSTER}"
@@ -1152,21 +1154,21 @@ jobs:
           APP="${{ inputs.application }}"
           ENV="${{ inputs.environment }}"
           ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
-          
+
           BASE_CONFIG="deployments/applications/${APP}/config.yaml"
           ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
-          
+
           if [ ! -f "$ENV_CONFIG" ]; then
             echo "::error::Environment config not found: $ENV_CONFIG"
             exit 1
           fi
-          
+
           echo "Loading environment config: $ENV_CONFIG"
-          
+
           # Extract desired count
           DESIRED_COUNT=$(yq eval '.ecs.desiredCount // 2' "$ENV_CONFIG")
           echo "desired-count=${DESIRED_COUNT}" >> $GITHUB_OUTPUT
-          
+
           # Extract artifact bucket pattern from base config and substitute environment name
           ARTIFACT_BUCKET_PATTERN=$(yq eval '.deployment.ecs.artifactBucketPattern // ""' "$BASE_CONFIG")
           if [ -n "$ARTIFACT_BUCKET_PATTERN" ]; then
@@ -1175,10 +1177,10 @@ jobs:
             ARTIFACT_BUCKET=""
           fi
           echo "artifact-bucket=${ARTIFACT_BUCKET}" >> $GITHUB_OUTPUT
-          
+
           # Export env vars
           yq eval '.env // {}' "$ENV_CONFIG" -o=json > /tmp/env-config.json
-          
+
           echo "✅ Environment configuration loaded"
           echo "  Desired Count: ${DESIRED_COUNT}"
           echo "  Artifact Bucket: ${ARTIFACT_BUCKET}"
@@ -1188,10 +1190,10 @@ jobs:
         run: |
           APP="${{ inputs.application }}"
           ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
-          
+
           # Check for environment-specific config
           ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
-          
+
           if [ -f "$ENV_CONFIG" ]; then
             echo "Loading environment config: $ENV_CONFIG"
             
@@ -1223,31 +1225,31 @@ jobs:
           GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
           echo "📋 Processing deploy-values.yaml for ECS placeholder substitution..."
-          
+
           VALUES_FILE="artifact/deploy-values.yaml"
           if [ ! -f "$VALUES_FILE" ]; then
             echo "::warning::deploy-values.yaml not found in artifacts"
             exit 0
           fi
-          
+
           # Get all placeholder keys (try both .values and .placeholders for compatibility)
           PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
           if [ -z "$PLACEHOLDERS" ]; then
             PLACEHOLDERS=$(yq eval '.placeholders | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
           fi
-          
+
           if [ -z "$PLACEHOLDERS" ]; then
             echo "ℹ️ No placeholders defined in deploy-values.yaml"
             exit 0
           fi
-          
+
           echo "Found placeholders:"
           echo "$PLACEHOLDERS"
           echo ""
-          
+
           # Initialize resolved values JSON
           echo "{}" > /tmp/resolved-values.json
-          
+
           # Process each placeholder
           for KEY in $PLACEHOLDERS; do
             # Try .values first, then .placeholders for compatibility
@@ -1316,7 +1318,7 @@ jobs:
               fi
             fi
           done
-          
+
           echo ""
           echo "✅ Placeholder resolution complete"
           echo "Resolved values:"
@@ -1340,10 +1342,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -e
-          
+
           ENV="${{ inputs.environment }}"
           ECR_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${{ needs.prepare.outputs.image-repository }}:${IMAGE_TAG}"
-          
+
           echo "============================================"
           echo "ECS Deployment Configuration"
           echo "============================================"
@@ -1353,32 +1355,32 @@ jobs:
           echo "Desired Count: $DESIRED_COUNT"
           echo "Dry Run: $DRY_RUN"
           echo ""
-          
+
           # Parse agents from ecs-config.yaml
           if [ ! -f "artifact/ecs-config.yaml" ]; then
             echo "::error::ecs-config.yaml not found in artifacts"
             exit 1
           fi
-          
+
           # Get task defaults
           TASK_CPU=$(yq eval '.taskDefaults.cpu // "4096"' artifact/ecs-config.yaml)
           TASK_MEMORY=$(yq eval '.taskDefaults.memory // "8192"' artifact/ecs-config.yaml)
           CONTAINER_PORT=$(yq eval '.taskDefaults.containerPort // 8000' artifact/ecs-config.yaml)
           UVICORN_WORKERS=$(yq eval '.taskDefaults.uvicornWorkers // "9"' artifact/ecs-config.yaml)
-          
+
           # Health check config
           HEALTH_PATH=$(yq eval '.routing.healthCheckPath // "/health"' artifact/ecs-config.yaml)
           HEALTH_INTERVAL=$(yq eval '.routing.healthCheckInterval // 30' artifact/ecs-config.yaml)
           HEALTH_TIMEOUT=$(yq eval '.routing.healthCheckTimeout // 5' artifact/ecs-config.yaml)
-          
+
           echo "Task Defaults: CPU=${TASK_CPU}, Memory=${TASK_MEMORY}, Port=${CONTAINER_PORT}"
           echo ""
-          
+
           # Process each agent
           AGENT_COUNT=$(yq eval '.agents | length' artifact/ecs-config.yaml)
           echo "Deploying ${AGENT_COUNT} agents..."
           echo ""
-          
+
           for i in $(seq 0 $((AGENT_COUNT - 1))); do
             NAME=$(yq eval ".agents[$i].name" artifact/ecs-config.yaml)
             PRIORITY=$(yq eval ".agents[$i].priority" artifact/ecs-config.yaml)
@@ -1681,7 +1683,7 @@ jobs:
             echo "  ✅ Agent $NAME deployed"
             echo ""
           done
-          
+
           echo "============================================"
           echo "All agents deployed successfully!"
           echo "============================================"
@@ -1692,21 +1694,21 @@ jobs:
           CLUSTER: ${{ steps.infra.outputs.cluster }}
         run: |
           ENV="${{ inputs.environment }}"
-          
+
           echo "Waiting for ECS services to stabilize..."
-          
+
           # Get all service names from ecs-config.yaml
           SERVICES=""
           AGENT_COUNT=$(yq eval '.agents | length' artifact/ecs-config.yaml)
-          
+
           for i in $(seq 0 $((AGENT_COUNT - 1))); do
             NAME=$(yq eval ".agents[$i].name" artifact/ecs-config.yaml)
             SERVICE_NAME="${ENV}-ih-agent-${NAME}-service"
             SERVICES="$SERVICES $SERVICE_NAME"
           done
-          
+
           echo "Services to wait for: $SERVICES"
-          
+
           # Wait for all services to stabilize (timeout: 10 minutes)
           aws ecs wait services-stable \
             --cluster "$CLUSTER" \
@@ -1719,7 +1721,7 @@ jobs:
                 echo "  $SVC: $STATUS"
               done
             }
-          
+
           echo "✅ ECS services deployment complete"
 
       - name: Verify deployment
@@ -1728,15 +1730,15 @@ jobs:
           CLUSTER: ${{ steps.infra.outputs.cluster }}
         run: |
           ENV="${{ inputs.environment }}"
-          
+
           echo "============================================"
           echo "Deployment Verification"
           echo "============================================"
           echo ""
-          
+
           echo "ECS Services Status:"
           aws ecs list-services --cluster "$CLUSTER" --output table
-          
+
           echo ""
           echo "Running Tasks:"
           aws ecs list-tasks --cluster "$CLUSTER" --desired-status RUNNING \
@@ -1754,7 +1756,6 @@ jobs:
       inputs.dry-run == false && 
       (needs.deploy-kustomize.result == 'success' || needs.deploy-helm.result == 'success' || needs.deploy-ecs.result == 'success')
     environment: ${{ inputs.environment }}
-
     steps:
       - name: Configure AWS credentials (Master account for S3)
         uses: aws-actions/configure-aws-credentials@v6
