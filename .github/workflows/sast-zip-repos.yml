@@ -16,12 +16,6 @@ name: SAST - OSS Repositories
 
 on:
   workflow_dispatch:
-    inputs:
-      ref:
-        description: 'Git ref to clone from each repository (dev branch)'
-        required: false
-        type: string
-        default: 'dev'
 
 permissions:
   contents: read
@@ -29,24 +23,6 @@ permissions:
 env:
   APP_ID: '3242686'
   GITHUB_ORG: 'Accenture-NEU'
-
-  # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
-  EXCLUDE_GLOBS: |
-    *.md
-    *.mdx
-    *.txt
-    *.yaml
-    *.yml
-    */CODEOWNERS
-    */.gitignore
-    */.gitattributes
-    *.log
-    *.map
-    *.min.js
-    *.min.css
-    *.test.*
-    *.spec.*
-    *.snap
 
   # Bundle 1
   MKP_ZIP_NAME: 'RIAI-MKP'
@@ -117,6 +93,24 @@ env:
     312826_Tools
     312826_microsite
 
+  # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
+  EXCLUDE_GLOBS: |
+    *.md
+    *.mdx
+    *.txt
+    *.yaml
+    *.yml
+    */CODEOWNERS
+    */.gitignore
+    */.gitattributes
+    *.log
+    *.map
+    *.min.js
+    *.min.css
+    *.test.*
+    *.spec.*
+    *.snap
+
 jobs:
   zip-repos:
     name: Zip Repositories for SAST and OSS
@@ -133,7 +127,7 @@ jobs:
       - name: Clone repositories and create ZIP archives
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          REF: ${{ inputs.ref }}
+          REF: 'dev'
         run: |
           set -euo pipefail
 
