@@ -7,9 +7,10 @@
 #
 # Edit ZIP names, repo lists and exclude patterns in the `env:` block below.
 #
-# Auth: GitHub App "checkmarx-scan-content-read-app" (App ID 3242686), installed
-# on Accenture-NEU with "Contents: read". Store the App's PEM private key in the
-# secret CHECKMARX_APP_PRIVATE_KEY (the OAuth client secret will NOT work).
+# Auth: GitHub App "accenture-neu-content-reader-app" (App ID 4285651), owned by
+# @pranat-s-chachere_accent and installed on Accenture-NEU with "Contents: read".
+# Store the App's PEM private key in the secret ACC_NEU_CONTENT_READER_APP_PRIVATE_KEY
+# (the OAuth client secret will NOT work).
 # =============================================================================
 
 name: SAST - OSS Repositories
@@ -21,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  APP_ID: '3242686'
+  APP_ID: '4285651'
   GITHUB_ORG: 'Accenture-NEU'
 
   # Bundle 1
@@ -121,7 +122,7 @@ jobs:
         uses: actions/create-github-app-token@v1
         with:
           app-id: ${{ env.APP_ID }}
-          private-key: ${{ secrets.CHECKMARX_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.ACC_NEU_CONTENT_READER_APP_PRIVATE_KEY }}
           owner: ${{ env.GITHUB_ORG }}
 
       - name: Clone repositories and create ZIP archives
