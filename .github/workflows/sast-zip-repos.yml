@@ -32,30 +32,30 @@ env:
     312826_mkp-a2avalidator
     312826_mkp-agent-framework
     312826_mkp-api
-    # 312826_mkp-branding-agent
-    # 312826_mkp-code-compliance
-    # 312826_mkp-code-structure
-    # 312826_mkp-compliance-generation
-    # 312826_mkp-containerregistry-mcp
-    # 312826_mkp-databasemcp
-    # 312826_mkp-db
-    # 312826_mkp-devops-pipeline-migration-bot
-    # 312826_mkp-gitlab
-    # 312826_mkp-helmgenerator-agent
-    # 312826_mkp-imagegenerator-agent
-    # 312826_mkp-lang-translation-agent
-    # 312826_mkp-mcp
-    # 312826_mkp-objectstoremcp
-    # 312826_mkp-responsible-ai
-    # 312826_mkp-runagent
-    # 312826_mkp-scmmcp
-    # 312826_mkp-secretstoremcp
-    # 312826_mkp-security-agent
-    # 312826_mkp-superadmin-api
-    # 312826_mkp-superadmin-ui
-    # 312826_mkp-ui
-    # 312826_mkp-vectormcp
-    # 312826_mkp-velero
+  # 312826_mkp-branding-agent
+  # 312826_mkp-code-compliance
+  # 312826_mkp-code-structure
+  # 312826_mkp-compliance-generation
+  # 312826_mkp-containerregistry-mcp
+  # 312826_mkp-databasemcp
+  # 312826_mkp-db
+  # 312826_mkp-devops-pipeline-migration-bot
+  # 312826_mkp-gitlab
+  # 312826_mkp-helmgenerator-agent
+  # 312826_mkp-imagegenerator-agent
+  # 312826_mkp-lang-translation-agent
+  # 312826_mkp-mcp
+  # 312826_mkp-objectstoremcp
+  # 312826_mkp-responsible-ai
+  # 312826_mkp-runagent
+  # 312826_mkp-scmmcp
+  # 312826_mkp-secretstoremcp
+  # 312826_mkp-security-agent
+  # 312826_mkp-superadmin-api
+  # 312826_mkp-superadmin-ui
+  # 312826_mkp-ui
+  # 312826_mkp-vectormcp
+  # 312826_mkp-velero
 
   # Bundle 2
   NEU_ZIP_NAME: 'RIAI-NEU'
@@ -86,13 +86,13 @@ env:
     312826_OPA
     312826_OPA_Policies
     312826_OPA-Management
-    # 312826_sre-sec-and-gov-control-plane-api
-    # 312826_sre-sec-and-gov-control-plane-audit-consumer
-    # 312826_sre-sec-and-gov-control-plane-consumer
-    # 312826_sre-sec-and-gov-control-plane-maintenance-jobs
-    # 312826_sre-sec-and-gov-control-plane-otel-consumer
-    # 312826_Tools
-    # 312826_microsite
+  # 312826_sre-sec-and-gov-control-plane-api
+  # 312826_sre-sec-and-gov-control-plane-audit-consumer
+  # 312826_sre-sec-and-gov-control-plane-consumer
+  # 312826_sre-sec-and-gov-control-plane-maintenance-jobs
+  # 312826_sre-sec-and-gov-control-plane-otel-consumer
+  # 312826_Tools
+  # 312826_microsite
 
   # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
   EXCLUDE_GLOBS: |
@@ -136,6 +136,7 @@ jobs:
           while IFS= read -r pat; do
             pat="$(echo "${pat}" | xargs)"
             [ -z "${pat}" ] && continue
+            case "${pat}" in \#*) continue ;; esac
             EXCLUDES+=("${pat}")
           done <<< "${EXCLUDE_GLOBS}"
 
@@ -152,6 +153,7 @@ jobs:
             while IFS= read -r repo; do
               repo="$(echo "${repo}" | xargs)"
               [ -z "${repo}" ] && continue
+              case "${repo}" in \#*) continue ;; esac
 
               local url="https://github.com/${GITHUB_ORG}/${repo}.git"
 
