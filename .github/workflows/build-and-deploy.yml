@@ -100,6 +100,38 @@ on:
         type: boolean
         default: false
 
+  # Allow calling from other workflows (e.g., batch-build-deploy.yml)
+  workflow_call:
+    inputs:
+      application:
+        description: 'Application name (must match deployments/applications/)'
+        required: true
+        type: string
+      ref:
+        description: 'Git ref to build (branch, tag, or SHA)'
+        required: false
+        type: string
+        default: 'main'
+      environment:
+        description: 'Target environment (must match a GitHub Environment name)'
+        required: true
+        type: string
+      version-override:
+        description: 'Version override (leave empty for auto from git)'
+        required: false
+        type: string
+        default: ''
+      skip-build:
+        description: 'Skip build (use existing artifact)'
+        required: false
+        type: boolean
+        default: false
+      dry-run:
+        description: 'Dry run (preview only)'
+        required: false
+        type: boolean
+        default: false
+
 permissions:
   id-token: write
   contents: write
