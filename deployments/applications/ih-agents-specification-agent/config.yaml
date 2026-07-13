@@ -1,0 +1,47 @@
+# Application Deployment Configuration
+# =====================================
+# IH-Agents Specification Agent - Integration Hub Specification Agent (ECS deployment)
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: ih-agents-specification-agent
+  team: reinvention-ai
+  description: Integration Hub Specification Agent - Product requirement to specification generation
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_Integration-Hub-Agents
+  path: rein_ai_agents/specification_agent
+  buildWorkflow: specification_agent.yml
+
+# Docker image configuration
+image:
+  repository: reinvention-ai/ih-agents-specification-agent
+
+# ECS deployment configuration
+deployment:
+  type: ecs
+
+  # ECS-specific settings
+  # Note: Infrastructure values (cluster, roles, ALB, security groups) are resolved
+  # from SSM parameters at deploy time. See environments/*.yaml for overrides.
+  ecs:
+    # Service discovery and routing
+    namespace: ih-agents
+
+    # Task definition settings (can be overridden per environment)
+    taskDefaults:
+      cpu: "2048"
+      memory: "4096"
+
+# Health check configuration (used by deploy-application.yml)
+healthCheck:
+  path: /api/health
+  interval: 30
+  timeout: 5
+  healthyThreshold: 2
+  unhealthyThreshold: 3

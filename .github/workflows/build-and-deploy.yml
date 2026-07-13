@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       application:
-        description: 'Application name (must match deployments/applications/)'
+        description: "Application name (must match deployments/applications/)"
         required: true
         type: choice
         options:
@@ -47,6 +47,9 @@ on:
           - ih-agents-code-builder
           - ih-agents-code-deployer
           - ih-agents-multiagent
+          - ih-agents-figma-processor-agent
+          - ih-agents-specification-agent
+          - ih-agents-solution-architect-agent
           - imagegenerator-agent
           - integration-hub
           - lang-translation-agent
@@ -72,30 +75,30 @@ on:
           - ump-enterprise-memory
 
       ref:
-        description: 'Git ref to build (branch, tag, or SHA)'
+        description: "Git ref to build (branch, tag, or SHA)"
         required: false
         type: string
-        default: 'main'
+        default: "main"
 
       environment:
-        description: 'Target environment (must match a GitHub Environment name)'
+        description: "Target environment (must match a GitHub Environment name)"
         required: true
         type: string
 
       version-override:
-        description: 'Version override (leave empty for auto from git)'
+        description: "Version override (leave empty for auto from git)"
         required: false
         type: string
-        default: ''
+        default: ""
 
       skip-build:
-        description: 'Skip build (use existing artifact)'
+        description: "Skip build (use existing artifact)"
         required: false
         type: boolean
         default: false
 
       dry-run:
-        description: 'Dry run (preview only)'
+        description: "Dry run (preview only)"
         required: false
         type: boolean
         default: false
@@ -441,7 +444,6 @@ jobs:
 
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Version: $VERSION"
-
 
   # ============================================
   # JOB: DEPLOY

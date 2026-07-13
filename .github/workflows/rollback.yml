@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       application:
-        description: 'Application to rollback'
+        description: "Application to rollback"
         required: true
         type: choice
         options:
@@ -49,6 +49,9 @@ on:
           - ih-agents-code-builder
           - ih-agents-code-deployer
           - ih-agents-multiagent
+          - ih-agents-figma-processor-agent
+          - ih-agents-specification-agent
+          - ih-agents-solution-architect-agent
           - imagegenerator-agent
           - integration-hub
           - lang-translation-agent
@@ -72,20 +75,20 @@ on:
           - ump-canvas-backend
           - ump-canvas-web
           - ump-enterprise-memory
-      
+
       environment:
-        description: 'Environment to rollback (must match a GitHub Environment name)'
+        description: "Environment to rollback (must match a GitHub Environment name)"
         required: true
         type: string
 
       target-version:
-        description: 'Version to rollback to (leave empty for previous version)'
+        description: "Version to rollback to (leave empty for previous version)"
         required: false
         type: string
-        default: ''
+        default: ""
 
       reason:
-        description: 'Reason for rollback'
+        description: "Reason for rollback"
         required: true
         type: string
 

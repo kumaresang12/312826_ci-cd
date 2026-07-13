@@ -1,0 +1,24 @@
+# Test Environment Configuration
+# ===============================
+# Runtime configuration for test environment (uat01).
+# Used for user acceptance testing and validation.
+
+# ECS service configuration
+ecs:
+  desiredCount: 1
+
+# Agent model configuration
+# These values are injected as container environment variables
+agents:
+  figma-processor:
+    MODEL_ID: us.anthropic.claude-sonnet-4-20250514-v1:0
+    MAX_TOKENS: "50000"
+    BUILD_MAX_TOKENS: "65536"
+    BEDROCK_TIMEOUT: "600"
+    BEDROCK_READ_TIMEOUT: "600"
+
+# Environment variables for all agents
+env:
+  LOG_LEVEL: DEBUG
+  OUTPUT_FORMAT: md
+  BEDROCK_AUTH_MODE: role
