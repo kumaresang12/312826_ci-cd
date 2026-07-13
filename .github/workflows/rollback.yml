@@ -39,7 +39,6 @@ on:
           - code-structure
           - compliance-generation
           - construct-asl
-          - sec-gov-control-plane-api
           - control-tower
           - databasemcp
           - enterprise-memory
@@ -63,6 +62,7 @@ on:
           - runagent
           - scm-mcp
           - secretstore-mcp
+          - sec-gov-control-plane-api
           - security-agent
           - superadmin-api
           - superadmin-ui
