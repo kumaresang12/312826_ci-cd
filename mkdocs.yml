@@ -1,0 +1,50 @@
+site_name: RIAI CI/CD Pipelines
+site_url: https://Accenture-NEU.github.io/312826_ci-cd/
+
+docs_dir: docs
+copyright: RIAI
+
+theme:
+  name: material
+  font:
+    text: Inter
+    code: JetBrains Mono
+  features:
+    - navigation.top
+    - navigation.instant
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search
+  - include-markdown
+  - git-revision-date-localized
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+  - codehilite
+  - admonition
+  - pymdownx.superfences
+  - pymdownx.emoji
+
+nav:
+  - Home: root_readme.md
+  - CI/CD Strategy: CI-CD Strategy.md
+  - Environments: CI-CD Environments.md
+  - Best Practices: CI-CD Best Practices.md
+  - Workflow Examples: CI-CD Workflow Examples.md
+  - Developer Workflow Guide: Developer-Workflow-Guide.md
+  - Application Migration Guide: Application-Migration-Guide.md
+  - Build Once Deploy Many: Build-Once-Deploy-Many-Strategy.md
+  - GitHub Environments Config: GitHub-Environments-Configuration.md
+  - ESO Environments: ESO_Environments.md
