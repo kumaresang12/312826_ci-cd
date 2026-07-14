@@ -324,11 +324,14 @@ runs:
         # Custom loop with early failure detection (faster than `aws ecs wait`).
         if [[ "$WAIT" == "true" ]]; then
           echo "⏳ Waiting for service to reach steady state (timeout=${WAIT_TIMEOUT}s)..."
+          if ! [[ "$WAIT_TIMEOUT" =~ ^[0-9]+$ ]] || (( WAIT_TIMEOUT <= 0 )); then
+            echo "::error::wait-timeout-seconds must be a positive integer number of seconds (got: '${WAIT_TIMEOUT}')"
+            exit 1
+          fi
           START_TIME=$(date +%s)
           POLL_INTERVAL=10
           CONSECUTIVE_STABLE=0
           REQUIRED_STABLE=2  # Need 2 consecutive stable checks
-
           while true; do
             ELAPSED=$(( $(date +%s) - START_TIME ))
             if (( ELAPSED >= WAIT_TIMEOUT )); then

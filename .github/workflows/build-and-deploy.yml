@@ -102,6 +102,9 @@ on:
 
   # Allow calling from other workflows (e.g., batch-build-deploy.yml)
   workflow_call:
+    secrets:
+      RIAI_CICD_CROSS_REPO_TOKEN_312826:
+        required: true
     inputs:
       application:
         description: 'Application name (must match deployments/applications/)'
