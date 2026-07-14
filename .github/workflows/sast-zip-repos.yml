@@ -3,7 +3,7 @@
 # =============================================================================
 # Manually clones repositories and bundles them into two ZIP archives for SAST:
 #   - RIAI-MKP.zip : Marketplace (mkp) repositories
-#   - RIAI-NEU.zip : core RIAI/NEU platform repositories
+#   - RIAI-CORE.zip : core RIAI/NEU platform repositories
 #
 # Edit ZIP names, repo lists and exclude patterns in the `env:` block below.
 #
@@ -30,35 +30,27 @@ env:
   MKP_REPOS: |
     312826_Marketplace
     312826_mkp-a2avalidator
-    312826_mkp-agent-framework
     312826_mkp-api
-  # 312826_mkp-branding-agent
-  # 312826_mkp-code-compliance
-  # 312826_mkp-code-structure
-  # 312826_mkp-compliance-generation
-  # 312826_mkp-containerregistry-mcp
-  # 312826_mkp-databasemcp
-  # 312826_mkp-db
-  # 312826_mkp-devops-pipeline-migration-bot
-  # 312826_mkp-gitlab
-  # 312826_mkp-helmgenerator-agent
-  # 312826_mkp-imagegenerator-agent
-  # 312826_mkp-lang-translation-agent
-  # 312826_mkp-mcp
-  # 312826_mkp-objectstoremcp
-  # 312826_mkp-responsible-ai
-  # 312826_mkp-runagent
-  # 312826_mkp-scmmcp
-  # 312826_mkp-secretstoremcp
-  # 312826_mkp-security-agent
-  # 312826_mkp-superadmin-api
-  # 312826_mkp-superadmin-ui
-  # 312826_mkp-ui
-  # 312826_mkp-vectormcp
-  # 312826_mkp-velero
+    312826_mkp-code-compliance
+    312826_mkp-code-structure
+    312826_mkp-compliance-generation
+    312826_mkp-databasemcp
+    312826_mkp-db
+    312826_mkp-helmgenerator-agent
+    312826_mkp-imagegenerator-agent
+    312826_mkp-lang-translation-agent
+    312826_mkp-mcp
+    312826_mkp-objectstoremcp
+    312826_mkp-responsible-ai
+    312826_mkp-runagent
+    312826_mkp-scmmcp
+    312826_mkp-secretstoremcp
+    312826_mkp-security-agent
+    312826_mkp-ui
+    312826_mkp-vectormcp
 
   # Bundle 2
-  NEU_ZIP_NAME: 'RIAI-NEU'
+  NEU_ZIP_NAME: 'RIAI-CORE'
   NEU_REPOS: |
     312826_AMS-Modules
     312826_api-agent
@@ -74,8 +66,6 @@ env:
     312826_Control-Tower
     312826_Enterprise-Memory
     312826_Enterprise-Memory-Cognee
-    312826_Enterprise-Memory-Eval
-    312826_Enterprise-Memory-Spikes
     312826_events-producer
     312826_Framework
     312826_Guardrails
@@ -86,13 +76,13 @@ env:
     312826_OPA
     312826_OPA_Policies
     312826_OPA-Management
-  # 312826_sre-sec-and-gov-control-plane-api
-  # 312826_sre-sec-and-gov-control-plane-audit-consumer
-  # 312826_sre-sec-and-gov-control-plane-consumer
-  # 312826_sre-sec-and-gov-control-plane-maintenance-jobs
-  # 312826_sre-sec-and-gov-control-plane-otel-consumer
-  # 312826_Tools
-  # 312826_microsite
+    312826_sre-sec-and-gov-control-plane-api
+    312826_sre-sec-and-gov-control-plane-audit-consumer
+    312826_sre-sec-and-gov-control-plane-consumer
+    312826_sre-sec-and-gov-control-plane-maintenance-jobs
+    312826_sre-sec-and-gov-control-plane-otel-consumer
+    312826_Tools
+    312826_microsite
 
   # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
   EXCLUDE_GLOBS: |
