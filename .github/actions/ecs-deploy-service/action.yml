@@ -328,6 +328,7 @@ runs:
           POLL_INTERVAL=10
           CONSECUTIVE_STABLE=0
           REQUIRED_STABLE=2  # Need 2 consecutive stable checks
+          SKIP_STOPPED_CHECK_UNTIL=45  # Don't check stopped tasks until provisioning has time to fail
 
           while true; do
             ELAPSED=$(( $(date +%s) - START_TIME ))
@@ -348,17 +349,17 @@ runs:
               --services "$SERVICE_NAME" \
               --region "$AWS_REGION_INPUT" \
               --query 'services[0]' \
-              --output json 2>/dev/null || echo "{}")
+              --output json 2>/dev/null) || SVC_JSON="{}"
 
-            RUNNING=$(echo "$SVC_JSON" | jq -r '.runningCount // 0')
-            DESIRED=$(echo "$SVC_JSON" | jq -r '.desiredCount // 0')
-            PENDING=$(echo "$SVC_JSON" | jq -r '.pendingCount // 0')
-            ROLLOUT_STATE=$(echo "$SVC_JSON" | jq -r '.deployments[0].rolloutState // "UNKNOWN"')
+            RUNNING=$(echo "$SVC_JSON" | jq -r '.runningCount // 0' 2>/dev/null) || RUNNING=0
+            DESIRED=$(echo "$SVC_JSON" | jq -r '.desiredCount // 0' 2>/dev/null) || DESIRED=0
+            PENDING=$(echo "$SVC_JSON" | jq -r '.pendingCount // 0' 2>/dev/null) || PENDING=0
+            ROLLOUT_STATE=$(echo "$SVC_JSON" | jq -r '.deployments[0].rolloutState // "UNKNOWN"' 2>/dev/null) || ROLLOUT_STATE="UNKNOWN"
 
             # Check for deployment failure
             if [[ "$ROLLOUT_STATE" == "FAILED" ]]; then
               echo "::error::Deployment rollout FAILED"
-              echo "$SVC_JSON" | jq -r '.deployments[0].rolloutStateReason // "No reason provided"'
+              echo "$SVC_JSON" | jq -r '.deployments[0].rolloutStateReason // "No reason provided"' || true
               aws ecs describe-services \
                 --cluster "$ECS_CLUSTER_NAME" \
                 --services "$SERVICE_NAME" \
@@ -369,32 +370,40 @@ runs:
             fi
 
             # Check for stopped tasks with errors (indicates app crash)
-            STOPPED_TASKS=$(aws ecs list-tasks \
-              --cluster "$ECS_CLUSTER_NAME" \
-              --service-name "$SERVICE_NAME" \
-              --desired-status STOPPED \
-              --region "$AWS_REGION_INPUT" \
-              --query 'taskArns[:3]' \
-              --output text 2>/dev/null || echo "")
-
-            if [[ -n "$STOPPED_TASKS" && "$STOPPED_TASKS" != "None" ]]; then
-              FAILED_REASON=$(aws ecs describe-tasks \
+            # Skip early checks — Fargate provisioning takes 30-60s, no point checking before that
+            if (( ELAPSED >= SKIP_STOPPED_CHECK_UNTIL )); then
+              STOPPED_TASKS=$(aws ecs list-tasks \
                 --cluster "$ECS_CLUSTER_NAME" \
-                --tasks $STOPPED_TASKS \
+                --service-name "$SERVICE_NAME" \
+                --desired-status STOPPED \
                 --region "$AWS_REGION_INPUT" \
-                --query 'tasks[0].stoppedReason' \
-                --output text 2>/dev/null || echo "")
-              if [[ "$FAILED_REASON" == *"Essential container"*"exited"* ]] || \
-                 [[ "$FAILED_REASON" == *"CannotPullContainerError"* ]] || \
-                 [[ "$FAILED_REASON" == *"ResourceInitializationError"* ]]; then
-                echo "::error::Task failed to start: $FAILED_REASON"
-                exit 1
+                --query 'taskArns[:3]' \
+                --output text 2>/dev/null) || STOPPED_TASKS=""
+
+              if [[ -n "$STOPPED_TASKS" && "$STOPPED_TASKS" != "None" ]]; then
+                # Convert tabs/newlines to spaces for safe iteration
+                STOPPED_TASKS_CLEAN=$(echo "$STOPPED_TASKS" | tr '\t\n' ' ' | xargs)
+                if [[ -n "$STOPPED_TASKS_CLEAN" ]]; then
+                  FAILED_REASON=$(aws ecs describe-tasks \
+                    --cluster "$ECS_CLUSTER_NAME" \
+                    --tasks $STOPPED_TASKS_CLEAN \
+                    --region "$AWS_REGION_INPUT" \
+                    --query 'tasks[0].stoppedReason' \
+                    --output text 2>/dev/null) || FAILED_REASON=""
+                  if [[ "$FAILED_REASON" == *"Essential container"*"exited"* ]] || \
+                     [[ "$FAILED_REASON" == *"CannotPullContainerError"* ]] || \
+                     [[ "$FAILED_REASON" == *"ResourceInitializationError"* ]] || \
+                     [[ "$FAILED_REASON" == *"OutOfMemory"* ]]; then
+                    echo "::error::Task failed to start: $FAILED_REASON"
+                    exit 1
+                  fi
+                fi
               fi
             fi
 
             # Check if stable: running == desired and no pending, rollout completed
             if (( RUNNING == DESIRED && DESIRED > 0 && PENDING == 0 )) && [[ "$ROLLOUT_STATE" == "COMPLETED" ]]; then
-              (( CONSECUTIVE_STABLE++ ))
+              (( CONSECUTIVE_STABLE++ )) || true
               if (( CONSECUTIVE_STABLE >= REQUIRED_STABLE )); then
                 echo "   ✅ Service stable (running=$RUNNING, desired=$DESIRED)"
                 break
