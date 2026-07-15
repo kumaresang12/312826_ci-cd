@@ -40,6 +40,7 @@ on:
           - control-plane-api
           - control-tower
           - databasemcp
+          - em-cognee-policy-service
           - enterprise-memory
           - enterprise-memory-cognee-ui
           - enterprise-memory-cognee-upstream

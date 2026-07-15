@@ -1,0 +1,42 @@
+# Application Deployment Configuration
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: em-cognee-policy-service
+  team: reinvention-ai
+  description: Enterprise Memory Cognee Policy service for the ReInvention.AI platform
+
+namespace: enterprise-memory-cognee
+
+source:
+  repository: Accenture-NEU/312826_Enterprise_Memory_Cognee
+  path: .
+  buildWorkflow: build-policy-service.yml
+
+image:
+  repository: reinvention-ai/em-cognee-policy-service
+
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: em-cognee-policy-service
+
+health:
+  endpoint: /health
+  port: 80
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+scaling:
+  minReplicas: 2
+  maxReplicas: 10
+
+dependencies: []
