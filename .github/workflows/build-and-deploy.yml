@@ -64,11 +64,11 @@ on:
           - security-agent
           - superadmin-api
           - superadmin-ui
-          - tools-api
-          - tools-mcp
           - thr-ta-api
           - thr-ta-agents
           - thr-ta-ui
+          - tools-api
+          - tools-mcp
           - ump-api
           - ump-canvas-backend
           - ump-canvas-web
