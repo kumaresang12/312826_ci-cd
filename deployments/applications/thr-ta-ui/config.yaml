@@ -37,10 +37,5 @@ scaling:
   minReplicas: 1
   maxReplicas: 3
 
-allowedEnvironments:
-  - devops11
-  - dev01
-  - test01
-
 dependencies:
   - thr-ta-api
