@@ -1,0 +1,42 @@
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: thr-ta-api
+  team: reinvention-ai
+  description: Talent Acquisition API - FastAPI backend for the TA platform
+
+namespace: talent-acquisition
+
+source:
+  repository: Accenture-NEU/312826_talent-aquisition
+  path: "thr-ta-api"
+  buildWorkflow: build-thr-ta-api.yml
+
+image:
+  repository: reinvention-ai/thr-ta-api
+
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: thr-ta-api
+
+health:
+  endpoint: /health
+  port: 8000
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+dependencies: []
+

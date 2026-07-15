@@ -68,6 +68,9 @@ on:
           - security-agent
           - superadmin-api
           - superadmin-ui
+          - thr-ta-api
+          - thr-ta-agents
+          - thr-ta-ui
           - tools-api
           - tools-mcp
           - ump-api
