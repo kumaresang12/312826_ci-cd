@@ -1,0 +1,46 @@
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+metadata:
+  name: thr-ta-ui
+  team: thr-ta-team
+  description: THR Talent Acquisition UI (React 19 + Vite)
+
+namespace: thr-ta
+
+source:
+  repository: Accenture-NEU/312826_talent-aquisition
+  path: thr-ta-ui
+  buildWorkflow: build-ui.yml
+
+image:
+  repository: thr-ta/thr-ta-ui
+
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: thr-ta-ui
+
+health:
+  endpoint: /
+  port: 80
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 3
+
+allowedEnvironments:
+  - devops11
+  - dev01
+  - test01
+
+dependencies:
+  - thr-ta-api
