@@ -436,11 +436,17 @@ jobs:
           whitelist-runner-ip: 'true'
 
       - name: Wait for EKS API access propagation
+        id: wait-eks-api
         uses: ./.github/actions/wait-for-eks-api
         with:
           eks-cluster-name: ${{ inputs.environment }}-riai-eks
           aws-region: ${{ vars.AWS_REGION }}
 
+      - name: Fail if EKS API is still unreachable
+        if: steps.wait-eks-api.outputs.reachable != 'true'
+        run: |
+          echo "::error::EKS Kubernetes API is not reachable after waiting; aborting deploy."
+          exit 1
       - name: Load environment values
         id: env-values
         run: |
