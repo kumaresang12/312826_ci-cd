@@ -69,10 +69,8 @@ env:
     312826_OPA_Policies
     312826_OPA-Management
     312826_sre-sec-and-gov-control-plane-api
-    312826_sre-sec-and-gov-control-plane-audit-consumer
     312826_sre-sec-and-gov-control-plane-consumer
     312826_sre-sec-and-gov-control-plane-maintenance-jobs
-    312826_sre-sec-and-gov-control-plane-otel-consumer
     312826_Tools
 
   # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
