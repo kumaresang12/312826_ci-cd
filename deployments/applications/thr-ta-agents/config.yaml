@@ -11,7 +11,7 @@ namespace: talent-acquisition
 source:
   repository: Accenture-NEU/312826_talent-aquisition
   path: "thr-ta-agents"
-  buildWorkflow: build-thr-ta-agents.yml
+  buildWorkflow: build-agents.yml
 
 image:
   repository: reinvention-ai/thr-ta-agents
