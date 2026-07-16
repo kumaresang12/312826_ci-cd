@@ -52,26 +52,18 @@ env:
   # Bundle 2
   NEU_ZIP_NAME: 'RIAI-CORE'
   NEU_REPOS: |
-    312826_AMS-Modules
     312826_api-agent
     312826_assets
     312826_audit-lib
     312826_Canvas
-    312826_Canvas-Agents
     312826_canvas-enterprise-memory
-    312826_Construct_VSCode
-    312826_controlplane-api
-    312826_controlplane-superadmin
-    312826_controlplane-ui
     312826_Control-Tower
-    312826_Enterprise-Memory
     312826_Enterprise-Memory-Cognee
     312826_events-producer
     312826_Framework
     312826_Guardrails
     312826_Integration-Hub
     312826_Integration-Hub-Agents
-    312826_Integration-Hub-Reverse-Agent
     312826_notifications-lib
     312826_OPA
     312826_OPA_Policies
@@ -82,7 +74,6 @@ env:
     312826_sre-sec-and-gov-control-plane-maintenance-jobs
     312826_sre-sec-and-gov-control-plane-otel-consumer
     312826_Tools
-    312826_microsite
 
   # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
   EXCLUDE_GLOBS: |
