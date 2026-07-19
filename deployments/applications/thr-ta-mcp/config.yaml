@@ -1,0 +1,42 @@
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: thr-ta-mcp
+  team: reinvention-ai
+  description: Talent Acquisition MCP Tools - shared MCP utility server (bias checker, JD templates, Workday lookup)
+
+namespace: talent-acquisition
+
+source:
+  repository: Accenture-NEU/312826_talent-aquisition
+  path: "thr-ta-mcp"
+  buildWorkflow: build-mcp.yml
+
+image:
+  repository: reinvention-ai/thr-ta-mcp
+
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: thr-ta-mcp
+
+health:
+  endpoint: /v1/health
+  port: 8002
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 3
+
+dependencies:
+  - thr-ta-agents
