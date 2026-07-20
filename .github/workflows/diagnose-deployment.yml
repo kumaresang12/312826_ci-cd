@@ -1,0 +1,123 @@
+name: Diagnose Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      application:
+        description: 'Application name (e.g. canvas-web, construct-ui)'
+        required: true
+        type: string
+      environment:
+        description: 'Target environment (e.g. devops18)'
+        required: true
+        type: string
+      namespace:
+        description: 'Kubernetes namespace (leave empty to use app config default)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  diagnose:
+    name: Diagnose [${{ inputs.application }} / ${{ inputs.environment }}]
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+
+      - name: Resolve namespace
+        id: ns
+        run: |
+          APP="${{ inputs.application }}"
+          NS="${{ inputs.namespace }}"
+          if [ -z "$NS" ]; then
+            CONFIG="deployments/applications/${APP}/config.yaml"
+            if [ -f "$CONFIG" ]; then
+              NS=$(yq eval '.namespace // ""' "$CONFIG")
+            fi
+            if [ -z "$NS" ] || [ "$NS" == "null" ]; then
+              NS="$APP"
+            fi
+          fi
+          echo "namespace=$NS" >> $GITHUB_OUTPUT
+          echo "Namespace: $NS"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Setup EKS Access
+        uses: ./.github/actions/setup-eks-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
+
+      - name: Pod status
+        run: |
+          NS="${{ steps.ns.outputs.namespace }}"
+          APP="${{ inputs.application }}"
+          echo "============================================"
+          echo "ALL PODS in namespace: $NS"
+          echo "============================================"
+          kubectl get pods -n "$NS" -o wide || echo "No pods found"
+
+      - name: Deployment status
+        run: |
+          NS="${{ steps.ns.outputs.namespace }}"
+          APP="${{ inputs.application }}"
+          echo "============================================"
+          echo "DEPLOYMENTS in namespace: $NS"
+          echo "============================================"
+          kubectl get deployments -n "$NS" -o wide || echo "No deployments found"
+
+          echo ""
+          echo "============================================"
+          echo "DESCRIBE all deployments"
+          echo "============================================"
+          for DEP in $(kubectl get deployments -n "$NS" -o name 2>/dev/null); do
+            echo ""
+            echo "--- $DEP ---"
+            kubectl describe "$DEP" -n "$NS"
+          done
+
+      - name: Pod logs (last 50 lines each)
+        run: |
+          NS="${{ steps.ns.outputs.namespace }}"
+          for POD in $(kubectl get pods -n "$NS" -o name 2>/dev/null); do
+            echo ""
+            echo "============================================"
+            echo "LOGS: $POD"
+            echo "============================================"
+            kubectl logs "$POD" -n "$NS" --tail=50 2>/dev/null || \
+            kubectl logs "$POD" -n "$NS" --tail=50 --previous 2>/dev/null || \
+            echo "No logs available"
+          done
+
+      - name: Recent events
+        run: |
+          NS="${{ steps.ns.outputs.namespace }}"
+          echo "============================================"
+          echo "EVENTS in namespace: $NS (last 30)"
+          echo "============================================"
+          kubectl get events -n "$NS" --sort-by='.lastTimestamp' | tail -30 || echo "No events"
+
+      - name: Remove Runner IP from EKS whitelist
+        if: always()
+        uses: ./.github/actions/eks-ip-whitelist
+        with:
+          action: remove
+          eks_cluster_name: ${{ inputs.environment }}-riai-eks
+          aws_region: ${{ vars.AWS_REGION }}
