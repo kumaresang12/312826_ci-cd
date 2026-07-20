@@ -28,7 +28,7 @@ deployment:
 
 # Health check
 health:
-  endpoint: /v1/health/
+  endpoint: /health
   port: 8010
   timeout: 30s
 
