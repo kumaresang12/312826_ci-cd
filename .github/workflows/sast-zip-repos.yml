@@ -74,6 +74,8 @@ env:
     312826_Tools
 
   # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
+  # Note: '*.txt' excludes all text files, but 'requirements.txt' is re-added
+  # after zipping (see the build_bundle step below).
   EXCLUDE_GLOBS: |
     *.md
     *.mdx
@@ -152,6 +154,12 @@ jobs:
             done <<< "${repos}"
 
             zip -r -q "${bundle}.zip" "${bundle}" -x "${EXCLUDES[@]}"
+
+            # The *.txt exclude also drops requirements.txt, so re-add those
+            # specific files (zip has no negated-glob syntax for -x).
+            find "${bundle}" -type f -name 'requirements.txt' \
+              -exec zip -q "${bundle}.zip" {} +
+
             echo "Created ${bundle}.zip:"
             ls -lh "${bundle}.zip"
           }
