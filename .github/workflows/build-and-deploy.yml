@@ -66,6 +66,7 @@ on:
           - superadmin-ui
           - thr-ta-api
           - thr-ta-agents
+          - thr-ta-mcp
           - thr-ta-ui
           - tools-api
           - tools-mcp
