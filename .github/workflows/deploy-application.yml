@@ -707,6 +707,29 @@ jobs:
           kubectl apply --dry-run=client -f artifact/rendered-manifests.yaml
           echo "✅ Manifests validation passed"
 
+      - name: Remove stale ingress from previous namespace
+        if: inputs.dry-run == false
+        run: |
+          APP="${{ inputs.application }}"
+          CURRENT_NS="${{ needs.prepare.outputs.k8s-namespace }}"
+
+          # Find any ingress with the same app name living in a different namespace.
+          # This handles namespace migrations where the NGINX admission webhook
+          # rejects duplicate path definitions across namespaces.
+          STALE_NS=$(kubectl get ingress --all-namespaces \
+            --field-selector "metadata.name=${APP}" \
+            -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null \
+            | grep -v "^${CURRENT_NS}$" || true)
+
+          if [ -n "$STALE_NS" ]; then
+            for NS in $STALE_NS; do
+              echo "Removing stale ingress '${APP}' from old namespace '${NS}'..."
+              kubectl delete ingress "${APP}" -n "${NS}" --ignore-not-found=true
+            done
+          else
+            echo "No stale ingress found in other namespaces — nothing to clean up"
+          fi
+
       - name: Apply manifests (dry-run=server)
         if: inputs.dry-run == true
         run: |
