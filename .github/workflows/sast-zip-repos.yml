@@ -74,8 +74,9 @@ env:
     312826_Tools
 
   # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
-  # Note: '*.txt' excludes all text files, but 'requirements.txt' is re-added
-  # after zipping (see the build_bundle step below).
+  # Note: dependency/lock/build manifests (e.g. requirements.txt via '*.txt',
+  # pnpm-lock.yaml via '*.yaml') are re-added after zipping so SAST/SCA can read
+  # the exact versions (see the build_bundle step below).
   EXCLUDE_GLOBS: |
     *.md
     *.mdx
@@ -155,10 +156,28 @@ jobs:
 
             zip -r -q "${bundle}.zip" "${bundle}" -x "${EXCLUDES[@]}"
 
-            # The *.txt exclude also drops requirements.txt, so re-add those
-            # specific files (zip has no negated-glob syntax for -x).
-            find "${bundle}" -type f -name 'requirements.txt' \
-              -exec zip -q "${bundle}.zip" {} +
+            # SAST/SCA needs the exact dependency versions, so re-add every
+            # lock/build/manifest file (some are dropped by the exclude globs
+            # above, e.g. requirements.txt via *.txt and pnpm-lock.yaml via
+            # *.yaml). zip has no negated-glob syntax for -x; re-adding files
+            # already present is a harmless refresh.
+            find "${bundle}" -type f \( \
+                -name 'requirements*.txt' -o \
+                -name 'package-lock.json' -o \
+                -name 'npm-shrinkwrap.json' -o \
+                -name 'yarn.lock' -o \
+                -name 'pnpm-lock.yaml' -o \
+                -name 'Pipfile.lock' -o \
+                -name 'poetry.lock' -o \
+                -name 'pom.xml' -o \
+                -name 'gradle.lockfile' -o \
+                -name 'go.mod' -o \
+                -name 'go.sum' -o \
+                -name 'Cargo.toml' -o \
+                -name 'Cargo.lock' -o \
+                -name 'composer.lock' -o \
+                -name 'Gemfile.lock' \
+              \) -exec zip -q "${bundle}.zip" {} +
 
             echo "Created ${bundle}.zip:"
             ls -lh "${bundle}.zip"
