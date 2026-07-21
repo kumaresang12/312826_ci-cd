@@ -35,7 +35,7 @@ deployment:
   manifestsPath: k8s/
   
   # Deployment resource name (for rollout status)
-  deploymentName: canvas-web
+  deploymentName: construct-ui
 
 # Health check configuration
 health:

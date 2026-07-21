@@ -208,6 +208,7 @@ jobs:
       environment-type: ${{ steps.config.outputs.environment-type }}
       k8s-namespace: ${{ steps.config.outputs.namespace }}
       deployment-type: ${{ steps.config.outputs.deployment-type }}
+      deployment-name: ${{ steps.config.outputs.deployment-name }}
       image-repository: ${{ steps.artifact.outputs.image-repository }}
       has-deploy-values: ${{ steps.artifact.outputs.has-deploy-values }}
       manifests-path: ${{ steps.artifact.outputs.manifests-path }}
@@ -280,13 +281,21 @@ jobs:
           # Get deployment type (kustomize, helm, or raw)
           DEPLOY_TYPE=$(yq eval '.deployment.type // "kustomize"' "$CONFIG_FILE")
 
+          # Get deployment resource name (for rollout status check)
+          DEPLOY_NAME=$(yq eval '.deployment.deploymentName // ""' "$CONFIG_FILE")
+          if [ -z "$DEPLOY_NAME" ] || [ "$DEPLOY_NAME" == "null" ]; then
+            DEPLOY_NAME="${APP}"
+          fi
+
           echo "namespace=$NAMESPACE" >> $GITHUB_OUTPUT
           echo "deployment-type=$DEPLOY_TYPE" >> $GITHUB_OUTPUT
+          echo "deployment-name=$DEPLOY_NAME" >> $GITHUB_OUTPUT
 
           echo "Configuration:"
           echo "  Environment Type: $ENV_TYPE"
           echo "  Namespace: $NAMESPACE"
           echo "  Deployment type: $DEPLOY_TYPE"
+          echo "  Deployment name: $DEPLOY_NAME"
 
       - name: Configure AWS credentials (Master account for S3)
         uses: aws-actions/configure-aws-credentials@v6
@@ -742,10 +751,15 @@ jobs:
         if: inputs.dry-run == false
         run: |
           NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          DEPLOY_NAME="${{ needs.prepare.outputs.deployment-name }}"
           APP="${{ inputs.application }}"
 
-          # Find deployment name (try common patterns)
-          DEPLOYMENT=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E "(${APP}|$(echo $APP | tr '-' '_'))" | head -1)
+          # Use deployment name from config if available, otherwise grep
+          if [ -n "$DEPLOY_NAME" ]; then
+            DEPLOYMENT="deployment.apps/${DEPLOY_NAME}"
+          else
+            DEPLOYMENT=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E "(${APP}|$(echo $APP | tr '-' '_'))" | head -1)
+          fi
 
           if [ -n "$DEPLOYMENT" ]; then
             echo "Waiting for rollout: $DEPLOYMENT"
