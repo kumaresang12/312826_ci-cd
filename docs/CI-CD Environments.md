@@ -76,7 +76,7 @@ This document provides a detailed view of all deployment environments, their cur
 | `myisp`     | Production  | MyISP                              | https://myisp.reinventionai.accenture.com       | 🟢 Available  | `production`  | `659916668623` | `MYISP`       | ❌           | ✅ 1 reviewer      |
 | `taksbx01`  | Sandbox     | Takeda                             | https://taksbx01.reinventionai.accenture.com    | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `rtrsbx01`  | Sandbox     |                                    | https://rtrsbx01.reinventionai.accenture.com    | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
-| `tltsbx01`  | Sandbox     | Talent Aquisition                  | https://tltsbx01.reinventionai.accenture.com    | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
+| `tltsbx01`  | Sandbox     | Talent Acquisition                 | https://tltsbx01.reinventionai.accenture.com    | 🟢 Available  | `sandbox`     | `787673060237` | `SANDBOX`     | ❌           | ❌                 |
 | `banking`   | Production  | Banking BG                         | https://banking-bg.reinventionai.accenture.com  | 🟢 Available  | `production`  | `197180824431` | `BANKING`     | ❌           | ✅ 1 reviewer      |
 
 > The **Infra Type** column indicates the infrastructure configuration profile used when provisioning services (e.g., Kafka) for that environment. For full type definitions and per-service settings, see [CI-CD Strategy — Infrastructure Configuration Types](./CI-CD%20Strategy.md#infrastructure-configuration-types). 
