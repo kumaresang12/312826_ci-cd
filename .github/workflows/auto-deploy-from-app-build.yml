@@ -29,7 +29,6 @@ on:
           - code-structure
           - compliance-generation
           - construct-asl
-          - control-plane-api
           - control-tower
           - databasemcp
           - enterprise-memory
@@ -61,6 +60,10 @@ on:
           - security-agent
           - superadmin-api
           - superadmin-ui
+          - thr-ta-api
+          - thr-ta-agents
+          - thr-ta-mcp
+          - thr-ta-ui
           - tools-api
           - tools-mcp
           - ump-api

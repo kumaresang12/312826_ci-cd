@@ -1,0 +1,193 @@
+# =============================================================================
+# Workflow: Create Repository ZIPs for SAST (Checkmarx) Scan
+# =============================================================================
+# Manually clones repositories and bundles them into two ZIP archives for SAST:
+#   - RIAI-MKP.zip : Marketplace (mkp) repositories
+#   - RIAI-CORE.zip : core RIAI/NEU platform repositories
+#
+# Edit ZIP names, repo lists and exclude patterns in the `env:` block below.
+#
+# Auth: GitHub App "accenture-neu-content-reader-app" (App ID 4285651), owned by
+# the Accenture-NEU org and installed on Accenture-NEU with "Contents: read".
+# Store the App's PEM private key in the secret ACC_NEU_CONTENT_READER_APP_PRIVATE_KEY
+# (the OAuth client secret will NOT work).
+# =============================================================================
+
+name: SAST - OSS Repositories
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_ID: '4285651'
+  GITHUB_ORG: 'Accenture-NEU'
+
+  # Bundle 1
+  MKP_ZIP_NAME: 'RIAI-MKP'
+  MKP_REPOS: |
+    312826_Marketplace
+    312826_mkp-a2avalidator
+    312826_mkp-api
+    312826_mkp-code-compliance
+    312826_mkp-code-structure
+    312826_mkp-compliance-generation
+    312826_mkp-databasemcp
+    312826_mkp-db
+    312826_mkp-helmgenerator-agent
+    312826_mkp-imagegenerator-agent
+    312826_mkp-lang-translation-agent
+    312826_mkp-mcp
+    312826_mkp-objectstoremcp
+    312826_mkp-responsible-ai
+    312826_mkp-runagent
+    312826_mkp-scmmcp
+    312826_mkp-secretstoremcp
+    312826_mkp-security-agent
+    312826_mkp-ui
+    312826_mkp-vectormcp
+
+  # Bundle 2
+  NEU_ZIP_NAME: 'RIAI-CORE'
+  NEU_REPOS: |
+    312826_api-agent
+    312826_assets
+    312826_audit-lib
+    312826_Canvas
+    312826_canvas-enterprise-memory
+    312826_Control-Tower
+    312826_Enterprise-Memory-Cognee
+    312826_events-producer
+    312826_Framework
+    312826_Guardrails
+    312826_Integration-Hub
+    312826_Integration-Hub-Agents
+    312826_notifications-lib
+    312826_OPA
+    312826_OPA_Policies
+    312826_OPA-Management
+    312826_sre-sec-and-gov-control-plane-api
+    312826_sre-sec-and-gov-control-plane-consumer
+    312826_sre-sec-and-gov-control-plane-maintenance-jobs
+    312826_Tools
+
+  # Patterns excluded from every ZIP (zip globs: '*' also matches '/').
+  EXCLUDE_GLOBS: |
+    *.md
+    *.mdx
+    *.txt
+    *.yaml
+    *.yml
+    */CODEOWNERS
+    */.gitignore
+    */.gitattributes
+    *.log
+    *.map
+    *.min.js
+    *.min.css
+    *.test.*
+    *.spec.*
+    *.snap
+
+jobs:
+  zip-repos:
+    name: Zip Repositories for SAST and OSS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ env.APP_ID }}
+          private-key: ${{ secrets.ACC_NEU_CONTENT_READER_APP_PRIVATE_KEY }}
+          owner: ${{ env.GITHUB_ORG }}
+
+      - name: Clone repositories and create ZIP archives
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REF: 'dev'
+        run: |
+          set -euo pipefail
+
+          declare -a EXCLUDES=()
+          while IFS= read -r pat; do
+            pat="$(echo "${pat}" | xargs)"
+            [ -z "${pat}" ] && continue
+            case "${pat}" in \#*) continue ;; esac
+            EXCLUDES+=("${pat}")
+          done <<< "${EXCLUDE_GLOBS}"
+
+          # Basic-auth header value; keeps the token out of the clone URL.
+          AUTH_HEADER="Authorization: Basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+
+          build_bundle() {
+            local bundle="$1"
+            local repos="$2"
+
+            echo "==== Building bundle: ${bundle} ===="
+            mkdir -p "${bundle}"
+
+            while IFS= read -r repo; do
+              repo="$(echo "${repo}" | xargs)"
+              [ -z "${repo}" ] && continue
+              case "${repo}" in \#*) continue ;; esac
+
+              local url="https://github.com/${GITHUB_ORG}/${repo}.git"
+
+              echo "::group::Cloning ${repo}"
+              # Try requested ref first; fall back to the default branch.
+              if git -c http.extraheader="${AUTH_HEADER}" clone --depth 1 --branch "${REF}" \
+                  "${url}" "${bundle}/${repo}"; then
+                echo "Cloned ${repo} at ref ${REF}"
+              else
+                echo "Ref '${REF}' not found for ${repo}; cloning default branch."
+                git -c http.extraheader="${AUTH_HEADER}" clone --depth 1 \
+                  "${url}" "${bundle}/${repo}"
+              fi
+
+              rm -rf "${bundle}/${repo}/.git"
+              echo "::endgroup::"
+            done <<< "${repos}"
+
+            zip -r -q "${bundle}.zip" "${bundle}" -x "${EXCLUDES[@]}"
+            echo "Created ${bundle}.zip:"
+            ls -lh "${bundle}.zip"
+          }
+
+          build_bundle "${MKP_ZIP_NAME}" "${MKP_REPOS}"
+          build_bundle "${NEU_ZIP_NAME}" "${NEU_REPOS}"
+
+      - name: Upload ${{ env.MKP_ZIP_NAME }}.zip artifact
+        id: upload-mkp
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.MKP_ZIP_NAME }}
+          path: ${{ env.MKP_ZIP_NAME }}.zip
+          if-no-files-found: error
+
+      - name: Upload ${{ env.NEU_ZIP_NAME }}.zip artifact
+        id: upload-neu
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.NEU_ZIP_NAME }}
+          path: ${{ env.NEU_ZIP_NAME }}.zip
+          if-no-files-found: error
+
+      - name: Publish download links to summary
+        env:
+          MKP_URL: ${{ steps.upload-mkp.outputs.artifact-url }}
+          NEU_URL: ${{ steps.upload-neu.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## SAST Repository ZIP Artifacts"
+            echo ""
+            echo "| Bundle | Download |"
+            echo "| ------ | -------- |"
+            echo "| \`${MKP_ZIP_NAME}.zip\` | [Download ${MKP_ZIP_NAME}](${MKP_URL}) |"
+            echo "| \`${NEU_ZIP_NAME}.zip\` | [Download ${NEU_ZIP_NAME}](${NEU_URL}) |"
+            echo ""
+            echo "> Links require sign-in and expire per the repository's default artifact retention policy."
+          } >> "${GITHUB_STEP_SUMMARY}"

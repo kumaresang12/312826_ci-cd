@@ -1,0 +1,472 @@
+# =============================================================================
+# Workflow: Batch Build and Deploy by Product
+# =============================================================================
+# This workflow orchestrates bulk build-and-deploy operations for multiple
+# applications grouped by product. Users select which product groups to deploy
+# and the workflow triggers builds and deployments for all applications in
+# those groups.
+#
+# Products:
+# - canvas: Canvas platform (backend, web, OPA, collab)
+# - integration-hub: Integration Hub and agents
+# - marketplace: Marketplace UI and API
+# - tools: Tools API and MCPs
+# - control-tower: Control Tower and Control Plane API
+# - enterprise-memory: Enterprise Memory services
+# - ump: Unified Marketing Platform
+#
+# Version format: v1.0.0-YYYYMMDD-HHMMSS
+# =============================================================================
+
+name: Batch Build and Deploy
+run-name: Daily Batch Build and Deploy [${{ inputs.ref }} / ${{ inputs.environment }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Git branch/ref to build from (applied to all repos)'
+        required: true
+        type: string
+        default: 'dev'
+
+      environment:
+        description: 'Target environment'
+        required: true
+        type: string
+        default: 'devops18'
+
+      # Product group toggles
+      deploy-canvas:
+        description: 'Deploy Canvas (backend, web, opa, collab)'
+        required: true
+        type: boolean
+        default: false
+
+      deploy-integration-hub:
+        description: 'Deploy Integration Hub (hub, agents)'
+        required: true
+        type: boolean
+        default: false
+
+      deploy-marketplace:
+        description: 'Deploy Marketplace (UI, API)'
+        required: true
+        type: boolean
+        default: false
+
+      deploy-tools:
+        description: 'Deploy Tools (API, MCPs)'
+        required: true
+        type: boolean
+        default: false
+
+      deploy-control-tower:
+        description: 'Deploy Control Tower (tower, control-plane-api)'
+        required: true
+        type: boolean
+        default: false
+
+      deploy-enterprise-memory:
+        description: 'Deploy Enterprise Memory'
+        required: true
+        type: boolean
+        default: false
+
+      deploy-ump:
+        description: 'Deploy UMP (api, canvas-backend, canvas-web, enterprise-memory)'
+        required: true
+        type: boolean
+        default: false
+
+      skip-build:
+        description: 'Skip build (use existing artifacts)'
+        required: false
+        type: boolean
+        default: false
+
+      dry-run:
+        description: 'Dry run (preview only, no actual deployment)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: write
+  actions: write
+
+env:
+  GITHUB_ORG: Accenture-NEU
+
+jobs:
+  # ============================================
+  # JOB: SETUP - Generate version and validate
+  # ============================================
+  setup:
+    name: Setup
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      timestamp: ${{ steps.version.outputs.timestamp }}
+      # Application lists for each product (JSON arrays)
+      canvas-apps: ${{ steps.apps.outputs.canvas }}
+      integration-hub-apps: ${{ steps.apps.outputs.integration-hub }}
+      marketplace-apps: ${{ steps.apps.outputs.marketplace }}
+      tools-apps: ${{ steps.apps.outputs.tools }}
+      control-tower-apps: ${{ steps.apps.outputs.control-tower }}
+      enterprise-memory-apps: ${{ steps.apps.outputs.enterprise-memory }}
+      ump-apps: ${{ steps.apps.outputs.ump }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Validate environment
+        run: |
+          echo "Environment: ${{ inputs.environment }}"
+          echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
+          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
+          
+          if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
+            echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.environment }}'"
+            exit 1
+          fi
+          echo "✅ Environment validated"
+
+      - name: Generate version
+        id: version
+        run: |
+          # Generate date-based version: v1.0.0-YYYYMMDD-HHMMSS
+          TIMESTAMP=$(date -u +"%Y%m%d-%H%M%S")
+          VERSION="v1.0.0-${TIMESTAMP}"
+          
+          echo "timestamp=$TIMESTAMP" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Generated version: $VERSION"
+
+      - name: Define application groups
+        id: apps
+        run: |
+          # Define applications for each product group
+          # These match the folders in deployments/applications/
+          
+          # Canvas: Core platform UI and backend
+          CANVAS='["canvas-backend", "canvas-web", "canvas-opa", "canvas-collab"]'
+          
+          # Integration Hub: Orchestration and agents
+          INTEGRATION_HUB='["integration-hub", "ih-agents-code-builder", "ih-agents-code-deployer", "ih-agents-multiagent"]'
+          
+          # Marketplace: UI and API
+          MARKETPLACE='["marketplace-ui", "mkp-api", "databasemcp", "milvus-mcp", "objectstoremcp", "scm-mcp", "secretstore-mcp", "neumpmcp"]]'
+          
+          # Tools: Tools API and various MCPs
+          TOOLS='["tools-api", "tools-mcp"]'
+          
+          # Control Tower: Event routing and control plane
+          CONTROL_TOWER='["control-tower", "control-plane-api"]'
+          
+          # Enterprise Memory: RAG/vector services
+          ENTERPRISE_MEMORY='["enterprise-memory", "canvas-em-backend", "canvas-em-web"]'
+          
+          # UMP: Unified Marketing Platform
+          UMP='["ump-api", "ump-canvas-backend", "ump-canvas-web", "ump-enterprise-memory"]'
+          
+          echo "canvas=$CANVAS" >> $GITHUB_OUTPUT
+          echo "integration-hub=$INTEGRATION_HUB" >> $GITHUB_OUTPUT
+          echo "marketplace=$MARKETPLACE" >> $GITHUB_OUTPUT
+          echo "tools=$TOOLS" >> $GITHUB_OUTPUT
+          echo "control-tower=$CONTROL_TOWER" >> $GITHUB_OUTPUT
+          echo "enterprise-memory=$ENTERPRISE_MEMORY" >> $GITHUB_OUTPUT
+          echo "ump=$UMP" >> $GITHUB_OUTPUT
+
+      - name: Summary - Selected Products
+        run: |
+          echo "## 📦 Batch Build and Deploy" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | \`${{ steps.version.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Selected Products" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Product | Deploy |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Canvas | ${{ inputs.deploy-canvas && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Integration Hub | ${{ inputs.deploy-integration-hub && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Marketplace | ${{ inputs.deploy-marketplace && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Tools | ${{ inputs.deploy-tools && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Control Tower | ${{ inputs.deploy-control-tower && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Enterprise Memory | ${{ inputs.deploy-enterprise-memory && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| UMP | ${{ inputs.deploy-ump && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # CANVAS PRODUCT
+  # ============================================
+  canvas:
+    name: Canvas
+    needs: setup
+    if: inputs.deploy-canvas == true
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.canvas-apps) }}
+    uses: ./.github/workflows/build-and-deploy.yml
+    with:
+      application: ${{ matrix.application }}
+      ref: ${{ inputs.ref }}
+      environment: ${{ inputs.environment }}
+      version-override: ${{ needs.setup.outputs.version }}
+      skip-build: ${{ inputs.skip-build }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
+  # INTEGRATION HUB PRODUCT
+  # ============================================
+  integration-hub:
+    name: Integration Hub
+    needs: setup
+    if: inputs.deploy-integration-hub == true
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.integration-hub-apps) }}
+    uses: ./.github/workflows/build-and-deploy.yml
+    with:
+      application: ${{ matrix.application }}
+      ref: ${{ inputs.ref }}
+      environment: ${{ inputs.environment }}
+      version-override: ${{ needs.setup.outputs.version }}
+      skip-build: ${{ inputs.skip-build }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
+  # MARKETPLACE PRODUCT
+  # ============================================
+  marketplace:
+    name: Marketplace
+    needs: setup
+    if: inputs.deploy-marketplace == true
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.marketplace-apps) }}
+    uses: ./.github/workflows/build-and-deploy.yml
+    with:
+      application: ${{ matrix.application }}
+      ref: ${{ inputs.ref }}
+      environment: ${{ inputs.environment }}
+      version-override: ${{ needs.setup.outputs.version }}
+      skip-build: ${{ inputs.skip-build }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
+  # TOOLS PRODUCT
+  # ============================================
+  tools:
+    name: Tools
+    needs: setup
+    if: inputs.deploy-tools == true
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.tools-apps) }}
+    uses: ./.github/workflows/build-and-deploy.yml
+    with:
+      application: ${{ matrix.application }}
+      ref: ${{ inputs.ref }}
+      environment: ${{ inputs.environment }}
+      version-override: ${{ needs.setup.outputs.version }}
+      skip-build: ${{ inputs.skip-build }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
+  # CONTROL TOWER PRODUCT
+  # ============================================
+  control-tower:
+    name: Control Tower
+    needs: setup
+    if: inputs.deploy-control-tower == true
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.control-tower-apps) }}
+    uses: ./.github/workflows/build-and-deploy.yml
+    with:
+      application: ${{ matrix.application }}
+      ref: ${{ inputs.ref }}
+      environment: ${{ inputs.environment }}
+      version-override: ${{ needs.setup.outputs.version }}
+      skip-build: ${{ inputs.skip-build }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
+  # ENTERPRISE MEMORY PRODUCT
+  # ============================================
+  enterprise-memory:
+    name: Enterprise Memory
+    needs: setup
+    if: inputs.deploy-enterprise-memory == true
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.enterprise-memory-apps) }}
+    uses: ./.github/workflows/build-and-deploy.yml
+    with:
+      application: ${{ matrix.application }}
+      ref: ${{ inputs.ref }}
+      environment: ${{ inputs.environment }}
+      version-override: ${{ needs.setup.outputs.version }}
+      skip-build: ${{ inputs.skip-build }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
+  # UMP PRODUCT
+  # ============================================
+  ump:
+    name: UMP
+    needs: setup
+    if: inputs.deploy-ump == true
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.ump-apps) }}
+    uses: ./.github/workflows/build-and-deploy.yml
+    with:
+      application: ${{ matrix.application }}
+      ref: ${{ inputs.ref }}
+      environment: ${{ inputs.environment }}
+      version-override: ${{ needs.setup.outputs.version }}
+      skip-build: ${{ inputs.skip-build }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  # ============================================
+  # SUMMARY JOB
+  # ============================================
+  summary:
+    name: Batch Summary
+    runs-on: ubuntu-latest
+    needs:
+      - setup
+      - canvas
+      - integration-hub
+      - marketplace
+      - tools
+      - control-tower
+      - enterprise-memory
+      - ump
+    if: always()
+
+    steps:
+      - name: Generate batch summary
+        run: |
+          echo "## 📊 Batch Deployment Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | \`${{ needs.setup.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Product Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Product | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|--------|" >> $GITHUB_STEP_SUMMARY
+          
+          # Canvas
+          if [ "${{ inputs.deploy-canvas }}" == "true" ]; then
+            case "${{ needs.canvas.result }}" in
+              success) echo "| Canvas | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+              failure) echo "| Canvas | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+              *) echo "| Canvas | ⚪ ${{ needs.canvas.result }} |" >> $GITHUB_STEP_SUMMARY ;;
+            esac
+          else
+            echo "| Canvas | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          # Integration Hub
+          if [ "${{ inputs.deploy-integration-hub }}" == "true" ]; then
+            case "${{ needs.integration-hub.result }}" in
+              success) echo "| Integration Hub | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+              failure) echo "| Integration Hub | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+              *) echo "| Integration Hub | ⚪ ${{ needs.integration-hub.result }} |" >> $GITHUB_STEP_SUMMARY ;;
+            esac
+          else
+            echo "| Integration Hub | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          # Marketplace
+          if [ "${{ inputs.deploy-marketplace }}" == "true" ]; then
+            case "${{ needs.marketplace.result }}" in
+              success) echo "| Marketplace | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+              failure) echo "| Marketplace | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+              *) echo "| Marketplace | ⚪ ${{ needs.marketplace.result }} |" >> $GITHUB_STEP_SUMMARY ;;
+            esac
+          else
+            echo "| Marketplace | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          # Tools
+          if [ "${{ inputs.deploy-tools }}" == "true" ]; then
+            case "${{ needs.tools.result }}" in
+              success) echo "| Tools | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+              failure) echo "| Tools | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+              *) echo "| Tools | ⚪ ${{ needs.tools.result }} |" >> $GITHUB_STEP_SUMMARY ;;
+            esac
+          else
+            echo "| Tools | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          # Control Tower
+          if [ "${{ inputs.deploy-control-tower }}" == "true" ]; then
+            case "${{ needs.control-tower.result }}" in
+              success) echo "| Control Tower | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+              failure) echo "| Control Tower | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+              *) echo "| Control Tower | ⚪ ${{ needs.control-tower.result }} |" >> $GITHUB_STEP_SUMMARY ;;
+            esac
+          else
+            echo "| Control Tower | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          # Enterprise Memory
+          if [ "${{ inputs.deploy-enterprise-memory }}" == "true" ]; then
+            case "${{ needs.enterprise-memory.result }}" in
+              success) echo "| Enterprise Memory | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+              failure) echo "| Enterprise Memory | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+              *) echo "| Enterprise Memory | ⚪ ${{ needs.enterprise-memory.result }} |" >> $GITHUB_STEP_SUMMARY ;;
+            esac
+          else
+            echo "| Enterprise Memory | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          # UMP
+          if [ "${{ inputs.deploy-ump }}" == "true" ]; then
+            case "${{ needs.ump.result }}" in
+              success) echo "| UMP | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+              failure) echo "| UMP | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+              *) echo "| UMP | ⚪ ${{ needs.ump.result }} |" >> $GITHUB_STEP_SUMMARY ;;
+            esac
+          else
+            echo "| UMP | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "---" >> $GITHUB_STEP_SUMMARY
+          echo "_Batch deployment completed at $(date -u +"%Y-%m-%d %H:%M:%S UTC")_" >> $GITHUB_STEP_SUMMARY

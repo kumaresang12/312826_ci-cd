@@ -124,7 +124,8 @@ $environments = @(
     @{ Name = "sbeng42"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "sbeng50"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "taksbx01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
-    @{ Name = "tlntsbx01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "tltsbx01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
+    @{ Name = "rtrsbx01"; AwsAccountId = "787673060237";  AwsRegion = "us-east-1"; EnvironmentType = "sandbox" }
     @{ Name = "adobe"; AwsAccountId = "557629718895";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "umpdemo"; AwsAccountId = "219024422597";  AwsRegion = "us-east-1"; EnvironmentType = "development" }
     @{ Name = "oracle"; AwsAccountId = "965859022872";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
@@ -132,6 +133,7 @@ $environments = @(
     @{ Name = "pega"; AwsAccountId = "719152986677";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "myisp"; AwsAccountId = "659916668623";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
     @{ Name = "adgp"; AwsAccountId = "341796273831";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
+    @{ Name = "banking"; AwsAccountId = "197180824431";  AwsRegion = "us-east-1"; EnvironmentType = "production" }
 )
 
 # -----------------------------------------------------------------------------

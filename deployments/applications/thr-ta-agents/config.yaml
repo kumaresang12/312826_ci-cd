@@ -1,0 +1,42 @@
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: thr-ta-agents
+  team: reinvention-ai
+  description: Talent Acquisition Agents - LangGraph agent service for the TA platform
+
+namespace: talent-acquisition
+
+source:
+  repository: Accenture-NEU/312826_talent-aquisition
+  path: "thr-ta-agents"
+  buildWorkflow: build-agents.yml
+
+image:
+  repository: reinvention-ai/thr-ta-agents
+
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: thr-ta-agents
+
+health:
+  endpoint: /health
+  port: 8001
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+dependencies:
+  - thr-ta-api

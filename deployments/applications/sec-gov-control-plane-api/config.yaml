@@ -8,7 +8,7 @@ apiVersion: riai.accenture.com/v1
 kind: ApplicationConfig
 
 metadata:
-  name: control-plane-api
+  name: sec-gov-control-plane-api
   team: sre-devops
   description: Security & Governance Control Plane API for policy management, audit events, and evidence packs
 
