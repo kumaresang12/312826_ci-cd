@@ -1,0 +1,4 @@
+# Production Environment Configuration
+env:
+  ENVIRONMENT: prod
+  LOG_LEVEL: WARN

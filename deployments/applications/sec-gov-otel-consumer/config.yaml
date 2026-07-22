@@ -1,0 +1,46 @@
+# Application Deployment Configuration
+# =====================================
+# OTEL Consumer - AWS Distro for OpenTelemetry Collector
+# Config-baked ADOT image that ships telemetry to Kafka and CloudWatch.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: sec-gov-otel-consumer
+  team: sre-devops
+  description: OTEL Consumer - ADOT Collector for Security & Governance Control Plane
+
+namespace: otel-consumer
+
+source:
+  repository: Accenture-NEU/312826_sre-sec-and-gov-control-plane-consumer
+  path: otel
+  buildWorkflow: build-otel-consumer.yml
+
+image:
+  repository: sre-devops/otel-consumer
+
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: otel-consumer
+
+health:
+  endpoint: /health
+  port: 13133
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 2
+
+dependencies: []

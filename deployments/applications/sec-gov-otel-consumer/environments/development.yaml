@@ -1,0 +1,4 @@
+# Development Environment Configuration
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG

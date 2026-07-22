@@ -1,0 +1,4 @@
+# Performance/Staging Environment Configuration
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: INFO
