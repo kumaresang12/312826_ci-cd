@@ -1,0 +1,8 @@
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environments (devops11, devops15, etc.).
+# OPA server in these environments polls the bundle from the target S3 bucket.
+
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: DEBUG
