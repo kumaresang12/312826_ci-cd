@@ -1,0 +1,42 @@
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: audit-consumer-to-decision-audit-events
+  team: sre-devops
+  description: Audit Consumer - Decision Audit Events for Security & Governance Control Plane
+
+namespace: decision-audit-events
+
+source:
+  repository: Accenture-NEU/312826_sre-sec-and-gov-control-plane-consumer
+  path: audit/audit-consumer-to-decision-audit-events
+  buildWorkflow: build-decision-audit-consumer.yml
+
+image:
+  repository: sre-devops/audit-consumer-to-decision-audit-events
+
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: audit-consumer-to-decision-audit-events
+
+health:
+  endpoint: /health
+  port: 8080
+  timeout: 30s
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+scaling:
+  minReplicas: 1
+  maxReplicas: 3
+
+dependencies:
+  - audit-consumer-domain-event-router

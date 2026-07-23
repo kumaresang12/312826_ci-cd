@@ -1,0 +1,3 @@
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: INFO
