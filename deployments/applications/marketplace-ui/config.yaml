@@ -19,7 +19,7 @@ namespace: marketplace
 source:
   repository: Accenture-NEU/312826_mkp-ui
   path: source
-  buildWorkflow: build-marketplace-ui.yml
+  buildWorkflow: ci-cd.yml
 
 # Docker image configuration
 image:

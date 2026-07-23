@@ -78,6 +78,18 @@ on:
         type: boolean
         default: false
 
+      deploy-talent-acquisition:
+        description: 'Deploy Talent Acquisition'
+        required: true
+        type: boolean
+        default: false
+
+      deploy-construct:
+        description: 'Deploy Construct'
+        required: true
+        type: boolean
+        default: false
+
       dry-run:
         description: 'Dry run (preview only)'
         required: false
@@ -110,6 +122,8 @@ jobs:
       control-tower-apps:     ${{ steps.apps.outputs.control-tower }}
       enterprise-memory-apps: ${{ steps.apps.outputs.enterprise-memory }}
       ump-apps:               ${{ steps.apps.outputs.ump }}
+      talent-acquisition-apps: ${{ steps.apps.outputs.talent-acquisition }}
+      construct-apps:         ${{ steps.apps.outputs.construct }}
 
     steps:
       - uses: actions/checkout@v6
@@ -133,13 +147,15 @@ jobs:
       - name: Define application groups
         id: apps
         run: |
-          echo 'canvas=["canvas-backend","canvas-web","canvas-opa","canvas-collab"]'                                                                       >> $GITHUB_OUTPUT
+          echo 'canvas=["canvas-backend","canvas-web","canvas-opa","canvas-collab","notification-service"]'                                                                       >> $GITHUB_OUTPUT
           echo 'integration-hub=["integration-hub","ih-agents-code-builder","ih-agents-code-deployer","ih-agents-multiagent"]'                             >> $GITHUB_OUTPUT
-          echo 'marketplace=["marketplace-ui","mkp-api","databasemcp","milvus-mcp","objectstoremcp","scm-mcp","secretstore-mcp","neumpmcp"]'               >> $GITHUB_OUTPUT
+          echo 'marketplace=["a2avalidator","code-structure","compliance-generation","marketplace-ui","mkp-api","databasemcp","milvus-mcp","objectstoremcp","scm-mcp","secretstore-mcp","neumpmcp","superadmin-api","superadmin-ui","sec-gov-control-plane-api","guardrails-service","helmgenerator-agent","imagegenerator-agent","lang-translation-agent","security-agent","responsible-ai","runagent","microsite"]' >> $GITHUB_OUTPUT
           echo 'tools=["tools-api","tools-mcp"]'                                                                                                           >> $GITHUB_OUTPUT
-          echo 'control-tower=["control-tower","control-plane-api"]'                                                                                       >> $GITHUB_OUTPUT
+          echo 'control-tower=["control-tower"]'                                                                                                           >> $GITHUB_OUTPUT
           echo 'enterprise-memory=["enterprise-memory","canvas-em-backend","canvas-em-web"]'                                                               >> $GITHUB_OUTPUT
           echo 'ump=["ump-api","ump-canvas-backend","ump-canvas-web","ump-enterprise-memory"]'                                                             >> $GITHUB_OUTPUT
+          echo 'talent-acquisition=["thr-ta-agents","thr-ta-api","thr-ta-mcp","thr-ta-ui"]'                                                                >> $GITHUB_OUTPUT
+          echo 'construct=["construct-asl"]'                                                                                                               >> $GITHUB_OUTPUT
 
       - name: Summary
         run: |
@@ -162,6 +178,8 @@ jobs:
           echo "| Control Tower | ${{ inputs.deploy-control-tower && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Enterprise Memory | ${{ inputs.deploy-enterprise-memory && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| UMP | ${{ inputs.deploy-ump && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Talent Acquisition | ${{ inputs.deploy-talent-acquisition && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Construct | ${{ inputs.deploy-construct && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
   # BUILD JOBS
@@ -546,6 +564,110 @@ jobs:
             }
             core.setFailed('Timeout');
 
+  build-talent-acquisition:
+    name: "Build Talent Acquisition / ${{ matrix.application }}"
+    needs: setup
+    if: inputs.deploy-talent-acquisition == true && inputs.skip-build == false
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.talent-acquisition-apps) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
+
+  build-construct:
+    name: "Build Construct / ${{ matrix.application }}"
+    needs: setup
+    if: inputs.deploy-construct == true && inputs.skip-build == false
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.construct-apps) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
+
   # ============================================
   # DEPLOY JOBS
   # One per product group. Each waits for its
@@ -700,6 +822,48 @@ jobs:
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
+  deploy-talent-acquisition:
+    name: Deploy Talent Acquisition
+    needs: [setup, build-talent-acquisition]
+    if: |
+      always() &&
+      inputs.deploy-talent-acquisition == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-talent-acquisition.result == 'success' || needs.build-talent-acquisition.result == 'skipped')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.talent-acquisition-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-construct:
+    name: Deploy Construct
+    needs: [setup, build-construct]
+    if: |
+      always() &&
+      inputs.deploy-construct == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-construct.result == 'success' || needs.build-construct.result == 'skipped')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.construct-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
   # ============================================
   # JOB: SUMMARY
   # ============================================
@@ -715,6 +879,8 @@ jobs:
       - build-control-tower
       - build-enterprise-memory
       - build-ump
+      - build-talent-acquisition
+      - build-construct
       - deploy-canvas
       - deploy-integration-hub
       - deploy-marketplace
@@ -722,6 +888,8 @@ jobs:
       - deploy-control-tower
       - deploy-enterprise-memory
       - deploy-ump
+      - deploy-talent-acquisition
+      - deploy-construct
     if: always()
 
     steps:
@@ -756,6 +924,8 @@ jobs:
           echo "| Control Tower | $(status_icon '${{ needs.build-control-tower.result }}') | $(status_icon '${{ needs.deploy-control-tower.result }}') |" >> $GITHUB_STEP_SUMMARY
           echo "| Enterprise Memory | $(status_icon '${{ needs.build-enterprise-memory.result }}') | $(status_icon '${{ needs.deploy-enterprise-memory.result }}') |" >> $GITHUB_STEP_SUMMARY
           echo "| UMP | $(status_icon '${{ needs.build-ump.result }}') | $(status_icon '${{ needs.deploy-ump.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Talent Acquisition | $(status_icon '${{ needs.build-talent-acquisition.result }}') | $(status_icon '${{ needs.deploy-talent-acquisition.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Construct | $(status_icon '${{ needs.build-construct.result }}') | $(status_icon '${{ needs.deploy-construct.result }}') |" >> $GITHUB_STEP_SUMMARY
 
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "_Completed at $(date -u +"%Y-%m-%d %H:%M:%S UTC")_" >> $GITHUB_STEP_SUMMARY
