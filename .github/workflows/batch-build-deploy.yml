@@ -1,31 +1,26 @@
 # =============================================================================
-# Workflow: Batch Build and Deploy by Product
+# Workflow: Batch Build and Deploy
 # =============================================================================
-# This workflow orchestrates bulk build-and-deploy operations for multiple
-# applications grouped by product. Users select which product groups to deploy
-# and the workflow triggers builds and deployments for all applications in
-# those groups.
+# Build-once deploy-many approach using version auto-{branch}-latest.
 #
-# Products:
-# - canvas: Canvas platform (backend, web, OPA, collab)
-# - integration-hub: Integration Hub and agents
-# - marketplace: Marketplace UI and API
-# - tools: Tools API and MCPs
-# - control-tower: Control Tower and Control Plane API
-# - enterprise-memory: Enterprise Memory services
-# - ump: Unified Marketing Platform
+# Phase 1 – Build (parallel per product group, skipped when skip-build=true):
+#   Each matrix job reads the app's config.yaml, triggers the build workflow
+#   in the source repo with version-override=auto-{branch}-latest, and waits.
 #
-# Version format: v1.0.0-YYYYMMDD-HHMMSS
+# Phase 2 – Deploy (single job, EKS IP whitelisted only once):
+#   Downloads all S3 artifacts, promotes ECR images to the target account,
+#   then loops over every selected application and deploys it.
+#   Deployment types kustomize, helm, and ecs are handled inline.
 # =============================================================================
 
 name: Batch Build and Deploy
-run-name: Daily Batch Build and Deploy [${{ inputs.ref }} / ${{ inputs.environment }}]"
+run-name: "Batch Build and Deploy [${{ inputs.ref }} → ${{ inputs.environment }}]"
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git branch/ref to build from (applied to all repos)'
+        description: 'Git branch to build from (applied to all repos)'
         required: true
         type: string
         default: 'dev'
@@ -36,7 +31,12 @@ on:
         type: string
         default: 'devops18'
 
-      # Product group toggles
+      skip-build:
+        description: 'Skip build — deploy existing auto-{branch}-latest artifacts'
+        required: false
+        type: boolean
+        default: false
+
       deploy-canvas:
         description: 'Deploy Canvas (backend, web, opa, collab)'
         required: true
@@ -50,7 +50,7 @@ on:
         default: false
 
       deploy-marketplace:
-        description: 'Deploy Marketplace (UI, API)'
+        description: 'Deploy Marketplace (UI, API, MCPs)'
         required: true
         type: boolean
         default: false
@@ -79,12 +79,6 @@ on:
         type: boolean
         default: false
 
-      skip-build:
-        description: 'Skip build (use existing artifacts)'
-        required: false
-        type: boolean
-        default: false
-
       dry-run:
         description: 'Dry run (preview only, no actual deployment)'
         required: false
@@ -98,103 +92,89 @@ permissions:
 
 env:
   GITHUB_ORG: Accenture-NEU
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
 
 jobs:
   # ============================================
-  # JOB: SETUP - Generate version and validate
+  # JOB: SETUP
   # ============================================
   setup:
     name: Setup
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      timestamp: ${{ steps.version.outputs.timestamp }}
-      # Application lists for each product (JSON arrays)
-      canvas-apps: ${{ steps.apps.outputs.canvas }}
-      integration-hub-apps: ${{ steps.apps.outputs.integration-hub }}
-      marketplace-apps: ${{ steps.apps.outputs.marketplace }}
-      tools-apps: ${{ steps.apps.outputs.tools }}
-      control-tower-apps: ${{ steps.apps.outputs.control-tower }}
+      version:                ${{ steps.version.outputs.version }}
+      canvas-apps:            ${{ steps.apps.outputs.canvas }}
+      integration-hub-apps:   ${{ steps.apps.outputs.integration-hub }}
+      marketplace-apps:       ${{ steps.apps.outputs.marketplace }}
+      tools-apps:             ${{ steps.apps.outputs.tools }}
+      control-tower-apps:     ${{ steps.apps.outputs.control-tower }}
       enterprise-memory-apps: ${{ steps.apps.outputs.enterprise-memory }}
-      ump-apps: ${{ steps.apps.outputs.ump }}
+      ump-apps:               ${{ steps.apps.outputs.ump }}
+      all-deploy-apps:        ${{ steps.apps.outputs.all-deploy-apps }}
 
     steps:
       - uses: actions/checkout@v6
 
       - name: Validate environment
         run: |
-          echo "Environment: ${{ inputs.environment }}"
-          echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
-          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
-          
           if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
             echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.environment }}'"
             exit 1
           fi
-          echo "✅ Environment validated"
+          echo "✅ Environment: ${{ inputs.environment }} (account: ${{ vars.AWS_ACCOUNT_ID }})"
 
-      - name: Generate version
+      - name: Compute version
         id: version
         run: |
-          # Generate date-based version: v1.0.0-YYYYMMDD-HHMMSS
-          TIMESTAMP=$(date -u +"%Y%m%d-%H%M%S")
-          VERSION="v1.0.0-${TIMESTAMP}"
-          
-          echo "timestamp=$TIMESTAMP" >> $GITHUB_OUTPUT
+          BRANCH=$(echo "${{ inputs.ref }}" | sed 's|[^a-zA-Z0-9._-]|-|g' | tr '[:upper:]' '[:lower:]')
+          VERSION="auto-${BRANCH}-latest"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Generated version: $VERSION"
+          echo "Version: $VERSION"
 
       - name: Define application groups
         id: apps
         run: |
-          # Define applications for each product group
-          # These match the folders in deployments/applications/
-          
-          # Canvas: Core platform UI and backend
-          CANVAS='["canvas-backend", "canvas-web", "canvas-opa", "canvas-collab"]'
-          
-          # Integration Hub: Orchestration and agents
-          INTEGRATION_HUB='["integration-hub", "ih-agents-code-builder", "ih-agents-code-deployer", "ih-agents-multiagent"]'
-          
-          # Marketplace: UI and API
-          MARKETPLACE='["marketplace-ui", "mkp-api", "databasemcp", "milvus-mcp", "objectstoremcp", "scm-mcp", "secretstore-mcp", "neumpmcp"]]'
-          
-          # Tools: Tools API and various MCPs
-          TOOLS='["tools-api", "tools-mcp"]'
-          
-          # Control Tower: Event routing and control plane
-          CONTROL_TOWER='["control-tower", "control-plane-api"]'
-          
-          # Enterprise Memory: RAG/vector services
-          ENTERPRISE_MEMORY='["enterprise-memory", "canvas-em-backend", "canvas-em-web"]'
-          
-          # UMP: Unified Marketing Platform
-          UMP='["ump-api", "ump-canvas-backend", "ump-canvas-web", "ump-enterprise-memory"]'
-          
-          echo "canvas=$CANVAS" >> $GITHUB_OUTPUT
-          echo "integration-hub=$INTEGRATION_HUB" >> $GITHUB_OUTPUT
-          echo "marketplace=$MARKETPLACE" >> $GITHUB_OUTPUT
-          echo "tools=$TOOLS" >> $GITHUB_OUTPUT
-          echo "control-tower=$CONTROL_TOWER" >> $GITHUB_OUTPUT
-          echo "enterprise-memory=$ENTERPRISE_MEMORY" >> $GITHUB_OUTPUT
-          echo "ump=$UMP" >> $GITHUB_OUTPUT
+          CANVAS='["canvas-backend","canvas-web","canvas-opa","canvas-collab"]'
+          INTEGRATION_HUB='["integration-hub","ih-agents-code-builder","ih-agents-code-deployer","ih-agents-multiagent"]'
+          MARKETPLACE='["marketplace-ui","mkp-api","databasemcp","milvus-mcp","objectstoremcp","scm-mcp","secretstore-mcp","neumpmcp"]'
+          TOOLS='["tools-api","tools-mcp"]'
+          CONTROL_TOWER='["control-tower","control-plane-api"]'
+          ENTERPRISE_MEMORY='["enterprise-memory","canvas-em-backend","canvas-em-web"]'
+          UMP='["ump-api","ump-canvas-backend","ump-canvas-web","ump-enterprise-memory"]'
 
-      - name: Summary - Selected Products
+          echo "canvas=$CANVAS"                        >> $GITHUB_OUTPUT
+          echo "integration-hub=$INTEGRATION_HUB"     >> $GITHUB_OUTPUT
+          echo "marketplace=$MARKETPLACE"              >> $GITHUB_OUTPUT
+          echo "tools=$TOOLS"                          >> $GITHUB_OUTPUT
+          echo "control-tower=$CONTROL_TOWER"          >> $GITHUB_OUTPUT
+          echo "enterprise-memory=$ENTERPRISE_MEMORY"  >> $GITHUB_OUTPUT
+          echo "ump=$UMP"                              >> $GITHUB_OUTPUT
+
+          ALL='[]'
+          [ "${{ inputs.deploy-canvas }}"            = "true" ] && ALL=$(echo "$ALL" | jq -c ". + $CANVAS")
+          [ "${{ inputs.deploy-integration-hub }}"   = "true" ] && ALL=$(echo "$ALL" | jq -c ". + $INTEGRATION_HUB")
+          [ "${{ inputs.deploy-marketplace }}"       = "true" ] && ALL=$(echo "$ALL" | jq -c ". + $MARKETPLACE")
+          [ "${{ inputs.deploy-tools }}"             = "true" ] && ALL=$(echo "$ALL" | jq -c ". + $TOOLS")
+          [ "${{ inputs.deploy-control-tower }}"     = "true" ] && ALL=$(echo "$ALL" | jq -c ". + $CONTROL_TOWER")
+          [ "${{ inputs.deploy-enterprise-memory }}" = "true" ] && ALL=$(echo "$ALL" | jq -c ". + $ENTERPRISE_MEMORY")
+          [ "${{ inputs.deploy-ump }}"               = "true" ] && ALL=$(echo "$ALL" | jq -c ". + $UMP")
+          echo "all-deploy-apps=$ALL" >> $GITHUB_OUTPUT
+
+      - name: Summary
         run: |
-          echo "## 📦 Batch Build and Deploy" >> $GITHUB_STEP_SUMMARY
+          echo "## Batch Build and Deploy" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ steps.version.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Skip Build | ${{ inputs.skip-build }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Selected Products" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Product | Deploy |" >> $GITHUB_STEP_SUMMARY
-          echo "|---------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Product | Selected |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|----------|" >> $GITHUB_STEP_SUMMARY
           echo "| Canvas | ${{ inputs.deploy-canvas && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Integration Hub | ${{ inputs.deploy-integration-hub && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Marketplace | ${{ inputs.deploy-marketplace && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
@@ -204,269 +184,1165 @@ jobs:
           echo "| UMP | ${{ inputs.deploy-ump && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
-  # CANVAS PRODUCT
+  # BUILD JOBS — one per product group
+  # Each matrix item triggers the build workflow
+  # in the application's own source repository.
   # ============================================
-  canvas:
-    name: Canvas
+
+  build-canvas:
+    name: "Build Canvas / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-canvas == true
+    if: inputs.deploy-canvas == true && inputs.skip-build == false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.canvas-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
 
-  # ============================================
-  # INTEGRATION HUB PRODUCT
-  # ============================================
-  integration-hub:
-    name: Integration Hub
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          if [ ! -f "$CONFIG" ]; then
+            echo "::error::Config not found: $CONFIG"
+            exit 1
+          fi
+          REPO=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')
+          WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
+          echo "repository=$REPO"        >> $GITHUB_OUTPUT
+          echo "build-workflow=$WORKFLOW" >> $GITHUB_OUTPUT
+
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner       = '${{ env.GITHUB_ORG }}';
+            const repo        = '${{ steps.config.outputs.repository }}';
+            const ref         = '${{ inputs.ref }}';
+            const workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version     = process.env.BUILD_VERSION;
+
+            console.log(`Triggering ${workflow_id} in ${owner}/${repo}@${ref} version=${version}`);
+            const triggerTime = new Date().toISOString();
+
+            try {
+              await github.rest.actions.createWorkflowDispatch({
+                owner, repo, workflow_id, ref,
+                inputs: { 'version-override': version }
+              });
+            } catch (e) {
+              core.setFailed(`Failed to trigger build: ${e.message}`);
+              return;
+            }
+
+            await new Promise(r => setTimeout(r, 5000));
+
+            let foundRun = null;
+            for (let attempt = 0; attempt < 6 && !foundRun; attempt++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id,
+                event: 'workflow_dispatch',
+                per_page: 10,
+                created: `>=${triggerTime.split('T')[0]}`
+              });
+              for (const run of data.workflow_runs) {
+                if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) {
+                  foundRun = run;
+                  break;
+                }
+              }
+              if (!foundRun) {
+                console.log(`Attempt ${attempt + 1}: run not found, retrying...`);
+                await new Promise(r => setTimeout(r, 3000));
+              }
+            }
+
+            if (!foundRun) {
+              core.setFailed('Could not locate the triggered workflow run');
+              return;
+            }
+            console.log(`Run: ${foundRun.html_url}`);
+
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({
+                owner, repo, run_id: foundRun.id
+              });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') {
+                if (run.conclusion === 'success') { console.log('✅ Build succeeded'); return; }
+                core.setFailed(`Build ${run.conclusion}`);
+                return;
+              }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Build timed out after 30 minutes');
+
+  build-integration-hub:
+    name: "Build Integration Hub / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-integration-hub == true
+    if: inputs.deploy-integration-hub == true && inputs.skip-build == false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.integration-hub-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          REPO=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')
+          WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
+          echo "repository=$REPO"        >> $GITHUB_OUTPUT
+          echo "build-workflow=$WORKFLOW" >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION;
+            const triggerTime = new Date().toISOString();
+            try {
+              await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } });
+            } catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) {
+                if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; }
+              }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') {
+                if (run.conclusion === 'success') { console.log('✅ Done'); return; }
+                core.setFailed(`Build ${run.conclusion}`); return;
+              }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # MARKETPLACE PRODUCT
-  # ============================================
-  marketplace:
-    name: Marketplace
+  build-marketplace:
+    name: "Build Marketplace / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-marketplace == true
+    if: inputs.deploy-marketplace == true && inputs.skip-build == false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.marketplace-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          REPO=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')
+          WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
+          echo "repository=$REPO"        >> $GITHUB_OUTPUT
+          echo "build-workflow=$WORKFLOW" >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION;
+            const triggerTime = new Date().toISOString();
+            try {
+              await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } });
+            } catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) {
+                if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; }
+              }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') {
+                if (run.conclusion === 'success') { console.log('✅ Done'); return; }
+                core.setFailed(`Build ${run.conclusion}`); return;
+              }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # TOOLS PRODUCT
-  # ============================================
-  tools:
-    name: Tools
+  build-tools:
+    name: "Build Tools / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-tools == true
+    if: inputs.deploy-tools == true && inputs.skip-build == false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.tools-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          REPO=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')
+          WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
+          echo "repository=$REPO"        >> $GITHUB_OUTPUT
+          echo "build-workflow=$WORKFLOW" >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION;
+            const triggerTime = new Date().toISOString();
+            try {
+              await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } });
+            } catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) {
+                if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; }
+              }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') {
+                if (run.conclusion === 'success') { console.log('✅ Done'); return; }
+                core.setFailed(`Build ${run.conclusion}`); return;
+              }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # CONTROL TOWER PRODUCT
-  # ============================================
-  control-tower:
-    name: Control Tower
+  build-control-tower:
+    name: "Build Control Tower / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-control-tower == true
+    if: inputs.deploy-control-tower == true && inputs.skip-build == false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.control-tower-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          REPO=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')
+          WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
+          echo "repository=$REPO"        >> $GITHUB_OUTPUT
+          echo "build-workflow=$WORKFLOW" >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION;
+            const triggerTime = new Date().toISOString();
+            try {
+              await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } });
+            } catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) {
+                if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; }
+              }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') {
+                if (run.conclusion === 'success') { console.log('✅ Done'); return; }
+                core.setFailed(`Build ${run.conclusion}`); return;
+              }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # ENTERPRISE MEMORY PRODUCT
-  # ============================================
-  enterprise-memory:
-    name: Enterprise Memory
+  build-enterprise-memory:
+    name: "Build Enterprise Memory / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-enterprise-memory == true
+    if: inputs.deploy-enterprise-memory == true && inputs.skip-build == false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.enterprise-memory-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          REPO=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')
+          WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
+          echo "repository=$REPO"        >> $GITHUB_OUTPUT
+          echo "build-workflow=$WORKFLOW" >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION;
+            const triggerTime = new Date().toISOString();
+            try {
+              await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } });
+            } catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) {
+                if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; }
+              }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') {
+                if (run.conclusion === 'success') { console.log('✅ Done'); return; }
+                core.setFailed(`Build ${run.conclusion}`); return;
+              }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # UMP PRODUCT
-  # ============================================
-  ump:
-    name: UMP
+  build-ump:
+    name: "Build UMP / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-ump == true
+    if: inputs.deploy-ump == true && inputs.skip-build == false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.ump-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          REPO=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')
+          WORKFLOW=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")
+          echo "repository=$REPO"        >> $GITHUB_OUTPUT
+          echo "build-workflow=$WORKFLOW" >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION;
+            const triggerTime = new Date().toISOString();
+            try {
+              await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } });
+            } catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) {
+                if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; }
+              }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') {
+                if (run.conclusion === 'success') { console.log('✅ Done'); return; }
+                core.setFailed(`Build ${run.conclusion}`); return;
+              }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
   # ============================================
-  # SUMMARY JOB
+  # JOB: DEPLOY (single job — EKS whitelist once)
+  # ============================================
+  # Flow:
+  #   1. Download all S3 artifacts (manifests + k8s/helm/ecs files)
+  #   2. Promote all ECR images to target account
+  #   3. Setup EKS access ONCE
+  #   4. Deploy all apps sequentially (kustomize / helm / ecs)
+  #   5. Remove EKS whitelist
+  # ============================================
+  deploy:
+    name: Deploy All
+    needs:
+      - setup
+      - build-canvas
+      - build-integration-hub
+      - build-marketplace
+      - build-tools
+      - build-control-tower
+      - build-enterprise-memory
+      - build-ump
+    if: |
+      always() &&
+      needs.setup.result == 'success' &&
+      (needs.build-canvas.result          == 'success' || needs.build-canvas.result          == 'skipped') &&
+      (needs.build-integration-hub.result == 'success' || needs.build-integration-hub.result == 'skipped') &&
+      (needs.build-marketplace.result     == 'success' || needs.build-marketplace.result     == 'skipped') &&
+      (needs.build-tools.result           == 'success' || needs.build-tools.result           == 'skipped') &&
+      (needs.build-control-tower.result   == 'success' || needs.build-control-tower.result   == 'skipped') &&
+      (needs.build-enterprise-memory.result == 'success' || needs.build-enterprise-memory.result == 'skipped') &&
+      (needs.build-ump.result             == 'success' || needs.build-ump.result             == 'skipped')
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # ------------------------------------------------------------------
+      # Install all tooling upfront
+      # ------------------------------------------------------------------
+      - name: Install tools
+        run: |
+          # yq
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+
+          # crane
+          CRANE_VERSION="v0.19.1"
+          CRANE_ARCHIVE="go-containerregistry_Linux_x86_64.tar.gz"
+          curl -fsSLo "${CRANE_ARCHIVE}" "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/${CRANE_ARCHIVE}"
+          curl -fsSLo crane-checksums.txt "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/checksums.txt"
+          grep "  ${CRANE_ARCHIVE}\$" crane-checksums.txt | sha256sum -c -
+          tar -xzf "${CRANE_ARCHIVE}" crane
+          sudo mv crane /usr/local/bin/
+          rm -f "${CRANE_ARCHIVE}" crane-checksums.txt
+
+          # kustomize
+          KUSTOMIZE_VERSION="5.4.1"
+          curl -sLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          tar -xzf "kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          sudo mv kustomize /usr/local/bin/
+          rm -f "kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+
+          # helm
+          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | DESIRED_VERSION="v3.16.0" bash
+
+      # ------------------------------------------------------------------
+      # Phase 1: Download all S3 artifacts
+      # We use the S3-read role here; after this point we switch to other
+      # roles, so everything that needs S3 must be downloaded now.
+      # ------------------------------------------------------------------
+      - name: Configure AWS — S3 read (master account)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Download S3 artifacts for all apps
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          ALL_APPS: ${{ needs.setup.outputs.all-deploy-apps }}
+        run: |
+          mkdir -p artifacts
+
+          while IFS= read -r APP; do
+            echo "--- $APP ---"
+            DEST="artifacts/${APP}"
+            mkdir -p "$DEST"
+            BASE="s3://${{ env.S3_ARTIFACT_BUCKET }}/applications/${APP}/${VERSION}"
+
+            # Manifest is required
+            if ! aws s3 cp "${BASE}/artifact-manifest.json" "$DEST/"; then
+              echo "::error::artifact-manifest.json not found for ${APP} at ${BASE}"
+              exit 1
+            fi
+
+            # Optional deployment files (failure is non-fatal)
+            aws s3 cp "${BASE}/deploy-values.yaml"  "$DEST/" 2>/dev/null || true
+            aws s3 cp "${BASE}/k8s-manifests.tar.gz" "$DEST/" 2>/dev/null || true
+            aws s3 cp "${BASE}/helm-chart.tgz"       "$DEST/" 2>/dev/null || true
+            aws s3 cp "${BASE}/ecs-config.yaml"      "$DEST/" 2>/dev/null || true
+            aws s3 cp --recursive "${BASE}/task-definitions/" "$DEST/task-definitions/" 2>/dev/null || true
+
+            # Extract kustomize manifests if present
+            if [ -f "$DEST/k8s-manifests.tar.gz" ]; then
+              tar -xzf "$DEST/k8s-manifests.tar.gz" -C "$DEST/"
+            fi
+
+            echo "  ✅ artifacts downloaded"
+          done < <(echo "$ALL_APPS" | jq -r '.[]')
+
+      # ------------------------------------------------------------------
+      # Phase 2: Promote all images (crane copy source → target ECR)
+      # Login to both ECRs, then loop over apps and copy.
+      # ------------------------------------------------------------------
+      - name: Configure AWS — ECR read (master/source account)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-ecr-read
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Login to source ECR
+        run: |
+          SOURCE_ECR="${{ vars.AWS_MASTER_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_MASTER_REGION }}.amazonaws.com"
+          aws ecr get-login-password --region ${{ vars.AWS_MASTER_REGION }} | \
+            crane auth login "$SOURCE_ECR" -u AWS --password-stdin
+          echo "✅ Logged in to source ECR: $SOURCE_ECR"
+
+      - name: Configure AWS — ECR push (target account)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to target ECR and promote all images
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          ALL_APPS: ${{ needs.setup.outputs.all-deploy-apps }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          TARGET_ECR="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+          SOURCE_ECR="${{ vars.AWS_MASTER_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_MASTER_REGION }}.amazonaws.com"
+
+          aws ecr get-login-password --region ${{ vars.AWS_REGION }} | \
+            crane auth login "$TARGET_ECR" -u AWS --password-stdin
+          echo "✅ Logged in to target ECR: $TARGET_ECR"
+
+          while IFS= read -r APP; do
+            echo "--- Promoting $APP ---"
+            IMAGE_REPO=$(jq -r '.images[0].repository' "artifacts/${APP}/artifact-manifest.json")
+            SOURCE_IMAGE="${SOURCE_ECR}/${IMAGE_REPO}:${VERSION}"
+            TARGET_IMAGE="${TARGET_ECR}/${IMAGE_REPO}:${VERSION}"
+
+            # Ensure target repository exists
+            aws ecr describe-repositories --repository-names "$IMAGE_REPO" \
+              --region ${{ vars.AWS_REGION }} > /dev/null 2>&1 || \
+              aws ecr create-repository --repository-name "$IMAGE_REPO" \
+                --region ${{ vars.AWS_REGION }} \
+                --image-scanning-configuration scanOnPush=true \
+                --encryption-configuration encryptionType=AES256
+
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "  [dry-run] Would copy $SOURCE_IMAGE → $TARGET_IMAGE"
+              continue
+            fi
+
+            # Skip if image already present with correct digest
+            EXPECTED=$(jq -r '.images[0].digest' "artifacts/${APP}/artifact-manifest.json")
+            EXISTING=$(crane digest "$TARGET_IMAGE" 2>/dev/null || echo "NOT_FOUND")
+            if [ "$EXISTING" = "$EXPECTED" ]; then
+              echo "  ✅ Already promoted (digest match)"
+              continue
+            fi
+
+            crane copy "$SOURCE_IMAGE" "$TARGET_IMAGE"
+            echo "  ✅ Promoted"
+          done < <(echo "$ALL_APPS" | jq -r '.[]')
+
+      # ------------------------------------------------------------------
+      # Phase 3: Deploy — EKS access set up once for the entire batch
+      # ------------------------------------------------------------------
+      - name: Configure AWS — deploy role (target account)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Setup EKS access
+        id: eks-access
+        uses: ./.github/actions/setup-eks-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
+
+      - name: Wait for EKS API
+        id: wait-eks-api
+        uses: ./.github/actions/wait-for-eks-api
+        with:
+          eks-cluster-name: ${{ inputs.environment }}-riai-eks
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Fail if EKS unreachable
+        if: steps.wait-eks-api.outputs.reachable != 'true'
+        run: |
+          echo "::error::EKS API is not reachable after waiting; aborting deploy."
+          exit 1
+
+      # ------------------------------------------------------------------
+      # Deploy all apps in a single loop.
+      # Kustomize and helm apps use kubectl/helm against EKS.
+      # ECS apps use AWS CLI (no kubectl needed).
+      # ------------------------------------------------------------------
+      - name: Deploy all apps
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          ALL_APPS: ${{ needs.setup.outputs.all-deploy-apps }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          ENV_TYPE: ${{ vars.ENVIRONMENT_TYPE }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          GITHUB_VARS_JSON: ${{ toJSON(vars) }}
+          GITHUB_SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          set -e
+
+          ECR_URI="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+          resolve_placeholders() {
+            local APP="$1"
+            local VALUES_FILE="artifacts/${APP}/deploy-values.yaml"
+            [ ! -f "$VALUES_FILE" ] && return
+
+            PLACEHOLDERS=$(yq eval '.values | keys | .[]' "$VALUES_FILE" 2>/dev/null || echo "")
+            [ -z "$PLACEHOLDERS" ] && return
+
+            for KEY in $PLACEHOLDERS; do
+              SOURCE=$(yq eval ".values.\"${KEY}\"" "$VALUES_FILE")
+              SOURCE_TYPE=$(echo "$SOURCE" | cut -d':' -f1)
+              SOURCE_PATH_RAW=$(echo "$SOURCE" | sed 's|^[a-z]*://||')
+              SOURCE_PATH=$(echo "$SOURCE_PATH_RAW" | cut -d'?' -f1)
+              DEFAULT_VALUE=$(echo "$SOURCE_PATH_RAW" | grep -oP '(?<=\?default=).*' || echo "")
+              VALUE=""
+              case "$SOURCE_TYPE" in
+                ssm)
+                  RESOLVED=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/$ENVIRONMENT/g")
+                  VALUE=$(aws ssm get-parameter --name "$RESOLVED" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                  ;;
+                secret)
+                  VALUE=$(echo "$GITHUB_SECRETS_JSON" | jq -r ".\"${SOURCE_PATH}\" // empty" 2>/dev/null || echo "")
+                  ;;
+                var)
+                  VALUE=$(echo "$GITHUB_VARS_JSON" | jq -r ".\"${SOURCE_PATH}\" // empty" 2>/dev/null || echo "")
+                  ;;
+                env)
+                  VALUE="${!SOURCE_PATH:-}"
+                  ;;
+              esac
+              if [ -n "$VALUE" ]; then
+                [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ] && echo "::add-mask::${VALUE}"
+                { echo "${KEY}<<__EOF__"; echo "${VALUE}"; echo "__EOF__"; } >> "$GITHUB_ENV"
+              elif [ -n "$DEFAULT_VALUE" ]; then
+                echo "${KEY}=${DEFAULT_VALUE}" >> "$GITHUB_ENV"
+              fi
+            done
+          }
+
+          deploy_kustomize() {
+            local APP="$1"
+            local IMAGE_REPO="$2"
+            local NAMESPACE="$3"
+            local ARTIFACT_DIR="artifacts/${APP}"
+            local OUTPUT_FILE="${ARTIFACT_DIR}/rendered-manifests.yaml"
+            local IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${VERSION}"
+            local MANIFESTS_PATH=$(jq -r '.deployment.manifestsPath // "k8s"' "${ARTIFACT_DIR}/artifact-manifest.json" | sed 's|/$||')
+
+            resolve_placeholders "$APP"
+
+            # Navigate to manifests directory
+            if [ -d "${ARTIFACT_DIR}/${MANIFESTS_PATH}" ]; then
+              pushd "${ARTIFACT_DIR}/${MANIFESTS_PATH}" > /dev/null
+            else
+              pushd "${ARTIFACT_DIR}" > /dev/null
+            fi
+
+            if [ -f "kustomization.yaml" ]; then
+              if [ -d "base" ] && [ -f "base/kustomization.yaml" ]; then
+                pushd base > /dev/null
+                kustomize edit set image "${IMAGE_REPO}=${IMAGE_REF}"
+                kustomize edit set image "placeholder=${IMAGE_REF}"
+                kustomize edit set image "${APP}=${IMAGE_REF}"
+                popd > /dev/null
+              else
+                kustomize edit set image "${IMAGE_REPO}=${IMAGE_REF}"
+                kustomize edit set image "placeholder=${IMAGE_REF}"
+                kustomize edit set image "${APP}=${IMAGE_REF}"
+              fi
+
+              if [ -d "overlays/${ENV_TYPE}" ]; then
+                kustomize build "overlays/${ENV_TYPE}" > "$OUTPUT_FILE"
+              else
+                kustomize build . > "$OUTPUT_FILE"
+              fi
+            else
+              cat *.yaml > "$OUTPUT_FILE"
+            fi
+            popd > /dev/null
+
+            # Image tag substitution fallback
+            sed -i "s|image: placeholder:latest|image: ${IMAGE_REF}|g" "$OUTPUT_FILE"
+            sed -i "s|image: ${IMAGE_REPO}:latest|image: ${IMAGE_REF}|g" "$OUTPUT_FILE"
+            sed -i "s|image: ${APP}:latest|image: ${IMAGE_REF}|g" "$OUTPUT_FILE"
+
+            # Substitute env-var placeholders from deploy-values.yaml
+            envsubst < "$OUTPUT_FILE" > "${OUTPUT_FILE}.tmp" && mv "${OUTPUT_FILE}.tmp" "$OUTPUT_FILE"
+
+            # Ensure ConfigMap string values are quoted
+            sed -i -E 's/^(  [A-Z][A-Z0-9_]*): (false|true|False|True|yes|no|YES|NO|on|off|ON|OFF)$/\1: "\2"/g' "$OUTPUT_FILE"
+            sed -i -E 's/^(  [A-Z][A-Z0-9_]*): ([0-9]+\.?[0-9]*)$/\1: "\2"/g' "$OUTPUT_FILE"
+            sed -i -E '/^[[:space:]]*-[[:space:]]+name:/{ n; s/^([[:space:]]+value: )(false|true|False|True|yes|no|YES|NO|on|off|ON|OFF)$/\1"\2"/ }' "$OUTPUT_FILE"
+            sed -i -E '/^[[:space:]]*-[[:space:]]+name:/{ n; s/^([[:space:]]+value: )([0-9]+\.?[0-9]*)$/\1"\2"/ }' "$OUTPUT_FILE"
+
+            kubectl apply --dry-run=client -f "$OUTPUT_FILE"
+
+            if [ "$DRY_RUN" = "true" ]; then
+              kubectl apply --dry-run=server -f "$OUTPUT_FILE"
+              echo "  [dry-run] Kustomize validation passed"
+              return
+            fi
+
+            kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+            kubectl config set-context --current --namespace="$NAMESPACE"
+            kubectl apply -f "$OUTPUT_FILE"
+
+            DEPLOYMENT=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E "(${APP}|$(echo $APP | tr '-' '_'))" | head -1 || true)
+            if [ -n "$DEPLOYMENT" ]; then
+              kubectl rollout status "$DEPLOYMENT" -n "$NAMESPACE" --timeout=600s
+            fi
+          }
+
+          deploy_helm() {
+            local APP="$1"
+            local IMAGE_REPO="$2"
+            local NAMESPACE="$3"
+            local ARTIFACT_DIR="artifacts/${APP}"
+            local IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${VERSION}"
+
+            resolve_placeholders "$APP"
+
+            cat > "${ARTIFACT_DIR}/helm-values.yaml" << EOF
+          image:
+            repository: ${ECR_URI}/${IMAGE_REPO}
+            tag: "${VERSION}"
+          EOF
+
+            local ENV_VALS="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+            if [ -f "$ENV_VALS" ]; then
+              yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' \
+                "${ARTIFACT_DIR}/helm-values.yaml" "$ENV_VALS" > "${ARTIFACT_DIR}/helm-values-merged.yaml"
+              mv "${ARTIFACT_DIR}/helm-values-merged.yaml" "${ARTIFACT_DIR}/helm-values.yaml"
+            fi
+
+            if [ "$DRY_RUN" = "true" ]; then
+              helm upgrade --install "$APP" "${ARTIFACT_DIR}/helm-chart.tgz" \
+                --namespace "$NAMESPACE" --create-namespace \
+                --values "${ARTIFACT_DIR}/helm-values.yaml" \
+                --dry-run
+              echo "  [dry-run] Helm validation passed"
+              return
+            fi
+
+            helm upgrade --install "$APP" "${ARTIFACT_DIR}/helm-chart.tgz" \
+              --namespace "$NAMESPACE" --create-namespace \
+              --values "${ARTIFACT_DIR}/helm-values.yaml" \
+              --wait --timeout 5m
+          }
+
+          deploy_ecs() {
+            local APP="$1"
+            local IMAGE_REPO="$2"
+            local ARTIFACT_DIR="artifacts/${APP}"
+            local ECR_IMAGE="${ECR_URI}/${IMAGE_REPO}:${VERSION}"
+            local SSM_PREFIX="/${ENVIRONMENT}/riai/integration_hub/ih-agents"
+
+            resolve_placeholders "$APP"
+
+            if [ ! -f "${ARTIFACT_DIR}/ecs-config.yaml" ]; then
+              echo "::error::ecs-config.yaml not found for ${APP}"
+              exit 1
+            fi
+
+            # Read infrastructure from SSM
+            CLUSTER=$(aws ssm get-parameter --name "${SSM_PREFIX}/cluster_name" --query 'Parameter.Value' --output text)
+            TASK_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_role_arn" --query 'Parameter.Value' --output text)
+            EXEC_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_execution_role_arn" --query 'Parameter.Value' --output text)
+            SUBNETS=$(aws ssm get-parameter --name "${SSM_PREFIX}/private_subnet_ids" --query 'Parameter.Value' --output text)
+            VPC_ID=$(aws ssm get-parameter --name "/${ENVIRONMENT}/riai/vpc/id" --query 'Parameter.Value' --output text)
+            SG_ID=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_security_group_id" --query 'Parameter.Value' --output text)
+            ALB_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_arn" --query 'Parameter.Value' --output text)
+            LISTENER_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_https_listener_arn" --query 'Parameter.Value' --output text)
+
+            ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+            DESIRED_COUNT=$(yq eval '.ecs.desiredCount // 2' "$ENV_CONFIG")
+            ARTIFACT_BUCKET_PATTERN=$(yq eval '.deployment.ecs.artifactBucketPattern // ""' "deployments/applications/${APP}/config.yaml")
+            ARTIFACT_BUCKET=$(echo "$ARTIFACT_BUCKET_PATTERN" | sed "s/{env}/${ENVIRONMENT}/g")
+
+            TASK_CPU=$(yq eval '.taskDefaults.cpu // "4096"' "${ARTIFACT_DIR}/ecs-config.yaml")
+            TASK_MEMORY=$(yq eval '.taskDefaults.memory // "8192"' "${ARTIFACT_DIR}/ecs-config.yaml")
+            CONTAINER_PORT=$(yq eval '.taskDefaults.containerPort // 8000' "${ARTIFACT_DIR}/ecs-config.yaml")
+            UVICORN_WORKERS=$(yq eval '.taskDefaults.uvicornWorkers // "9"' "${ARTIFACT_DIR}/ecs-config.yaml")
+            HEALTH_PATH=$(yq eval '.routing.healthCheckPath // "/health"' "${ARTIFACT_DIR}/ecs-config.yaml")
+            HEALTH_INTERVAL=$(yq eval '.routing.healthCheckInterval // 30' "${ARTIFACT_DIR}/ecs-config.yaml")
+            HEALTH_TIMEOUT=$(yq eval '.routing.healthCheckTimeout // 5' "${ARTIFACT_DIR}/ecs-config.yaml")
+
+            AGENT_COUNT=$(yq eval '.agents | length' "${ARTIFACT_DIR}/ecs-config.yaml")
+
+            for i in $(seq 0 $((AGENT_COUNT - 1))); do
+              NAME=$(yq eval ".agents[$i].name" "${ARTIFACT_DIR}/ecs-config.yaml")
+              PRIORITY=$(yq eval ".agents[$i].priority" "${ARTIFACT_DIR}/ecs-config.yaml")
+              TG_NAME="${ENVIRONMENT}-ih-$(echo $NAME | tr -d '-')"; TG_NAME="${TG_NAME:0:32}"
+              TASK_FAMILY="${ENVIRONMENT}-ih-agent-${NAME}"
+              SERVICE_NAME="${ENVIRONMENT}-ih-agent-${NAME}-service"
+              LOG_GROUP="/ecs/${CLUSTER}/${NAME}"
+
+              # Target group
+              TG_ARN=$(aws elbv2 describe-target-groups --names "$TG_NAME" \
+                --query "TargetGroups[0].TargetGroupArn" --output text 2>/dev/null || echo "None")
+              if [ "$TG_ARN" = "None" ] || [ -z "$TG_ARN" ]; then
+                if [ "$DRY_RUN" = "true" ]; then
+                  TG_ARN="arn:aws:elasticloadbalancing:${AWS_REGION}:${AWS_ACCOUNT_ID}:targetgroup/${TG_NAME}/dry-run"
+                else
+                  TG_ARN=$(aws elbv2 create-target-group --name "$TG_NAME" \
+                    --protocol HTTP --port "$CONTAINER_PORT" --vpc-id "$VPC_ID" \
+                    --target-type ip --health-check-path "$HEALTH_PATH" \
+                    --health-check-interval-seconds "$HEALTH_INTERVAL" \
+                    --health-check-timeout-seconds "$HEALTH_TIMEOUT" \
+                    --healthy-threshold-count 2 --unhealthy-threshold-count 3 \
+                    --query "TargetGroups[0].TargetGroupArn" --output text)
+                fi
+              fi
+
+              # Listener rule
+              PATH_PATTERN="/riai/agent/${NAME}/*"
+              RULE_ARN=$(aws elbv2 describe-rules --listener-arn "$LISTENER_ARN" \
+                --query "Rules[?Conditions[?Values[?contains(@, '${PATH_PATTERN}')]]].RuleArn | [0]" \
+                --output text 2>/dev/null || echo "None")
+              if [ "$RULE_ARN" = "None" ] || [ -z "$RULE_ARN" ]; then
+                if [ "$DRY_RUN" != "true" ]; then
+                  echo '[{"Type":"url-rewrite","UrlRewriteConfig":{"Rewrites":[{"Regex":"^/riai/agent/'"${NAME}"'(/.*)?$","Replace":"$1"}]}}]' > /tmp/transforms-${NAME}.json
+                  aws elbv2 create-rule --listener-arn "$LISTENER_ARN" --priority "$PRIORITY" \
+                    --conditions "Field=path-pattern,Values=${PATH_PATTERN}" \
+                    --actions "Type=forward,TargetGroupArn=${TG_ARN}" \
+                    --transforms "file:///tmp/transforms-${NAME}.json" > /dev/null
+                fi
+              fi
+
+              [ "$DRY_RUN" != "true" ] && aws logs create-log-group --log-group-name "$LOG_GROUP" 2>/dev/null || true
+
+              # Build environment vars array
+              echo '[{"name":"AWS_REGION","value":"'${AWS_REGION}'"},{"name":"AGENT_TYPE","value":"'${NAME}'"}]' > /tmp/env-vars-${NAME}.json
+              BASE_ENV_COUNT=$(yq eval '.taskDefaults.environment | length // 0' "${ARTIFACT_DIR}/ecs-config.yaml")
+              if [ "$BASE_ENV_COUNT" -gt 0 ]; then
+                yq eval '.taskDefaults.environment' "${ARTIFACT_DIR}/ecs-config.yaml" -o=json | \
+                  jq 'to_entries | map({name: .key, value: (.value | tostring)})' > /tmp/base-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/base-env.json > /tmp/env-vars-${NAME}.tmp.json
+                mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              fi
+              AGENT_ENV_COUNT=$(yq eval ".agents[$i].environment | length // 0" "${ARTIFACT_DIR}/ecs-config.yaml")
+              if [ "$AGENT_ENV_COUNT" -gt 0 ]; then
+                yq eval ".agents[$i].environment" "${ARTIFACT_DIR}/ecs-config.yaml" -o=json | \
+                  jq 'to_entries | map({name: .key, value: (.value | tostring)})' > /tmp/agent-env.json
+                jq -s '.[0] + .[1]' /tmp/env-vars-${NAME}.json /tmp/agent-env.json > /tmp/env-vars-${NAME}.tmp.json
+                mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              fi
+              jq 'sort_by(.name) | group_by(.name) | map(last)' /tmp/env-vars-${NAME}.json > /tmp/env-vars-${NAME}.tmp.json
+              mv /tmp/env-vars-${NAME}.tmp.json /tmp/env-vars-${NAME}.json
+              ENV_VARS=$(cat /tmp/env-vars-${NAME}.json)
+
+              SECRETS="[]"
+              AGENT_SECRETS_COUNT=$(yq eval ".agents[$i].secrets | length // 0" "${ARTIFACT_DIR}/ecs-config.yaml")
+              if [ "$AGENT_SECRETS_COUNT" -gt 0 ]; then
+                yq eval ".agents[$i].secrets" "${ARTIFACT_DIR}/ecs-config.yaml" -o=json | \
+                  jq --arg env "$ENVIRONMENT" --arg region "$AWS_REGION" --arg account "$AWS_ACCOUNT_ID" \
+                  'to_entries | map({name: .key, valueFrom: (.value | gsub("{env}"; $env) | gsub("{region}"; $region) | gsub("{account}"; $account))})' \
+                  > /tmp/secrets-${NAME}.json
+                SECRETS=$(cat /tmp/secrets-${NAME}.json)
+              fi
+
+              jq -n \
+                --arg family "$TASK_FAMILY" --arg taskRoleArn "$TASK_ROLE" \
+                --arg executionRoleArn "$EXEC_ROLE" --arg cpu "$TASK_CPU" --arg memory "$TASK_MEMORY" \
+                --arg image "$ECR_IMAGE" --argjson containerPort "$CONTAINER_PORT" \
+                --arg port "$CONTAINER_PORT" --arg workers "$UVICORN_WORKERS" \
+                --argjson environment "$ENV_VARS" --argjson secrets "$SECRETS" \
+                --arg logGroup "$LOG_GROUP" --arg region "$AWS_REGION" \
+                '{family:$family,taskRoleArn:$taskRoleArn,executionRoleArn:$executionRoleArn,
+                  networkMode:"awsvpc",requiresCompatibilities:["FARGATE"],cpu:$cpu,memory:$memory,
+                  containerDefinitions:[{name:"agent",image:$image,cpu:0,essential:true,
+                    portMappings:[{containerPort:$containerPort,hostPort:$containerPort,protocol:"tcp"}],
+                    command:["uvicorn","app:app","--host","0.0.0.0","--port",$port,"--workers",$workers],
+                    environment:$environment,secrets:$secrets,
+                    logConfiguration:{logDriver:"awslogs",options:{"awslogs-group":$logGroup,"awslogs-region":$region,"awslogs-stream-prefix":"ecs","awslogs-create-group":"true"}}}]}' \
+                > /tmp/task-def-${NAME}.json
+
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [dry-run] Would register task def for agent ${NAME}"
+                TASK_DEF_ARN="arn:dry-run"
+              else
+                TASK_DEF_ARN=$(aws ecs register-task-definition \
+                  --cli-input-json file:///tmp/task-def-${NAME}.json \
+                  --query "taskDefinition.taskDefinitionArn" --output text)
+              fi
+
+              SERVICE_STATUS=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE_NAME" \
+                --query "services[0].status" --output text 2>/dev/null || echo "MISSING")
+              if [ "$SERVICE_STATUS" = "ACTIVE" ]; then
+                [ "$DRY_RUN" != "true" ] && aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE_NAME" \
+                  --task-definition "$TASK_DEF_ARN" --desired-count "$DESIRED_COUNT" \
+                  --force-new-deployment > /dev/null
+              else
+                SUBNETS_CSV=$(echo "$SUBNETS" | tr -d '[:space:]')
+                [ "$DRY_RUN" != "true" ] && aws ecs create-service --cluster "$CLUSTER" \
+                  --service-name "$SERVICE_NAME" --task-definition "$TASK_DEF_ARN" \
+                  --desired-count "$DESIRED_COUNT" --launch-type FARGATE \
+                  --network-configuration "awsvpcConfiguration={subnets=[${SUBNETS_CSV}],securityGroups=[${SG_ID}],assignPublicIp=DISABLED}" \
+                  --load-balancers "targetGroupArn=${TG_ARN},containerName=agent,containerPort=${CONTAINER_PORT}" \
+                  --deployment-configuration "deploymentCircuitBreaker={enable=true,rollback=true},maximumPercent=200,minimumHealthyPercent=100" \
+                  --enable-ecs-managed-tags --propagate-tags TASK_DEFINITION > /dev/null
+              fi
+              echo "  ✅ Agent ${NAME} deployed"
+            done
+
+            if [ "$DRY_RUN" != "true" ]; then
+              SERVICES=""
+              for i in $(seq 0 $((AGENT_COUNT - 1))); do
+                NAME=$(yq eval ".agents[$i].name" "${ARTIFACT_DIR}/ecs-config.yaml")
+                SERVICES="$SERVICES ${ENVIRONMENT}-ih-agent-${NAME}-service"
+              done
+              aws ecs wait services-stable --cluster "$CLUSTER" --services $SERVICES || \
+                echo "::warning::Some ECS services may not have stabilised within timeout"
+            fi
+          }
+
+          # Main deploy loop
+          while IFS= read -r APP; do
+            echo ""
+            echo "========================================"
+            echo "Deploying: $APP"
+            echo "========================================"
+
+            DEPLOY_TYPE=$(jq -r '.deployment.type // "kustomize"' "artifacts/${APP}/artifact-manifest.json")
+            IMAGE_REPO=$(jq -r '.images[0].repository' "artifacts/${APP}/artifact-manifest.json")
+            NAMESPACE=$(yq eval '.namespace // .metadata.namespace // ""' "deployments/applications/${APP}/config.yaml")
+            [ -z "$NAMESPACE" ] || [ "$NAMESPACE" = "null" ] && NAMESPACE="$APP"
+
+            # Load environment config env vars
+            ENV_CONFIG="deployments/applications/${APP}/environments/${ENV_TYPE}.yaml"
+            if [ -f "$ENV_CONFIG" ]; then
+              while IFS= read -r line; do
+                if [ -n "$line" ]; then
+                  key="${line%%=*}"; value="${line#*=}"
+                  echo "$key" | grep -Eq '^[A-Z_][A-Z0-9_]*$' && echo "${key}=${value}" >> "$GITHUB_ENV"
+                fi
+              done < <(yq eval '.env // {} | to_entries | .[] | select(.value | type == "!!str" or type == "!!int" or type == "!!bool") | .key + "=" + (.value | tostring)' "$ENV_CONFIG" 2>/dev/null || echo "")
+            fi
+
+            case "$DEPLOY_TYPE" in
+              kustomize) deploy_kustomize "$APP" "$IMAGE_REPO" "$NAMESPACE" ;;
+              helm)      deploy_helm      "$APP" "$IMAGE_REPO" "$NAMESPACE" ;;
+              ecs)       deploy_ecs       "$APP" "$IMAGE_REPO" ;;
+              *)
+                echo "::error::Unknown deployment type '${DEPLOY_TYPE}' for ${APP}"
+                exit 1
+                ;;
+            esac
+
+            echo "✅ $APP done"
+          done < <(echo "$ALL_APPS" | jq -r '.[]')
+
+      # ------------------------------------------------------------------
+      # Always remove EKS whitelist, even on failure
+      # ------------------------------------------------------------------
+      - name: Remove runner IP from EKS whitelist
+        if: always()
+        uses: ./.github/actions/eks-ip-whitelist
+        with:
+          action: remove
+          eks_cluster_name: ${{ inputs.environment }}-riai-eks
+          aws_region: ${{ vars.AWS_REGION }}
+
+      # ------------------------------------------------------------------
+      # Save deployment state for each app
+      # ------------------------------------------------------------------
+      - name: Configure AWS — S3 write (master account)
+        if: inputs.dry-run == false
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ vars.AWS_MASTER_REGION }}
+
+      - name: Save deployment state
+        if: inputs.dry-run == false
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          ALL_APPS: ${{ needs.setup.outputs.all-deploy-apps }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          DATE=$(date +%Y-%m-%d)
+
+          while IFS= read -r APP; do
+            DEPLOY_TYPE=$(jq -r '.deployment.type // "kustomize"' "artifacts/${APP}/artifact-manifest.json")
+            cat > /tmp/deploy-record.json << EOF
+          {
+            "deployment": {
+              "application": "${APP}",
+              "version": "${VERSION}",
+              "environment": "${ENVIRONMENT}",
+              "environmentType": "${{ vars.ENVIRONMENT_TYPE }}",
+              "deploymentType": "${DEPLOY_TYPE}"
+            },
+            "metadata": {
+              "deployedBy": "${{ github.actor }}",
+              "deployedAt": "${TIMESTAMP}",
+              "workflowRunId": ${{ github.run_id }},
+              "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+          }
+          EOF
+            aws s3 cp /tmp/deploy-record.json \
+              "s3://${{ env.S3_ARTIFACT_BUCKET }}/deployments/${DATE}/${APP}-${ENVIRONMENT}-${TIMESTAMP}.json"
+            aws s3 cp /tmp/deploy-record.json \
+              "s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENVIRONMENT}/${APP}/current.json"
+          done < <(echo "$ALL_APPS" | jq -r '.[]')
+
+  # ============================================
+  # JOB: SUMMARY
   # ============================================
   summary:
     name: Batch Summary
     runs-on: ubuntu-latest
     needs:
       - setup
-      - canvas
-      - integration-hub
-      - marketplace
-      - tools
-      - control-tower
-      - enterprise-memory
-      - ump
+      - build-canvas
+      - build-integration-hub
+      - build-marketplace
+      - build-tools
+      - build-control-tower
+      - build-enterprise-memory
+      - build-ump
+      - deploy
     if: always()
 
     steps:
-      - name: Generate batch summary
+      - name: Generate summary
         run: |
-          echo "## 📊 Batch Deployment Results" >> $GITHUB_STEP_SUMMARY
+          echo "## Batch Build and Deploy — Results" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ needs.setup.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Skip Build | ${{ inputs.skip-build }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Product Results" >> $GITHUB_STEP_SUMMARY
+          echo "| Stage | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+
+          emit() {
+            local label="$1" result="$2"
+            case "$result" in
+              success) echo "| ${label} | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
+              skipped) echo "| ${label} | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY ;;
+              failure) echo "| ${label} | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
+              *)       echo "| ${label} | ⚪ ${result} |" >> $GITHUB_STEP_SUMMARY ;;
+            esac
+          }
+
+          emit "Build Canvas"            "${{ needs.build-canvas.result }}"
+          emit "Build Integration Hub"   "${{ needs.build-integration-hub.result }}"
+          emit "Build Marketplace"       "${{ needs.build-marketplace.result }}"
+          emit "Build Tools"             "${{ needs.build-tools.result }}"
+          emit "Build Control Tower"     "${{ needs.build-control-tower.result }}"
+          emit "Build Enterprise Memory" "${{ needs.build-enterprise-memory.result }}"
+          emit "Build UMP"               "${{ needs.build-ump.result }}"
+          emit "Deploy All"              "${{ needs.deploy.result }}"
+
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Product | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|---------|--------|" >> $GITHUB_STEP_SUMMARY
-          
-          # Canvas
-          if [ "${{ inputs.deploy-canvas }}" == "true" ]; then
-            case "${{ needs.canvas.result }}" in
-              success) echo "| Canvas | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Canvas | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Canvas | ⚪ ${{ needs.canvas.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Canvas | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Integration Hub
-          if [ "${{ inputs.deploy-integration-hub }}" == "true" ]; then
-            case "${{ needs.integration-hub.result }}" in
-              success) echo "| Integration Hub | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Integration Hub | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Integration Hub | ⚪ ${{ needs.integration-hub.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Integration Hub | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Marketplace
-          if [ "${{ inputs.deploy-marketplace }}" == "true" ]; then
-            case "${{ needs.marketplace.result }}" in
-              success) echo "| Marketplace | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Marketplace | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Marketplace | ⚪ ${{ needs.marketplace.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Marketplace | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Tools
-          if [ "${{ inputs.deploy-tools }}" == "true" ]; then
-            case "${{ needs.tools.result }}" in
-              success) echo "| Tools | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Tools | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Tools | ⚪ ${{ needs.tools.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Tools | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Control Tower
-          if [ "${{ inputs.deploy-control-tower }}" == "true" ]; then
-            case "${{ needs.control-tower.result }}" in
-              success) echo "| Control Tower | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Control Tower | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Control Tower | ⚪ ${{ needs.control-tower.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Control Tower | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Enterprise Memory
-          if [ "${{ inputs.deploy-enterprise-memory }}" == "true" ]; then
-            case "${{ needs.enterprise-memory.result }}" in
-              success) echo "| Enterprise Memory | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Enterprise Memory | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Enterprise Memory | ⚪ ${{ needs.enterprise-memory.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Enterprise Memory | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # UMP
-          if [ "${{ inputs.deploy-ump }}" == "true" ]; then
-            case "${{ needs.ump.result }}" in
-              success) echo "| UMP | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| UMP | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| UMP | ⚪ ${{ needs.ump.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| UMP | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "---" >> $GITHUB_STEP_SUMMARY
-          echo "_Batch deployment completed at $(date -u +"%Y-%m-%d %H:%M:%S UTC")_" >> $GITHUB_STEP_SUMMARY
+          echo "_Completed at $(date -u +"%Y-%m-%d %H:%M:%S UTC")_" >> $GITHUB_STEP_SUMMARY
