@@ -64,7 +64,7 @@ on:
           - runagent
           - scm-mcp
           - secretstore-mcp
-          - sec-gov-control-plane-api
+          - security-api
           - security-agent
           - superadmin-api
           - superadmin-ui
