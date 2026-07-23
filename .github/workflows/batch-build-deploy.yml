@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git branch to build from (applied to all repos)'
+        description: 'Git branch to build from'
         required: true
         type: string
         default: 'dev'
@@ -31,37 +31,37 @@ on:
         default: 'devops18'
 
       skip-build:
-        description: 'Skip build — deploy existing auto-{branch}-latest artifacts'
+        description: 'Skip build — deploy auto-{branch}-latest'
         required: false
         type: boolean
         default: false
 
       deploy-canvas:
-        description: 'Deploy Canvas (backend, web, opa, collab)'
+        description: 'Deploy Canvas'
         required: true
         type: boolean
         default: false
 
       deploy-integration-hub:
-        description: 'Deploy Integration Hub (hub, agents)'
+        description: 'Deploy Integration Hub'
         required: true
         type: boolean
         default: false
 
       deploy-marketplace:
-        description: 'Deploy Marketplace (UI, API, MCPs)'
+        description: 'Deploy Marketplace'
         required: true
         type: boolean
         default: false
 
       deploy-tools:
-        description: 'Deploy Tools (API, MCPs)'
+        description: 'Deploy Tools'
         required: true
         type: boolean
         default: false
 
       deploy-control-tower:
-        description: 'Deploy Control Tower (tower, control-plane-api)'
+        description: 'Deploy Control Tower'
         required: true
         type: boolean
         default: false
@@ -73,13 +73,13 @@ on:
         default: false
 
       deploy-ump:
-        description: 'Deploy UMP (api, canvas-backend, canvas-web, enterprise-memory)'
+        description: 'Deploy UMP'
         required: true
         type: boolean
         default: false
 
       dry-run:
-        description: 'Dry run (preview only, no actual deployment)'
+        description: 'Dry run (preview only)'
         required: false
         type: boolean
         default: false
