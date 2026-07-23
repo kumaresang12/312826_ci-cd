@@ -218,10 +218,10 @@ jobs:
           echo "   Source ECR: $SOURCE_ECR"
 
       - name: Upload artifact manifest
-          uses: actions/upload-artifact@v4
-          with:
-            name: artifact-manifest
-            path: artifact/artifact-manifest.json
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-manifest
+          path: artifact/artifact-manifest.json
 
       - name: Install crane
         run: |
