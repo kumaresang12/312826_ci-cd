@@ -77,7 +77,6 @@ runs:
         
         # Read EKS cluster name (required)
         EKS_CLUSTER_NAME=$(aws ssm get-parameter \
-          --region "${{ inputs.aws-region }}" \
           --name "${SSM_PREFIX}/eks/cluster_name" \
           --query 'Parameter.Value' \
           --output text)
@@ -92,7 +91,6 @@ runs:
         
         # Try to read EKS cluster endpoint (optional)
         EKS_CLUSTER_ENDPOINT=$(aws ssm get-parameter \
-          --region "${{ inputs.aws-region }}" \
           --name "${SSM_PREFIX}/eks/cluster_endpoint" \
           --query 'Parameter.Value' \
           --output text 2>/dev/null || echo "")

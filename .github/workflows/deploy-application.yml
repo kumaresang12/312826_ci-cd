@@ -529,8 +529,8 @@ jobs:
                 # Replace environment placeholder in the path
                 RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
 
-                echo "    Fetching SSM parameter: ${RESOLVED_PATH} (region: ${AWS_REGION})"
-                VALUE=$(aws ssm get-parameter --region "${AWS_REGION}" --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
 
                 if [ -z "$VALUE" ]; then
                   echo "::warning::SSM parameter not found: ${RESOLVED_PATH}"
@@ -938,8 +938,8 @@ jobs:
             case "$SOURCE_TYPE" in
               ssm)
                 RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
-                echo "    Fetching SSM parameter: ${RESOLVED_PATH} (region: ${AWS_REGION})"
-                VALUE=$(aws ssm get-parameter --region "${AWS_REGION}" --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
                 ;;
               secret)
                 SECRET_NAME="${SOURCE_PATH}"
@@ -1065,91 +1065,90 @@ jobs:
           ENV="${{ inputs.environment }}"
           ACCOUNT_ID="${{ vars.AWS_ACCOUNT_ID }}"
           REGION="${{ vars.AWS_REGION }}"
-
+          
           echo "Resolving infrastructure for environment: $ENV"
           echo "Using SSM parameters published by ih-agents Terraform module"
-          echo "Region: $REGION"
           echo ""
-
+          
           # SSM prefix for ih-agents resources
           SSM_PREFIX="/${ENV}/riai/integration_hub/ih-agents"
-
+          
           # Cluster name from SSM
-          CLUSTER=$(aws ssm get-parameter --region "${REGION}" --name "${SSM_PREFIX}/cluster_name" \
+          CLUSTER=$(aws ssm get-parameter --name "${SSM_PREFIX}/cluster_name" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
+          
           if [ -z "$CLUSTER" ]; then
-            echo "::error::Failed to get cluster name from SSM parameter ${SSM_PREFIX}/cluster_name in region ${REGION}"
+            echo "::error::Failed to get cluster name from SSM parameter ${SSM_PREFIX}/cluster_name"
             exit 1
           fi
           echo "cluster=${CLUSTER}" >> $GITHUB_OUTPUT
-
+          
           # Task role ARN from SSM
-          TASK_ROLE=$(aws ssm get-parameter --region "${REGION}" --name "${SSM_PREFIX}/task_role_arn" \
+          TASK_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_role_arn" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
+          
           if [ -z "$TASK_ROLE" ]; then
-            echo "::error::Failed to get task role ARN from SSM parameter ${SSM_PREFIX}/task_role_arn in region ${REGION}"
+            echo "::error::Failed to get task role ARN from SSM parameter ${SSM_PREFIX}/task_role_arn"
             exit 1
           fi
           echo "task-role-arn=${TASK_ROLE}" >> $GITHUB_OUTPUT
-
+          
           # Task execution role ARN from SSM
-          EXEC_ROLE=$(aws ssm get-parameter --region "${REGION}" --name "${SSM_PREFIX}/task_execution_role_arn" \
+          EXEC_ROLE=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_execution_role_arn" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
+          
           if [ -z "$EXEC_ROLE" ]; then
-            echo "::error::Failed to get task execution role ARN from SSM parameter ${SSM_PREFIX}/task_execution_role_arn in region ${REGION}"
+            echo "::error::Failed to get task execution role ARN from SSM parameter ${SSM_PREFIX}/task_execution_role_arn"
             exit 1
           fi
           echo "execution-role-arn=${EXEC_ROLE}" >> $GITHUB_OUTPUT
-
+          
           # Private subnets from SSM
           echo "Fetching network configuration from SSM..."
-          SUBNETS=$(aws ssm get-parameter --region "${REGION}" --name "${SSM_PREFIX}/private_subnet_ids" \
+          SUBNETS=$(aws ssm get-parameter --name "${SSM_PREFIX}/private_subnet_ids" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
+          
           if [ -z "$SUBNETS" ]; then
-            echo "::error::Failed to get subnets from SSM parameter ${SSM_PREFIX}/private_subnet_ids in region ${REGION}"
+            echo "::error::Failed to get subnets from SSM parameter ${SSM_PREFIX}/private_subnet_ids"
             exit 1
           fi
           echo "private-subnets=${SUBNETS}" >> $GITHUB_OUTPUT
-
-          VPC_ID=$(aws ssm get-parameter --region "${REGION}" --name "/${ENV}/riai/vpc/id" \
+          
+          VPC_ID=$(aws ssm get-parameter --name "/${ENV}/riai/vpc/id" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
+          
           if [ -z "$VPC_ID" ]; then
-            echo "::error::Failed to get VPC ID from SSM parameter /${ENV}/riai/vpc/id in region ${REGION}"
+            echo "::error::Failed to get VPC ID from SSM parameter /${ENV}/riai/vpc/id"
             exit 1
           fi
           echo "vpc-id=${VPC_ID}" >> $GITHUB_OUTPUT
-
+          
           # Security group lookup via SSM (published by ih-agents Terraform module)
-          SG_ID=$(aws ssm get-parameter --region "${REGION}" --name "${SSM_PREFIX}/task_security_group_id" \
+          SG_ID=$(aws ssm get-parameter --name "${SSM_PREFIX}/task_security_group_id" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
+          
           if [ -z "$SG_ID" ]; then
-            echo "::error::Failed to get security group ID from SSM parameter ${SSM_PREFIX}/task_security_group_id in region ${REGION}"
+            echo "::error::Failed to get security group ID from SSM parameter ${SSM_PREFIX}/task_security_group_id"
             exit 1
           fi
           echo "security-group-id=${SG_ID}" >> $GITHUB_OUTPUT
-
+          
           # ALB ARN lookup via SSM (published by ih-agents Terraform module)
-          ALB_ARN=$(aws ssm get-parameter --region "${REGION}" --name "${SSM_PREFIX}/alb_arn" \
+          ALB_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_arn" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
+          
           if [ -z "$ALB_ARN" ]; then
-            echo "::error::Failed to get ALB ARN from SSM parameter ${SSM_PREFIX}/alb_arn in region ${REGION}"
+            echo "::error::Failed to get ALB ARN from SSM parameter ${SSM_PREFIX}/alb_arn"
             exit 1
           fi
           echo "alb-arn=${ALB_ARN}" >> $GITHUB_OUTPUT
-
+          
           # HTTPS Listener ARN lookup via SSM (published by ih-agents Terraform module)
-          LISTENER_ARN=$(aws ssm get-parameter --region "${REGION}" --name "${SSM_PREFIX}/alb_https_listener_arn" \
+          LISTENER_ARN=$(aws ssm get-parameter --name "${SSM_PREFIX}/alb_https_listener_arn" \
             --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-
+          
           if [ -z "$LISTENER_ARN" ]; then
-            echo "::error::Failed to get HTTPS listener ARN from SSM parameter ${SSM_PREFIX}/alb_https_listener_arn in region ${REGION}"
+            echo "::error::Failed to get HTTPS listener ARN from SSM parameter ${SSM_PREFIX}/alb_https_listener_arn"
             exit 1
           fi
           echo "listener-arn=${LISTENER_ARN}" >> $GITHUB_OUTPUT
@@ -1281,8 +1280,8 @@ jobs:
             case "$SOURCE_TYPE" in
               ssm)
                 RESOLVED_PATH=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
-                echo "    Fetching SSM parameter: ${RESOLVED_PATH} (region: ${AWS_REGION})"
-                VALUE=$(aws ssm get-parameter --region "${AWS_REGION}" --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+                echo "    Fetching SSM parameter: ${RESOLVED_PATH}"
+                VALUE=$(aws ssm get-parameter --name "${RESOLVED_PATH}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || echo "")
                 ;;
               secret)
                 SECRET_NAME="${SOURCE_PATH}"
@@ -1299,8 +1298,8 @@ jobs:
               secretsmanager)
                 # AWS Secrets Manager - resolve ${ENVIRONMENT} placeholder
                 SECRET_ID=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
-                echo "    Fetching Secrets Manager: ${SECRET_ID} (region: ${AWS_REGION})"
-                VALUE=$(aws secretsmanager get-secret-value --region "${AWS_REGION}" --secret-id "${SECRET_ID}" --query 'SecretString' --output text 2>/dev/null || echo "")
+                echo "    Fetching Secrets Manager: ${SECRET_ID}"
+                VALUE=$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --query 'SecretString' --output text 2>/dev/null || echo "")
                 ;;
               *)
                 echo "::warning::Unknown source type: ${SOURCE_TYPE} for ${KEY}"
