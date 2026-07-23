@@ -52,7 +52,11 @@ on:
           - runagent
           - scm-mcp
           - secretstore-mcp
-          - sec-gov-control-plane-api
+          - sec-gov-audit-events-consumer
+          - sec-gov-decision-audit-consumer
+          - sec-gov-domain-event-router
+          - sec-gov-otel-consumer
+          - security-api
           - security-agent
           - superadmin-api
           - superadmin-ui
