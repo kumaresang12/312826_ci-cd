@@ -39,8 +39,8 @@ on:
           - construct-asl
           - control-tower
           - databasemcp
-          - em-cognee-policy-service
           - enterprise-memory
+          - em-cognee-policy-service
           - enterprise-memory-cognee-ui
           - enterprise-memory-cognee-upstream
           - golden-fastapi-template
