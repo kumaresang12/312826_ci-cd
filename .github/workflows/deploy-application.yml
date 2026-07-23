@@ -44,6 +44,9 @@ on:
           - control-tower
           - databasemcp
           - enterprise-memory
+          - em-cognee-policy-service
+          - enterprise-memory
+          - enterprise-memory-cognee-ui
           - golden-fastapi-template
           - guardrails-service
           - helmgenerator-agent
