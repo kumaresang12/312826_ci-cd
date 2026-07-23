@@ -563,7 +563,7 @@ jobs:
       (needs.build-canvas.result == 'success' || needs.build-canvas.result == 'skipped')
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         application: ${{ fromJson(needs.setup.outputs.canvas-apps) }}
     uses: ./.github/workflows/deploy-application.yml
@@ -584,7 +584,7 @@ jobs:
       (needs.build-integration-hub.result == 'success' || needs.build-integration-hub.result == 'skipped')
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         application: ${{ fromJson(needs.setup.outputs.integration-hub-apps) }}
     uses: ./.github/workflows/deploy-application.yml
@@ -605,7 +605,7 @@ jobs:
       (needs.build-marketplace.result == 'success' || needs.build-marketplace.result == 'skipped')
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         application: ${{ fromJson(needs.setup.outputs.marketplace-apps) }}
     uses: ./.github/workflows/deploy-application.yml
@@ -626,7 +626,7 @@ jobs:
       (needs.build-tools.result == 'success' || needs.build-tools.result == 'skipped')
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         application: ${{ fromJson(needs.setup.outputs.tools-apps) }}
     uses: ./.github/workflows/deploy-application.yml
@@ -647,7 +647,7 @@ jobs:
       (needs.build-control-tower.result == 'success' || needs.build-control-tower.result == 'skipped')
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         application: ${{ fromJson(needs.setup.outputs.control-tower-apps) }}
     uses: ./.github/workflows/deploy-application.yml
@@ -668,7 +668,7 @@ jobs:
       (needs.build-enterprise-memory.result == 'success' || needs.build-enterprise-memory.result == 'skipped')
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         application: ${{ fromJson(needs.setup.outputs.enterprise-memory-apps) }}
     uses: ./.github/workflows/deploy-application.yml
@@ -689,7 +689,7 @@ jobs:
       (needs.build-ump.result == 'success' || needs.build-ump.result == 'skipped')
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         application: ${{ fromJson(needs.setup.outputs.ump-apps) }}
     uses: ./.github/workflows/deploy-application.yml
