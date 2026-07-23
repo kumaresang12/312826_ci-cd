@@ -927,7 +927,7 @@ jobs:
             local APP="$1"
             local IMAGE_REPO="$2"
             local NAMESPACE="$3"
-            local ARTIFACT_DIR="artifacts/${APP}"
+            local ARTIFACT_DIR="${GITHUB_WORKSPACE}/artifacts/${APP}"
             local OUTPUT_FILE="${ARTIFACT_DIR}/rendered-manifests.yaml"
             local IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${VERSION}"
             local MANIFESTS_PATH=$(jq -r '.deployment.manifestsPath // "k8s"' "${ARTIFACT_DIR}/artifact-manifest.json" | sed 's|/$||')
@@ -1000,7 +1000,7 @@ jobs:
             local APP="$1"
             local IMAGE_REPO="$2"
             local NAMESPACE="$3"
-            local ARTIFACT_DIR="artifacts/${APP}"
+            local ARTIFACT_DIR="${GITHUB_WORKSPACE}/artifacts/${APP}"
             local IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${VERSION}"
 
             resolve_placeholders "$APP"
@@ -1036,7 +1036,7 @@ jobs:
           deploy_ecs() {
             local APP="$1"
             local IMAGE_REPO="$2"
-            local ARTIFACT_DIR="artifacts/${APP}"
+            local ARTIFACT_DIR="${GITHUB_WORKSPACE}/artifacts/${APP}"
             local ECR_IMAGE="${ECR_URI}/${IMAGE_REPO}:${VERSION}"
             local SSM_PREFIX="/${ENVIRONMENT}/riai/integration_hub/ih-agents"
 
