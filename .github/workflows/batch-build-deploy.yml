@@ -24,17 +24,17 @@ on:
         type: string
         default: 'dev'
 
-      environment:
-        description: 'Target environment'
-        required: true
-        type: string
-        default: 'devops18'
-
       skip-build:
         description: 'Skip build — deploy auto-{branch}-latest'
         required: false
         type: boolean
         default: false
+
+      environment:
+        description: 'Target environment'
+        required: true
+        type: string
+        default: 'devops18'
 
       deploy-canvas:
         description: 'Deploy Canvas'
