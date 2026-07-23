@@ -1,0 +1,11 @@
+# Development Environment Configuration
+# =====================================
+# Runtime configuration for development environment.
+
+env:
+  # Application environment
+  ENVIRONMENT: dev
+
+  # Logging
+  LOG_LEVEL: DEBUG
+  DEBUG: "true"

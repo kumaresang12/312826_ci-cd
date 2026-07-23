@@ -1,0 +1,8 @@
+# Performance Environment Configuration
+# =====================================
+
+env:
+  ENVIRONMENT: perf
+
+  LOG_LEVEL: INFO
+  DEBUG: "false"

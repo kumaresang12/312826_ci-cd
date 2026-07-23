@@ -1,0 +1,8 @@
+# Production Environment Configuration
+# ====================================
+
+env:
+  ENVIRONMENT: prod
+
+  LOG_LEVEL: INFO
+  DEBUG: "false"

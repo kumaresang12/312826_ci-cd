@@ -1,0 +1,8 @@
+# Test Environment Configuration
+# ==============================
+
+env:
+  ENVIRONMENT: test
+
+  LOG_LEVEL: INFO
+  DEBUG: "false"

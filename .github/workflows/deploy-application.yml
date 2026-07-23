@@ -50,6 +50,7 @@ on:
           - ih-agents-code-builder
           - ih-agents-code-deployer
           - ih-agents-multiagent
+          - ih-agents-reverseengineer
           - imagegenerator-agent
           - integration-hub
           - lang-translation-agent
@@ -756,30 +757,92 @@ jobs:
           NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
           APP="${{ inputs.application }}"
 
-          # Find deployment name (try common patterns)
-          DEPLOYMENT=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E "(${APP}|$(echo $APP | tr '-' '_'))" | head -1)
+          echo "============================================"
+          echo "Waiting for all deployments"
+          echo "Application : $APP"
+          echo "Namespace   : $NAMESPACE"
+          echo "============================================"
 
-          if [ -n "$DEPLOYMENT" ]; then
-            echo "Waiting for rollout: $DEPLOYMENT"
-            kubectl rollout status "$DEPLOYMENT" -n "$NAMESPACE" --timeout=600s
-            echo "✅ Rollout completed"
-          else
-            echo "::warning::Could not find deployment matching '$APP' in namespace '$NAMESPACE'"
+          DEPLOYMENTS=$(kubectl get deployment \
+            -n "$NAMESPACE" \
+            -l app.kubernetes.io/part-of="$APP" \
+            -o name)
+
+          if [ -z "$DEPLOYMENTS" ]; then
+            echo "::error::No deployments found with label app.kubernetes.io/part-of=$APP"
+
+            echo ""
             echo "Available deployments:"
             kubectl get deployments -n "$NAMESPACE"
+
+            exit 1
           fi
+
+          FAILED=0
+
+          for DEPLOYMENT in $DEPLOYMENTS
+          do
+            echo ""
+            echo "Waiting for rollout of $DEPLOYMENT"
+
+            if ! kubectl rollout status \
+              "$DEPLOYMENT" \
+              -n "$NAMESPACE" \
+              --timeout=600s; then
+
+              echo "::error::$DEPLOYMENT rollout failed"
+              FAILED=1
+            fi
+          done
+
+          if [ "$FAILED" -eq 1 ]; then
+            exit 1
+          fi
+
+          echo ""
+          echo "✅ All deployments successfully rolled out"
 
       - name: Verify deployment
         if: inputs.dry-run == false
         run: |
           NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
+          APP="${{ inputs.application }}"
 
-          echo "Deployment status:"
-          kubectl get pods -n "$NAMESPACE" -l "app.kubernetes.io/name=${{ inputs.application }}" -o wide
+          echo "============================================"
+          echo "Deployments"
+          echo "============================================"
+
+          kubectl get deployment \
+            -n "$NAMESPACE" \
+            -l app.kubernetes.io/part-of="$APP"
 
           echo ""
-          echo "Services:"
-          kubectl get services -n "$NAMESPACE"
+          echo "============================================"
+          echo "Pods"
+          echo "============================================"
+
+          kubectl get pods \
+            -n "$NAMESPACE" \
+            -l app.kubernetes.io/part-of="$APP" \
+            -o wide
+
+          echo ""
+          echo "============================================"
+          echo "Services"
+          echo "============================================"
+
+          kubectl get svc \
+            -n "$NAMESPACE" \
+            -l app.kubernetes.io/part-of="$APP"
+
+          echo ""
+          echo "============================================"
+          echo "Ingress"
+          echo "============================================"
+
+          kubectl get ingress \
+            -n "$NAMESPACE" \
+            -l app.kubernetes.io/part-of="$APP" || true
 
       - name: Remove Runner IP from EKS whitelist
         if: always()

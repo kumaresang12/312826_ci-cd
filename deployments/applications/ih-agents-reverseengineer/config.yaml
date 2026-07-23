@@ -1,0 +1,41 @@
+# =============================================================================
+# Application Deployment Configuration
+# =============================================================================
+# Integration Hub - Reverse Engineering Agents
+# Multi-agent application deployed using Kustomize
+# =============================================================================
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: ih-agents-reverseengineer
+  team: reinvention-ai
+  description: Integration Hub Reverse Engineering Agents
+
+# Default namespace
+namespace: ih-agent
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_RE_Agents
+  path: rein_ai_agents/reverse_engg_agent
+  buildWorkflow: reverse_engg_agent.yml
+
+# Docker image configuration
+image:
+  repository: ih-agent
+
+# Deployment configuration
+deployment:
+  type: kustomize
+
+  # Path inside the build artifact
+  manifestsPath: k8s/
+
+# Health check configuration
+health:
+  timeout: 30s
+
+# Dependencies
+dependencies: []
