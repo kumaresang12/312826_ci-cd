@@ -581,6 +581,23 @@ jobs:
           
           echo "📋 Artifact manifest:"
           cat artifact-manifest.json | jq .
+      - name: Create image metadata
+  run: |
+    cat > image-metadata.json << EOF
+    {
+      "name": "${{ inputs.app-name }}",
+      "registry": "${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com",
+      "repository": "${{ inputs.ecr-repository }}",
+      "tag": "${{ needs.version.outputs.version }}",
+      "digest": "${{ needs.build.outputs.image-digest }}"
+    }
+    EOF
+
+    - name: Upload image metadata
+      uses: actions/upload-artifact@v4
+      with:
+        name: image-metadata-${{ inputs.app-name }}
+        path: image-metadata.json
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6

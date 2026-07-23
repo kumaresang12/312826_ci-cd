@@ -379,8 +379,16 @@ jobs:
           fi
 
           # Extract image repository from manifest
-          IMAGE_REPO=$(jq -r '.images[0].repository' artifact/artifact-manifest.json)
-          echo "image-repository=$IMAGE_REPO" >> $GITHUB_OUTPUT
+          IMAGE_COUNT=$(jq '.images | length' artifact/artifact-manifest.json)
+
+          echo "Found $IMAGE_COUNT image(s)"
+
+          echo "image-count=$IMAGE_COUNT" >> "$GITHUB_OUTPUT"
+
+          if [ "$IMAGE_COUNT" -gt 0 ]; then
+              IMAGE_REPO=$(jq -r '.images[0].repository' artifact/artifact-manifest.json)
+              echo "image-repository=$IMAGE_REPO" >> "$GITHUB_OUTPUT"
+          fi
 
           # Extract manifests path from artifact manifest, default to 'k8s'
           MANIFESTS_PATH=$(jq -r '.deployment.manifestsPath // "k8s"' artifact/artifact-manifest.json | sed 's|/$||')
@@ -599,15 +607,17 @@ jobs:
       - name: Render manifests
         run: |
           ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
-          IMAGE_REPO="${{ needs.prepare.outputs.image-repository }}"
-          IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${{ inputs.version }}"
-          MANIFESTS_PATH="${{ needs.prepare.outputs.manifests-path }}"
-          APP_NAME="${{ inputs.application }}"
           ARTIFACT_DIR="${GITHUB_WORKSPACE}/artifact"
           OUTPUT_FILE="${ARTIFACT_DIR}/rendered-manifests.yaml"
+          MANIFEST="${ARTIFACT_DIR}/artifact-manifest.json"
+          IMAGE_COUNT=$(jq '.images | length' "$MANIFEST")
 
-          echo "Image repository: $IMAGE_REPO"
-          echo "Image reference: $IMAGE_REF"
+          echo "Found ${IMAGE_COUNT} image(s)"
+          MANIFESTS_PATH="${{ needs.prepare.outputs.manifests-path }}"
+          APP_NAME="${{ inputs.application }}"
+          
+
+          
           echo "Manifests path: $MANIFESTS_PATH"
 
           # Navigate to manifests directory (configurable path from artifact manifest)
@@ -633,21 +643,49 @@ jobs:
           if [ -f "kustomization.yaml" ]; then
             ENV_TYPE="${{ needs.prepare.outputs.environment-type }}"
 
-            # Determine which kustomization to edit for image
-            # If using base/overlays structure, edit base; otherwise edit root
-            if [ -d "base" ] && [ -f "base/kustomization.yaml" ]; then
-              echo "Setting image in base kustomization..."
+            # Read image information from artifact manifest
+          IMAGE_COUNT=$(jq '.images | length' "${ARTIFACT_DIR}/artifact-manifest.json")
+
+          echo "Found ${IMAGE_COUNT} image(s)"
+
+          # Decide where to edit kustomization
+          if [ -d "base" ] && [ -f "base/kustomization.yaml" ]; then
+              echo "Setting images in base kustomization..."
               pushd base > /dev/null
-              # Set image: try image-repository (e.g., reinvention-ai/app), placeholder, and app-name
+              EDIT_IN_BASE=true
+          else
+              EDIT_IN_BASE=false
+          fi
+
+          # Update every image from the manifest
+          jq -c '.images[]' "${ARTIFACT_DIR}/artifact-manifest.json" | while read IMAGE; do
+              IMAGE_REPO=$(echo "$IMAGE" | jq -r '.repository')
+              IMAGE_NAME=$(echo "$IMAGE" | jq -r '.name')
+              IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${{ inputs.version }}"
+
+              echo "Updating image:"
+              echo "  Repository : ${IMAGE_REPO}"
+              echo "  Name       : ${IMAGE_NAME}"
+              echo "  Image      : ${IMAGE_REF}"
+
+              # Repository name
               kustomize edit set image "${IMAGE_REPO}=${IMAGE_REF}"
-              kustomize edit set image placeholder=${IMAGE_REF}
+
+              # Container name (for applications using app-name instead)
+              kustomize edit set image "${IMAGE_NAME}=${IMAGE_REF}"
+          done
+
+          # Legacy placeholders (kept for backward compatibility)
+          if [ "$IMAGE_COUNT" -eq 1 ]; then
+              IMAGE_REPO=$(jq -r '.images[0].repository' "${ARTIFACT_DIR}/artifact-manifest.json")
+              IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${{ inputs.version }}"
+              kustomize edit set image "placeholder=${IMAGE_REF}"
               kustomize edit set image "${APP_NAME}=${IMAGE_REF}"
+          fi
+
+          if [ "$EDIT_IN_BASE" = true ]; then
               popd > /dev/null
-            else
-              kustomize edit set image "${IMAGE_REPO}=${IMAGE_REF}"
-              kustomize edit set image placeholder=${IMAGE_REF}
-              kustomize edit set image "${APP_NAME}=${IMAGE_REF}"
-            fi
+          fi
 
             # Check for environment overlay
             if [ -d "overlays/${ENV_TYPE}" ]; then
@@ -664,9 +702,26 @@ jobs:
 
           # Replace image placeholder in rendered manifests (fallback for non-kustomize or edge cases)
           # Use word boundary patterns to avoid partial replacements
-          sed -i "s|image: placeholder:latest|image: ${IMAGE_REF}|g" "${OUTPUT_FILE}"
-          sed -i "s|image: ${IMAGE_REPO}:latest|image: ${IMAGE_REF}|g" "${OUTPUT_FILE}"
-          sed -i "s|image: ${APP_NAME}:latest|image: ${IMAGE_REF}|g" "${OUTPUT_FILE}"
+          # Fallback image replacement (for manifests not processed by kustomize)
+          IMAGE_COUNT=$(jq '.images | length' "${ARTIFACT_DIR}/artifact-manifest.json")
+
+          jq -c '.images[]' "${ARTIFACT_DIR}/artifact-manifest.json" | while read IMAGE; do
+              IMAGE_REPO=$(echo "$IMAGE" | jq -r '.repository')
+              IMAGE_NAME=$(echo "$IMAGE" | jq -r '.name')
+              IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${{ inputs.version }}"
+
+              sed -i "s|image: ${IMAGE_REPO}:latest|image: ${IMAGE_REF}|g" "${OUTPUT_FILE}"
+              sed -i "s|image: ${IMAGE_NAME}:latest|image: ${IMAGE_REF}|g" "${OUTPUT_FILE}"
+          done
+
+          # Preserve legacy placeholder replacement for single-image applications
+          if [ "$IMAGE_COUNT" -eq 1 ]; then
+              IMAGE_REPO=$(jq -r '.images[0].repository' "${ARTIFACT_DIR}/artifact-manifest.json")
+              IMAGE_REF="${ECR_URI}/${IMAGE_REPO}:${{ inputs.version }}"
+
+              sed -i "s|image: placeholder:latest|image: ${IMAGE_REF}|g" "${OUTPUT_FILE}"
+              sed -i "s|image: ${APP_NAME}:latest|image: ${IMAGE_REF}|g" "${OUTPUT_FILE}"
+          fi
 
           # Substitute environment variables (placeholders resolved from deploy-values.yaml)
           echo ""

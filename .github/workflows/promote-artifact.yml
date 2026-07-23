@@ -97,7 +97,8 @@ jobs:
       target-ecr: ${{ steps.target.outputs.ecr }}
       target-account-id: ${{ steps.target.outputs.account-id }}
       target-region: ${{ steps.target.outputs.region }}
-      skip-copy: ${{ steps.check-target.outputs.skip }}
+      #skip-copy: ${{ steps.check-target.outputs.skip }}
+      multi-image: ${{ steps.validate.outputs.multi-image }}
     
     steps:
       - name: Validate target environment configuration
@@ -148,20 +149,42 @@ jobs:
           
           # Download and parse manifest
           MANIFEST=$(aws s3 cp "$ARTIFACT_PATH" -)
+          mkdir -p artifact
+          echo "$MANIFEST" > artifact/artifact-manifest.json
           echo "Artifact manifest:"
           echo "$MANIFEST" | jq .
           
           # Extract image details
+          
+          # Validate image information
+          IMAGE_COUNT=$(echo "$MANIFEST" | jq '.images | length')
+
+          if [ "$IMAGE_COUNT" -eq 0 ]; then
+              echo "::error::No images found in artifact manifest"
+              exit 1
+          fi
+
+          echo "Found $IMAGE_COUNT image(s)"
+
+          if [ "$IMAGE_COUNT" -gt 1 ]; then
+              echo "multi-image=true" >> "$GITHUB_OUTPUT"
+          else
+              echo "multi-image=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Keep existing outputs for backward compatibility
           DIGEST=$(echo "$MANIFEST" | jq -r '.images[0].digest')
           REPOSITORY=$(echo "$MANIFEST" | jq -r '.images[0].repository')
           SOURCE_ECR=$(echo "$MANIFEST" | jq -r '.images[0].registry // .build.ecrUri')
-          SOURCE_ACCOUNT=$(echo "$MANIFEST" | jq -r '.build.awsAccountId // empty')
-          SOURCE_REGION=$(echo "$MANIFEST" | jq -r '.build.awsRegion // empty')
-          
-          if [ "$DIGEST" == "null" ] || [ -z "$DIGEST" ]; then
-            echo "::error::Image digest not found in artifact manifest"
-            exit 1
+
+          if [ "$DIGEST" = "null" ] || [ -z "$DIGEST" ]; then
+              echo "::error::First image is missing digest"
+              exit 1
           fi
+
+          echo "image-digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "image-repository=$REPOSITORY" >> "$GITHUB_OUTPUT"
+          echo "source-ecr=$SOURCE_ECR" >> "$GITHUB_OUTPUT"
           
           # If source ECR not in manifest, try to construct from account/region
           if [ -z "$SOURCE_ECR" ] || [ "$SOURCE_ECR" == "null" ]; then
@@ -193,6 +216,12 @@ jobs:
           echo "   Repository: $REPOSITORY"
           echo "   Digest: $DIGEST"
           echo "   Source ECR: $SOURCE_ECR"
+
+      - name: Upload artifact manifest
+          uses: actions/upload-artifact@v4
+          with:
+            name: artifact-manifest
+            path: artifact/artifact-manifest.json
 
       - name: Install crane
         run: |
@@ -284,29 +313,41 @@ jobs:
             crane auth login ${{ needs.validate.outputs.source-ecr }} -u AWS --password-stdin
           echo "✅ Logged in to source ECR: ${{ needs.validate.outputs.source-ecr }}"
 
-      - name: Verify source image exists
+      - name: Download artifact manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: artifact-manifest
+          path: artifact
+
+      - name: Verify source image(s) exist
         run: |
-          SOURCE_IMAGE="${{ needs.validate.outputs.source-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
-          
-          echo "Verifying source image: $SOURCE_IMAGE"
-          
-          ACTUAL_DIGEST=$(crane digest "$SOURCE_IMAGE" 2>/dev/null || echo "NOT_FOUND")
-          
-          if [ "$ACTUAL_DIGEST" == "NOT_FOUND" ]; then
-            echo "::error::Source image not found: $SOURCE_IMAGE"
-            exit 1
-          fi
-          
-          EXPECTED_DIGEST="${{ needs.validate.outputs.image-digest }}"
-          
-          if [ "$ACTUAL_DIGEST" != "$EXPECTED_DIGEST" ]; then
-            echo "::error::Source image digest mismatch!"
-            echo "::error::Expected: $EXPECTED_DIGEST"
-            echo "::error::Actual: $ACTUAL_DIGEST"
-            exit 1
-          fi
-          
-          echo "✅ Source image verified with digest: $ACTUAL_DIGEST"
+          SOURCE_ECR="${{ needs.validate.outputs.source-ecr }}"
+          VERSION="${{ inputs.version }}"
+
+          jq -c '.images[]' artifact/artifact-manifest.json | while read IMAGE; do
+            REPOSITORY=$(echo "$IMAGE" | jq -r '.repository')
+            EXPECTED_DIGEST=$(echo "$IMAGE" | jq -r '.digest')
+
+            SOURCE_IMAGE="${SOURCE_ECR}/${REPOSITORY}:${VERSION}"
+
+            echo "Verifying ${SOURCE_IMAGE}"
+
+            ACTUAL_DIGEST=$(crane digest "$SOURCE_IMAGE" 2>/dev/null || echo "NOT_FOUND")
+
+            if [ "$ACTUAL_DIGEST" = "NOT_FOUND" ]; then
+              echo "::error::Source image not found: $SOURCE_IMAGE"
+              exit 1
+            fi
+
+            if [ "$ACTUAL_DIGEST" != "$EXPECTED_DIGEST" ]; then
+              echo "::error::Digest mismatch for ${REPOSITORY}"
+              echo "Expected: $EXPECTED_DIGEST"
+              echo "Actual  : $ACTUAL_DIGEST"
+              exit 1
+            fi
+
+            echo "✅ ${REPOSITORY} verified"
+          done
 
       - name: Configure AWS credentials (target account for ECR push)
         uses: aws-actions/configure-aws-credentials@v6
@@ -320,46 +361,60 @@ jobs:
             crane auth login ${{ needs.validate.outputs.target-ecr }} -u AWS --password-stdin
           echo "✅ Logged in to target ECR: ${{ needs.validate.outputs.target-ecr }}"
 
-      - name: Ensure ECR repository exists in target
+      - name: Ensure ECR repositories exist
         run: |
-          REPO="${{ needs.validate.outputs.image-repository }}"
-          
-          # Create repository if it doesn't exist
-          aws ecr describe-repositories --repository-names "$REPO" --region ${{ vars.AWS_REGION }} 2>/dev/null || \
-            aws ecr create-repository --repository-name "$REPO" --region ${{ vars.AWS_REGION }} \
+          jq -c '.images[]' artifact/artifact-manifest.json | while read IMAGE; do
+            REPO=$(echo "$IMAGE" | jq -r '.repository')
+
+            aws ecr describe-repositories \
+              --repository-names "$REPO" \
+              --region "${{ vars.AWS_REGION }}" >/dev/null 2>&1 || \
+            aws ecr create-repository \
+              --repository-name "$REPO" \
+              --region "${{ vars.AWS_REGION }}" \
               --image-scanning-configuration scanOnPush=true \
               --encryption-configuration encryptionType=AES256
-          
-          echo "✅ ECR repository ready: $REPO"
 
-      - name: Copy image to target account
-        run: |
-          SOURCE_IMAGE="${{ needs.validate.outputs.source-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
-          TARGET_IMAGE="${{ needs.validate.outputs.target-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
-          
-          echo "Copying image..."
-          echo "  Source: $SOURCE_IMAGE"
-          echo "  Target: $TARGET_IMAGE"
-          
-          crane copy "$SOURCE_IMAGE" "$TARGET_IMAGE"
-          
-          echo "✅ Image copied successfully"
+            echo "✅ Repository ready: $REPO"
+          done
 
-      - name: Verify target image digest
+      - name: Copy image(s) to target account
         run: |
-          TARGET_IMAGE="${{ needs.validate.outputs.target-ecr }}/${{ needs.validate.outputs.image-repository }}:${{ inputs.version }}"
-          
-          TARGET_DIGEST=$(crane digest "$TARGET_IMAGE")
-          EXPECTED_DIGEST="${{ needs.validate.outputs.image-digest }}"
-          
-          if [ "$TARGET_DIGEST" != "$EXPECTED_DIGEST" ]; then
-            echo "::error::Target image digest mismatch after copy!"
-            echo "::error::Expected: $EXPECTED_DIGEST"
-            echo "::error::Actual: $TARGET_DIGEST"
-            exit 1
-          fi
-          
-          echo "✅ Target image verified with digest: $TARGET_DIGEST"
+          SOURCE_ECR="${{ needs.validate.outputs.source-ecr }}"
+          TARGET_ECR="${{ needs.validate.outputs.target-ecr }}"
+          VERSION="${{ inputs.version }}"
+
+          jq -c '.images[]' artifact/artifact-manifest.json | while read IMAGE; do
+            REPOSITORY=$(echo "$IMAGE" | jq -r '.repository')
+
+            SOURCE_IMAGE="${SOURCE_ECR}/${REPOSITORY}:${VERSION}"
+            TARGET_IMAGE="${TARGET_ECR}/${REPOSITORY}:${VERSION}"
+
+            echo "Copying ${SOURCE_IMAGE}"
+            crane copy "$SOURCE_IMAGE" "$TARGET_IMAGE"
+            echo "✅ ${REPOSITORY} copied"
+          done
+
+      - name: Verify target image(s)
+        run: |
+          TARGET_ECR="${{ needs.validate.outputs.target-ecr }}"
+          VERSION="${{ inputs.version }}"
+
+          jq -c '.images[]' artifact/artifact-manifest.json | while read IMAGE; do
+            REPOSITORY=$(echo "$IMAGE" | jq -r '.repository')
+            EXPECTED_DIGEST=$(echo "$IMAGE" | jq -r '.digest')
+
+            TARGET_IMAGE="${TARGET_ECR}/${REPOSITORY}:${VERSION}"
+
+            TARGET_DIGEST=$(crane digest "$TARGET_IMAGE")
+
+            if [ "$TARGET_DIGEST" != "$EXPECTED_DIGEST" ]; then
+              echo "::error::Digest mismatch for ${REPOSITORY}"
+              exit 1
+            fi
+
+            echo "✅ ${REPOSITORY} verified"
+          done
 
   # ============================================
   # JOB: SKIP SUMMARY
