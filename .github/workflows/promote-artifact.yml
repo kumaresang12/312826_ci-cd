@@ -360,38 +360,22 @@ jobs:
           aws ecr get-login-password --region ${{ vars.AWS_REGION }} | \
             crane auth login ${{ needs.validate.outputs.target-ecr }} -u AWS --password-stdin
           echo "✅ Logged in to target ECR: ${{ needs.validate.outputs.target-ecr }}"
-      - name: Verify ECR repositories
+      - name: Ensure ECR repositories exist
         run: |
           jq -c '.images[]' artifact/artifact-manifest.json | while read IMAGE; do
             REPO=$(echo "$IMAGE" | jq -r '.repository')
 
-            echo "===================================="
-            echo "Repository : $REPO"
-
-            aws sts get-caller-identity
-
             aws ecr describe-repositories \
               --repository-names "$REPO" \
-              --region "${{ vars.AWS_REGION }}"
+              --region "${{ vars.AWS_REGION }}" >/dev/null 2>&1 || \
+            aws ecr create-repository \
+              --repository-name "$REPO" \
+              --region "${{ vars.AWS_REGION }}" \
+              --image-scanning-configuration scanOnPush=true \
+              --encryption-configuration encryptionType=AES256
 
-            echo "✅ Repository exists"
+            echo "✅ Repository ready: $REPO"
           done
-      #- name: Ensure ECR repositories exist
-        #run: |
-          #jq -c '.images[]' artifact/artifact-manifest.json | while read IMAGE; do
-            #REPO=$(echo "$IMAGE" | jq -r '.repository')
-
-            #aws ecr describe-repositories \
-              #--repository-names "$REPO" \
-              #--region "${{ vars.AWS_REGION }}" >/dev/null 2>&1 || \
-            #aws ecr create-repository \
-              #--repository-name "$REPO" \
-              #--region "${{ vars.AWS_REGION }}" \
-              #--image-scanning-configuration scanOnPush=true \
-              #--encryption-configuration encryptionType=AES256
-
-            #echo "✅ Repository ready: $REPO"
-          #done
     
 
       - name: Copy image(s) to target account

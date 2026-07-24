@@ -813,7 +813,7 @@ jobs:
           APP="${{ inputs.application }}"
 
           echo "============================================"
-          echo "Waiting for all deployments"
+          echo "Waiting for deployment rollout"
           echo "Application : $APP"
           echo "Namespace   : $NAMESPACE"
           echo "============================================"
@@ -824,13 +824,18 @@ jobs:
             -o name)
 
           if [ -z "$DEPLOYMENTS" ]; then
-            echo "::error::No deployments found with label app.kubernetes.io/part-of=$APP"
+            echo "No deployments found with label app.kubernetes.io/part-of=$APP"
+            echo "Falling back to deployment name: $APP"
 
-            echo ""
-            echo "Available deployments:"
-            kubectl get deployments -n "$NAMESPACE"
-
-            exit 1
+            if kubectl get deployment "$APP" -n "$NAMESPACE" >/dev/null 2>&1; then
+              DEPLOYMENTS="deployment/$APP"
+            else
+              echo "::error::No deployment found for application: $APP"
+              echo ""
+              echo "Available deployments:"
+              kubectl get deployments -n "$NAMESPACE"
+              exit 1
+            fi
           fi
 
           FAILED=0
@@ -863,41 +868,64 @@ jobs:
           NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
           APP="${{ inputs.application }}"
 
-          echo "============================================"
-          echo "Deployments"
-          echo "============================================"
-
-          kubectl get deployment \
-            -n "$NAMESPACE" \
-            -l app.kubernetes.io/part-of="$APP"
-
-          echo ""
-          echo "============================================"
-          echo "Pods"
-          echo "============================================"
-
-          kubectl get pods \
+          DEPLOYMENTS=$(kubectl get deployment \
             -n "$NAMESPACE" \
             -l app.kubernetes.io/part-of="$APP" \
-            -o wide
+            -o name)
 
-          echo ""
-          echo "============================================"
-          echo "Services"
-          echo "============================================"
+          if [ -n "$DEPLOYMENTS" ]; then
+            echo "Using app.kubernetes.io/part-of label"
 
-          kubectl get svc \
-            -n "$NAMESPACE" \
-            -l app.kubernetes.io/part-of="$APP"
+            echo "============================================"
+            echo "Deployments"
+            echo "============================================"
+            kubectl get deployment \
+              -n "$NAMESPACE" \
+              -l app.kubernetes.io/part-of="$APP"
 
-          echo ""
-          echo "============================================"
-          echo "Ingress"
-          echo "============================================"
+            echo ""
+            echo "============================================"
+            echo "Pods"
+            echo "============================================"
+            kubectl get pods \
+              -n "$NAMESPACE" \
+              -l app.kubernetes.io/part-of="$APP" \
+              -o wide
 
-          kubectl get ingress \
-            -n "$NAMESPACE" \
-            -l app.kubernetes.io/part-of="$APP" || true
+            echo ""
+            echo "============================================"
+            echo "Services"
+            echo "============================================"
+            kubectl get svc \
+              -n "$NAMESPACE" \
+              -l app.kubernetes.io/part-of="$APP"
+
+            echo ""
+            echo "============================================"
+            echo "Ingress"
+            echo "============================================"
+            kubectl get ingress \
+              -n "$NAMESPACE" \
+              -l app.kubernetes.io/part-of="$APP" || true
+
+          else
+            echo "No app.kubernetes.io/part-of label found."
+            echo "Falling back to deployment name: $APP"
+
+            echo "============================================"
+            echo "Deployment"
+            echo "============================================"
+            kubectl get deployment "$APP" -n "$NAMESPACE"
+
+            echo ""
+            echo "============================================"
+            echo "Pods"
+            echo "============================================"
+            kubectl get pods \
+              -n "$NAMESPACE" \
+              --field-selector=status.phase!=Succeeded \
+              -o wide
+          fi
 
       - name: Remove Runner IP from EKS whitelist
         if: always()
