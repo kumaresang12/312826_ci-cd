@@ -25,8 +25,14 @@ run-name: "${{ inputs.clone-from != '' && format('Batch Clone [{0} → {1}]', in
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: '🎯 Target environment'
+        required: true
+        type: string
+        default: 'devops18'
+
       force-build:
-        description: 'Force build'
+        description: '🔨 Force build (otherwise deploys existing artifacts)'
         required: false
         type: boolean
         default: false
@@ -38,73 +44,69 @@ on:
         default: 'dev'
 
       clone-from:
-        description: 'Deploy from source environment'
+        description: '📋 Clone from source environment (skips build)'
         required: false
         type: string
         default: ''
 
-      environment:
-        description: 'Target environment'
-        required: true
-        type: string
-        default: 'devops18'
-
+      # ─── PRODUCT SELECTION ───────────────────────────────
       deploy-canvas:
-        description: 'Deploy Canvas'
+        description: 'Canvas'
         required: true
         type: boolean
         default: false
 
       deploy-integration-hub:
-        description: 'Deploy Integration Hub'
+        description: 'Integration Hub'
         required: true
         type: boolean
         default: false
 
       deploy-marketplace:
-        description: 'Deploy Marketplace'
+        description: 'Marketplace'
         required: true
         type: boolean
         default: false
 
       deploy-tools:
-        description: 'Deploy Tools'
+        description: 'Tools'
         required: true
         type: boolean
         default: false
 
       deploy-control-tower:
-        description: 'Deploy Control Tower'
+        description: 'Control Tower'
         required: true
         type: boolean
         default: false
 
       deploy-enterprise-memory:
-        description: 'Deploy Enterprise Memory'
+        description: 'Enterprise Memory'
         required: true
         type: boolean
         default: false
 
       deploy-ump:
-        description: 'Deploy UMP'
+        description: 'UMP'
         required: true
         type: boolean
         default: false
 
       deploy-talent-acquisition:
-        description: 'Deploy Talent Acquisition'
+        description: 'Talent Acquisition'
         required: true
         type: boolean
         default: false
 
       deploy-construct:
-        description: 'Deploy Construct'
+        description: 'Construct'
         required: true
         type: boolean
         default: false
 
+      # ─── OPTIONS ─────────────────────────────────────────
       dry-run:
-        description: 'Dry run (preview only)'
+        description: '👁️ Dry run (preview only)'
         required: false
         type: boolean
         default: false
