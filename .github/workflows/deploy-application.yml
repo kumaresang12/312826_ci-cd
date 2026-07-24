@@ -619,14 +619,23 @@ jobs:
 
           
           echo "Manifests path: $MANIFESTS_PATH"
+          echo "Artifact contents:"
+          find "${ARTIFACT_DIR}" -maxdepth 3 -type f | sort
 
-          # Navigate to manifests directory (configurable path from artifact manifest)
-          if [ -d "${ARTIFACT_DIR}/${MANIFESTS_PATH}" ]; then
-            cd "${ARTIFACT_DIR}/${MANIFESTS_PATH}"
-          else
-            echo "::warning::Manifests path '${ARTIFACT_DIR}/${MANIFESTS_PATH}' not found, trying artifact/"
-            cd "${ARTIFACT_DIR}"
-          fi
+          echo
+          echo "Directories:"
+          find "${ARTIFACT_DIR}" -maxdepth 3 -type d | sort
+
+          echo "================ Artifact Contents ================"
+          find "${ARTIFACT_DIR}" -maxdepth 4 | sort
+          echo "=================================================="
+                    # Navigate to manifests directory (configurable path from artifact manifest)
+                    if [ -d "${ARTIFACT_DIR}/${MANIFESTS_PATH}" ]; then
+                      cd "${ARTIFACT_DIR}/${MANIFESTS_PATH}"
+                    else
+                      echo "::warning::Manifests path '${ARTIFACT_DIR}/${MANIFESTS_PATH}' not found, trying artifact/"
+                      cd "${ARTIFACT_DIR}"
+                    fi
 
           # Install kustomize (pinned version with checksum verification)
           if ! command -v kustomize &> /dev/null; then
@@ -697,7 +706,11 @@ jobs:
             fi
           else
             # Fallback: concatenate all YAML files
-            cat *.yaml > "${OUTPUT_FILE}"
+            find . \
+              -maxdepth 1 \
+              -name "*.yaml" \
+              ! -name "rendered-manifests.yaml" \
+              -exec cat {} + > "$OUTPUT_FILE"
           fi
 
           # Replace image placeholder in rendered manifests (fallback for non-kustomize or edge cases)
