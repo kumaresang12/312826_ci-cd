@@ -269,8 +269,8 @@ jobs:
                 version=$(echo "$state" | jq -r '.deployment.version // empty')
                 if [ -n "$version" ]; then
                   tmp=$(mktemp)
-                  jq --arg a "$app" --arg v "$version" '. + {($a): $v}' "$VERSIONS_FILE" > "$tmp" && mv "$tmp" "$VERSIONS_FILE"
-                  filtered=$(echo "$filtered" | jq --arg a "$app" '. + [$a]')
+                  jq -c --arg a "$app" --arg v "$version" '. + {($a): $v}' "$VERSIONS_FILE" > "$tmp" && mv "$tmp" "$VERSIONS_FILE"
+                  filtered=$(echo "$filtered" | jq -c --arg a "$app" '. + [$a]')
                   echo "  ✅ ${app} → ${version}"
                 else
                   echo "::warning::${app}: state found in '${SOURCE_ENV}' but version field is empty — skipping"
