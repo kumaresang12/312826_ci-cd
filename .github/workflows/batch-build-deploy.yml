@@ -885,7 +885,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   deploy-integration-hub:
@@ -910,7 +909,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   deploy-marketplace:
@@ -935,7 +933,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   deploy-tools:
@@ -960,7 +957,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   deploy-control-tower:
@@ -985,7 +981,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   deploy-enterprise-memory:
@@ -1010,7 +1005,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   deploy-ump:
@@ -1035,7 +1029,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   deploy-talent-acquisition:
@@ -1060,7 +1053,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   deploy-construct:
@@ -1085,7 +1077,6 @@ jobs:
       version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
-      skip-whitelist: ${{ needs.eks-whitelist-setup.result == 'success' }}
     secrets: inherit
 
   # ============================================
