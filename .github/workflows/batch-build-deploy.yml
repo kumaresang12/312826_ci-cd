@@ -20,7 +20,7 @@
 # =============================================================================
 
 name: Batch Build and Deploy
-run-name: "${{ inputs.clone-from != '' && format('Batch Clone [{0} → {1}]', inputs.clone-from, inputs.environment) || format('Batch Build and Deploy [{0} → {1}]', inputs.ref, inputs.environment) }}"
+run-name: "${{ inputs.clone-from != '' && format('Batch Clone [{0} → {1}]', inputs.clone-from, inputs.environment) || format('Batch Build and Deploy [{0} → {1}]', inputs.ref, inputs.environment) }}${{ inputs.deploy-canvas && ' C' || '' }}${{ inputs.deploy-integration-hub && ' IH' || '' }}${{ inputs.deploy-marketplace && ' MP' || '' }}${{ inputs.deploy-tools && ' T' || '' }}${{ inputs.deploy-control-tower && ' CT' || '' }}${{ inputs.deploy-enterprise-memory && ' EM' || '' }}${{ inputs.deploy-ump && ' U' || '' }}${{ inputs.deploy-talent-acquisition && ' TA' || '' }}"
 
 on:
   workflow_dispatch:
