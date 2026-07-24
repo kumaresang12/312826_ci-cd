@@ -3,8 +3,8 @@
 # =============================================================================
 # Build-once deploy-many approach using version auto-{branch}-latest.
 #
-# Phase 1 – Build (parallel per product group, skipped when skip-build=true
-#   or clone-from is set):
+# Phase 1 – Build (parallel per product group, runs only when force-build=true
+#   and clone-from is not set):
 #   Each matrix job reads the app's config.yaml, triggers the build workflow
 #   in the source repo with version-override=auto-{branch}-latest, and waits.
 #
@@ -25,20 +25,20 @@ run-name: "${{ inputs.clone-from != '' && format('Batch Clone [{0} → {1}]', in
 on:
   workflow_dispatch:
     inputs:
-      ref:
-        description: 'Git branch to build from'
-        required: true
-        type: string
-        default: 'dev'
-
-      skip-build:
-        description: 'Skip build — deploy auto-{branch}-latest'
+      force-build:
+        description: 'Force build'
         required: false
         type: boolean
         default: false
 
+      ref:
+        description: 'Git branch to build from'
+        required: false
+        type: string
+        default: 'dev'
+
       clone-from:
-        description: 'Clone from source environment'
+        description: 'Deploy from source environment'
         required: false
         type: string
         default: ''
@@ -179,7 +179,7 @@ jobs:
           echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ steps.version.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Skip Build | ${{ inputs.skip-build }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Force Build | ${{ inputs.force-build }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Clone From | \`${{ inputs.clone-from || '—' }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
@@ -374,13 +374,13 @@ jobs:
   # One per product group. Each matrix item triggers
   # the build workflow in the application's own repo
   # and waits for it to complete.
-  # Skipped entirely when skip-build=true or clone-from is set.
+  # Skipped unless force-build=true (and clone-from is not set).
   # ============================================
 
   build-canvas:
     name: "Build Canvas / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-canvas == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-canvas == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -443,7 +443,7 @@ jobs:
   build-integration-hub:
     name: "Build Integration Hub / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-integration-hub == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-integration-hub == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -495,7 +495,7 @@ jobs:
   build-marketplace:
     name: "Build Marketplace / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-marketplace == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-marketplace == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -547,7 +547,7 @@ jobs:
   build-tools:
     name: "Build Tools / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-tools == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-tools == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -599,7 +599,7 @@ jobs:
   build-control-tower:
     name: "Build Control Tower / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-control-tower == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-control-tower == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -651,7 +651,7 @@ jobs:
   build-enterprise-memory:
     name: "Build Enterprise Memory / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-enterprise-memory == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-enterprise-memory == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -703,7 +703,7 @@ jobs:
   build-ump:
     name: "Build UMP / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-ump == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-ump == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -755,7 +755,7 @@ jobs:
   build-talent-acquisition:
     name: "Build Talent Acquisition / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-talent-acquisition == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-talent-acquisition == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -807,7 +807,7 @@ jobs:
   build-construct:
     name: "Build Construct / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-construct == true && inputs.skip-build == false && inputs.clone-from == ''
+    if: inputs.deploy-construct == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -1185,7 +1185,7 @@ jobs:
           echo "| Version | \`${{ needs.setup.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Clone From | \`${{ inputs.clone-from || '—' }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Skip Build | ${{ inputs.skip-build }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Force Build | ${{ inputs.force-build }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Product | Build | Deploy |" >> $GITHUB_STEP_SUMMARY
