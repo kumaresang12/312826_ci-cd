@@ -327,65 +327,6 @@ jobs:
           jq -r 'to_entries[] | "| `\(.key)` | `\(.value)` |"' "$VERSIONS_FILE" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
-  # JOB: EKS WHITELIST SETUP
-  # Whitelists this run's runner IP in the EKS cluster
-  # once, before all deploy groups start. All deploy-
-  # application.yml calls then use skip-whitelist: true
-  # to skip the per-app add/wait/remove cycle.
-  #
-  # IMPORTANT: This optimization relies on GitHub-hosted
-  # runners in the same workflow run sharing the same
-  # outgoing NAT IP (common in GitHub's infrastructure
-  # due to shared NAT gateways, but not guaranteed).
-  # With self-hosted runners configured behind a fixed
-  # NAT IP this is always correct.
-  # If runners use different outgoing IPs, kubectl calls
-  # will fail; in that case remove skip-whitelist: true
-  # from the deploy jobs to restore per-app whitelisting.
-  # ============================================
-  eks-whitelist-setup:
-    name: EKS Whitelist Setup
-    needs: setup
-    if: |
-      inputs.deploy-canvas == true ||
-      inputs.deploy-integration-hub == true ||
-      inputs.deploy-marketplace == true ||
-      inputs.deploy-tools == true ||
-      inputs.deploy-control-tower == true ||
-      inputs.deploy-enterprise-memory == true ||
-      inputs.deploy-ump == true ||
-      inputs.deploy-talent-acquisition == true ||
-      inputs.deploy-construct == true ||
-      inputs.deploy-sec-gov == true
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
-    outputs:
-      runner-ip:    ${{ steps.whitelist.outputs.runner-ip }}
-      cluster-name: ${{ steps.whitelist.outputs.eks-cluster-name }}
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Add runner IP to EKS whitelist
-        id: whitelist
-        uses: ./.github/actions/setup-eks-access
-        with:
-          environment: ${{ inputs.environment }}
-          aws-region: ${{ vars.AWS_REGION }}
-          whitelist-runner-ip: 'true'
-
-      - name: Wait for EKS API
-        uses: ./.github/actions/wait-for-eks-api
-        with:
-          eks-cluster-name: ${{ steps.whitelist.outputs.eks-cluster-name }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-  # ============================================
   # BUILD JOBS
   # One per product group. Each matrix item triggers
   # the build workflow in the application's own repo
@@ -933,14 +874,13 @@ jobs:
 
   deploy-canvas:
     name: Deploy Canvas
-    needs: [setup, build-canvas, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-canvas, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-canvas == true &&
       needs.setup.result == 'success' &&
       (needs.build-canvas.result == 'success' || needs.build-canvas.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.canvas-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -957,14 +897,13 @@ jobs:
 
   deploy-integration-hub:
     name: Deploy Integration Hub
-    needs: [setup, build-integration-hub, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-integration-hub, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-integration-hub == true &&
       needs.setup.result == 'success' &&
       (needs.build-integration-hub.result == 'success' || needs.build-integration-hub.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.integration-hub-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -981,14 +920,13 @@ jobs:
 
   deploy-marketplace:
     name: Deploy Marketplace
-    needs: [setup, build-marketplace, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-marketplace, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-marketplace == true &&
       needs.setup.result == 'success' &&
       (needs.build-marketplace.result == 'success' || needs.build-marketplace.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.marketplace-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -1005,14 +943,13 @@ jobs:
 
   deploy-tools:
     name: Deploy Tools
-    needs: [setup, build-tools, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-tools, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-tools == true &&
       needs.setup.result == 'success' &&
       (needs.build-tools.result == 'success' || needs.build-tools.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.tools-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -1029,14 +966,13 @@ jobs:
 
   deploy-control-tower:
     name: Deploy Control Tower
-    needs: [setup, build-control-tower, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-control-tower, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-control-tower == true &&
       needs.setup.result == 'success' &&
       (needs.build-control-tower.result == 'success' || needs.build-control-tower.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.control-tower-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -1053,14 +989,13 @@ jobs:
 
   deploy-enterprise-memory:
     name: Deploy Enterprise Memory
-    needs: [setup, build-enterprise-memory, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-enterprise-memory, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-enterprise-memory == true &&
       needs.setup.result == 'success' &&
       (needs.build-enterprise-memory.result == 'success' || needs.build-enterprise-memory.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.enterprise-memory-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -1077,14 +1012,13 @@ jobs:
 
   deploy-ump:
     name: Deploy UMP
-    needs: [setup, build-ump, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-ump, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-ump == true &&
       needs.setup.result == 'success' &&
       (needs.build-ump.result == 'success' || needs.build-ump.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.ump-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -1101,14 +1035,13 @@ jobs:
 
   deploy-talent-acquisition:
     name: Deploy Talent Acquisition
-    needs: [setup, build-talent-acquisition, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-talent-acquisition, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-talent-acquisition == true &&
       needs.setup.result == 'success' &&
       (needs.build-talent-acquisition.result == 'success' || needs.build-talent-acquisition.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.talent-acquisition-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -1125,14 +1058,13 @@ jobs:
 
   deploy-construct:
     name: Deploy Construct
-    needs: [setup, build-construct, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-construct, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-construct == true &&
       needs.setup.result == 'success' &&
       (needs.build-construct.result == 'success' || needs.build-construct.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.construct-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -1149,14 +1081,13 @@ jobs:
 
   deploy-sec-gov:
     name: Deploy Sec-Gov
-    needs: [setup, build-sec-gov, resolve-clone-versions, eks-whitelist-setup]
+    needs: [setup, build-sec-gov, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-sec-gov == true &&
       needs.setup.result == 'success' &&
       (needs.build-sec-gov.result == 'success' || needs.build-sec-gov.result == 'skipped') &&
       (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
-      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
       (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.sec-gov-has-apps == 'true')
     strategy:
       fail-fast: false
@@ -1172,70 +1103,6 @@ jobs:
     secrets: inherit
 
   # ============================================
-  # JOB: EKS WHITELIST CLEANUP
-  # Removes the runner IP that eks-whitelist-setup
-  # added. Targets the specific IP stored in job
-  # outputs rather than the current runner's IP.
-  # ============================================
-  eks-whitelist-cleanup:
-    name: EKS Whitelist Cleanup
-    needs:
-      - setup
-      - eks-whitelist-setup
-      - deploy-canvas
-      - deploy-integration-hub
-      - deploy-marketplace
-      - deploy-tools
-      - deploy-control-tower
-      - deploy-enterprise-memory
-      - deploy-ump
-      - deploy-talent-acquisition
-      - deploy-construct
-    if: always() && needs.eks-whitelist-setup.result == 'success'
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
-    steps:
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Remove whitelisted runner IP from EKS
-        env:
-          CLUSTER_NAME: ${{ needs.eks-whitelist-setup.outputs.cluster-name }}
-          RUNNER_IP:    ${{ needs.eks-whitelist-setup.outputs.runner-ip }}
-          AWS_REGION:   ${{ vars.AWS_REGION }}
-        run: |
-          set -euo pipefail
-          RUNNER_CIDR="${RUNNER_IP}/32"
-
-          EXISTING_CIDRS=$(aws eks describe-cluster \
-            --name "$CLUSTER_NAME" \
-            --region "$AWS_REGION" \
-            --query 'cluster.resourcesVpcConfig.publicAccessCidrs' \
-            --output text)
-
-          if ! echo "$EXISTING_CIDRS" | tr '\t' '\n' | grep -q "^${RUNNER_CIDR}$"; then
-            echo "IP ${RUNNER_CIDR} not found in whitelist — already removed."
-            exit 0
-          fi
-
-          NEW_CIDRS=$(echo "$EXISTING_CIDRS" | tr '\t' '\n' | grep -v "^${RUNNER_CIDR}$" | tr '\n' ',' | sed 's/,$//')
-          [ -z "$NEW_CIDRS" ] && NEW_CIDRS="192.0.2.1/32"
-
-          aws eks wait cluster-active --name "$CLUSTER_NAME" --region "$AWS_REGION"
-
-          aws eks update-cluster-config \
-            --name "$CLUSTER_NAME" \
-            --region "$AWS_REGION" \
-            --resources-vpc-config publicAccessCidrs="$NEW_CIDRS" \
-            --no-cli-pager
-
-          aws eks wait cluster-active --name "$CLUSTER_NAME" --region "$AWS_REGION"
-          echo "✅ Removed ${RUNNER_CIDR} from EKS whitelist"
-
-  # ============================================
   # JOB: SUMMARY
   # ============================================
   summary:
@@ -1244,8 +1111,6 @@ jobs:
     needs:
       - setup
       - resolve-clone-versions
-      - eks-whitelist-setup
-      - eks-whitelist-cleanup
       - build-canvas
       - build-integration-hub
       - build-marketplace
@@ -1255,6 +1120,7 @@ jobs:
       - build-ump
       - build-talent-acquisition
       - build-construct
+      - build-sec-gov
       - deploy-canvas
       - deploy-integration-hub
       - deploy-marketplace
@@ -1264,6 +1130,7 @@ jobs:
       - deploy-ump
       - deploy-talent-acquisition
       - deploy-construct
+      - deploy-sec-gov
     if: always()
 
     steps:
@@ -1301,6 +1168,7 @@ jobs:
           echo "| UMP | $(status_icon '${{ needs.build-ump.result }}') | $(status_icon '${{ needs.deploy-ump.result }}') |" >> $GITHUB_STEP_SUMMARY
           echo "| Talent Acquisition | $(status_icon '${{ needs.build-talent-acquisition.result }}') | $(status_icon '${{ needs.deploy-talent-acquisition.result }}') |" >> $GITHUB_STEP_SUMMARY
           echo "| Construct | $(status_icon '${{ needs.build-construct.result }}') | $(status_icon '${{ needs.deploy-construct.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Sec-Gov | $(status_icon '${{ needs.build-sec-gov.result }}') | $(status_icon '${{ needs.deploy-sec-gov.result }}') |" >> $GITHUB_STEP_SUMMARY
 
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "_Completed at $(date -u +"%Y-%m-%d %H:%M:%S UTC")_" >> $GITHUB_STEP_SUMMARY
