@@ -29,7 +29,7 @@ on:
         description: '🎯 Target environment'
         required: true
         type: string
-        default: 'devops18'
+        default: ''
 
       force-build:
         description: '🔨 Force build'
@@ -104,6 +104,12 @@ on:
         type: boolean
         default: false
 
+      deploy-sec-gov:
+        description: 'Sec-Gov'
+        required: true
+        type: boolean
+        default: false
+
       # ─── OPTIONS ─────────────────────────────────────────
       dry-run:
         description: '👁️ Dry run (preview only)'
@@ -139,6 +145,7 @@ jobs:
       ump-apps:               ${{ steps.apps.outputs.ump }}
       talent-acquisition-apps: ${{ steps.apps.outputs.talent-acquisition }}
       construct-apps:         ${{ steps.apps.outputs.construct }}
+      sec-gov-apps:           ${{ steps.apps.outputs.sec-gov }}
 
     steps:
       - uses: actions/checkout@v6
@@ -162,15 +169,16 @@ jobs:
       - name: Define application groups
         id: apps
         run: |
-          echo 'canvas=["canvas-backend","canvas-web","canvas-opa","canvas-collab","notification-service"]'                                                                       >> $GITHUB_OUTPUT
+          echo 'canvas=["canvas-backend","canvas-web","canvas-opa","canvas-collab","notification-service","microsite"]'                                                                       >> $GITHUB_OUTPUT
           echo 'integration-hub=["integration-hub","ih-agents-code-builder","ih-agents-code-deployer","ih-agents-multiagent"]'                             >> $GITHUB_OUTPUT
-          echo 'marketplace=["a2avalidator","code-structure","compliance-generation","marketplace-ui","mkp-api","databasemcp","milvus-mcp","objectstoremcp","scm-mcp","secretstore-mcp","neumpmcp","superadmin-api","superadmin-ui","sec-gov-control-plane-api","guardrails-service","helmgenerator-agent","imagegenerator-agent","lang-translation-agent","security-agent","responsible-ai","runagent","microsite"]' >> $GITHUB_OUTPUT
+          echo 'marketplace=["a2avalidator","code-structure","compliance-generation","marketplace-ui","mkp-api","databasemcp","milvus-mcp","objectstoremcp","scm-mcp","secretstore-mcp","neumpmcp","superadmin-api","superadmin-ui","guardrails-service","helmgenerator-agent","imagegenerator-agent","lang-translation-agent","security-agent","responsible-ai","runagent"]' >> $GITHUB_OUTPUT
           echo 'tools=["tools-api","tools-mcp"]'                                                                                                           >> $GITHUB_OUTPUT
           echo 'control-tower=["control-tower"]'                                                                                                           >> $GITHUB_OUTPUT
           echo 'enterprise-memory=["enterprise-memory","canvas-em-backend","canvas-em-web"]'                                                               >> $GITHUB_OUTPUT
           echo 'ump=["ump-api","ump-canvas-backend","ump-canvas-web","ump-enterprise-memory"]'                                                             >> $GITHUB_OUTPUT
           echo 'talent-acquisition=["thr-ta-agents","thr-ta-api","thr-ta-mcp","thr-ta-ui"]'                                                                >> $GITHUB_OUTPUT
           echo 'construct=["construct-asl"]'                                                                                                               >> $GITHUB_OUTPUT
+          echo 'sec-gov=["sec-gov-control-plane-api"]'                                                                                                      >> $GITHUB_OUTPUT
 
       - name: Summary
         run: |
@@ -196,6 +204,7 @@ jobs:
           echo "| UMP | ${{ inputs.deploy-ump && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Talent Acquisition | ${{ inputs.deploy-talent-acquisition && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Construct | ${{ inputs.deploy-construct && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Sec-Gov | ${{ inputs.deploy-sec-gov && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
   # JOB: RESOLVE CLONE-FROM VERSIONS
@@ -231,6 +240,8 @@ jobs:
       talent-acquisition-has-apps:  ${{ steps.resolve.outputs.talent-acquisition-has-apps }}
       construct-apps:               ${{ steps.resolve.outputs.construct-apps }}
       construct-has-apps:           ${{ steps.resolve.outputs.construct-has-apps }}
+      sec-gov-apps:                 ${{ steps.resolve.outputs.sec-gov-apps }}
+      sec-gov-has-apps:             ${{ steps.resolve.outputs.sec-gov-has-apps }}
 
     steps:
       - name: Configure AWS credentials
@@ -252,6 +263,7 @@ jobs:
           UMP_APPS:                ${{ inputs.deploy-ump            && needs.setup.outputs.ump-apps                || '[]' }}
           TALENT_ACQUISITION_APPS: ${{ inputs.deploy-talent-acquisition && needs.setup.outputs.talent-acquisition-apps || '[]' }}
           CONSTRUCT_APPS:          ${{ inputs.deploy-construct      && needs.setup.outputs.construct-apps          || '[]' }}
+          SEC_GOV_APPS:            ${{ inputs.deploy-sec-gov        && needs.setup.outputs.sec-gov-apps            || '[]' }}
         run: |
           set -euo pipefail
           BUCKET="${{ env.S3_ARTIFACT_BUCKET }}"
@@ -301,6 +313,7 @@ jobs:
           resolve_group "UMP"                "$UMP_APPS"                "ump"
           resolve_group "Talent Acquisition" "$TALENT_ACQUISITION_APPS" "talent-acquisition"
           resolve_group "Construct"          "$CONSTRUCT_APPS"          "construct"
+          resolve_group "Sec-Gov"            "$SEC_GOV_APPS"            "sec-gov"
 
           echo "versions=$(cat "$VERSIONS_FILE")" >> "$GITHUB_OUTPUT"
 
@@ -342,7 +355,8 @@ jobs:
       inputs.deploy-enterprise-memory == true ||
       inputs.deploy-ump == true ||
       inputs.deploy-talent-acquisition == true ||
-      inputs.deploy-construct == true
+      inputs.deploy-construct == true ||
+      inputs.deploy-sec-gov == true
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     outputs:
@@ -858,6 +872,58 @@ jobs:
             }
             core.setFailed('Timeout');
 
+  build-sec-gov:
+    name: "Build Sec-Gov / ${{ matrix.application }}"
+    needs: setup
+    if: inputs.deploy-sec-gov == true && inputs.force-build == true && inputs.clone-from == ''
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.sec-gov-apps) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
+
   # ============================================
   # DEPLOY JOBS
   # One per product group. Each waits for its
@@ -1073,6 +1139,30 @@ jobs:
       max-parallel: 1
       matrix:
         application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.construct-apps) || fromJson(needs.setup.outputs.construct-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-sec-gov:
+    name: Deploy Sec-Gov
+    needs: [setup, build-sec-gov, resolve-clone-versions, eks-whitelist-setup]
+    if: |
+      always() &&
+      inputs.deploy-sec-gov == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-sec-gov.result == 'success' || needs.build-sec-gov.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (needs.eks-whitelist-setup.result == 'success' || needs.eks-whitelist-setup.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.sec-gov-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.sec-gov-apps) || fromJson(needs.setup.outputs.sec-gov-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
