@@ -593,11 +593,11 @@ jobs:
           }
           EOF
 
-    - name: Upload image metadata
-      uses: actions/upload-artifact@v4
-      with:
-        name: image-metadata-${{ inputs.app-name }}
-        path: image-metadata.json
+      - name: Upload image metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-metadata-${{ inputs.app-name }}
+          path: image-metadata.json
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
