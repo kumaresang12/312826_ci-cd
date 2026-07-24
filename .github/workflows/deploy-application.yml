@@ -101,12 +101,6 @@ on:
         type: boolean
         default: false
 
-      skip-whitelist:
-        description: 'Skip EKS IP whitelisting — use when the caller manages the whitelist at a higher level (e.g. eks-whitelist-setup in batch-build-deploy.yml)'
-        required: false
-        type: boolean
-        default: false
-
   # Allow calling from other workflows
   workflow_call:
     inputs:
@@ -129,12 +123,6 @@ on:
         default: ''
       dry-run:
         description: 'Dry run mode'
-        required: false
-        type: boolean
-        default: false
-
-      skip-whitelist:
-        description: 'Skip EKS IP whitelisting — use when the caller manages the whitelist at a higher level (e.g. eks-whitelist-setup in batch-build-deploy.yml)'
         required: false
         type: boolean
         default: false
@@ -449,18 +437,17 @@ jobs:
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
-          whitelist-runner-ip: ${{ inputs.skip-whitelist != true && 'true' || 'false' }}
+          whitelist-runner-ip: 'true'
 
       - name: Wait for EKS API access propagation
         id: wait-eks-api
-        if: inputs.skip-whitelist != true
         uses: ./.github/actions/wait-for-eks-api
         with:
           eks-cluster-name: ${{ inputs.environment }}-riai-eks
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Fail if EKS API is still unreachable
-        if: inputs.skip-whitelist != true && steps.wait-eks-api.outputs.reachable != 'true'
+        if: steps.wait-eks-api.outputs.reachable != 'true'
         run: |
           echo "::error::EKS Kubernetes API is not reachable after waiting; aborting deploy."
           exit 1
@@ -795,7 +782,7 @@ jobs:
           kubectl get services -n "$NAMESPACE"
 
       - name: Remove Runner IP from EKS whitelist
-        if: always() && inputs.skip-whitelist != true
+        if: always()
         uses: ./.github/actions/eks-ip-whitelist
         with:
           action: remove
@@ -844,7 +831,8 @@ jobs:
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
-          whitelist-runner-ip: ${{ inputs.skip-whitelist != true && 'true' || 'false' }}
+          whitelist-runner-ip: 'true'
+
 
       - name: Install Helm
         uses: azure/setup-helm@v3
@@ -1033,7 +1021,7 @@ jobs:
           kubectl get pods -n "$NAMESPACE"
 
       - name: Remove Runner IP from EKS whitelist
-        if: always() && inputs.skip-whitelist != true
+        if: always()
         uses: ./.github/actions/eks-ip-whitelist
         with:
           action: remove
