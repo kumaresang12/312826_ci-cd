@@ -452,6 +452,11 @@ jobs:
           
           echo "✅ Packaged K8s manifests from: $MANIFESTS_PATH"
 
+          echo "========================"
+          echo "Tar Contents"
+          echo "========================"
+          tar -tzvf k8s-manifests.tar.gz
+
       - name: Package ECS artifacts
         if: inputs.deployment-type == 'ecs'
         run: |
