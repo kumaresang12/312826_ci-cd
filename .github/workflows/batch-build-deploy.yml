@@ -241,15 +241,15 @@ jobs:
         id: resolve
         env:
           SOURCE_ENV:              ${{ inputs.clone-from }}
-          CANVAS_APPS:             ${{ needs.setup.outputs.canvas-apps }}
-          INTEGRATION_HUB_APPS:    ${{ needs.setup.outputs.integration-hub-apps }}
-          MARKETPLACE_APPS:        ${{ needs.setup.outputs.marketplace-apps }}
-          TOOLS_APPS:              ${{ needs.setup.outputs.tools-apps }}
-          CONTROL_TOWER_APPS:      ${{ needs.setup.outputs.control-tower-apps }}
-          ENTERPRISE_MEMORY_APPS:  ${{ needs.setup.outputs.enterprise-memory-apps }}
-          UMP_APPS:                ${{ needs.setup.outputs.ump-apps }}
-          TALENT_ACQUISITION_APPS: ${{ needs.setup.outputs.talent-acquisition-apps }}
-          CONSTRUCT_APPS:          ${{ needs.setup.outputs.construct-apps }}
+          CANVAS_APPS:             ${{ inputs.deploy-canvas         && needs.setup.outputs.canvas-apps             || '[]' }}
+          INTEGRATION_HUB_APPS:    ${{ inputs.deploy-integration-hub && needs.setup.outputs.integration-hub-apps   || '[]' }}
+          MARKETPLACE_APPS:        ${{ inputs.deploy-marketplace    && needs.setup.outputs.marketplace-apps        || '[]' }}
+          TOOLS_APPS:              ${{ inputs.deploy-tools          && needs.setup.outputs.tools-apps              || '[]' }}
+          CONTROL_TOWER_APPS:      ${{ inputs.deploy-control-tower  && needs.setup.outputs.control-tower-apps      || '[]' }}
+          ENTERPRISE_MEMORY_APPS:  ${{ inputs.deploy-enterprise-memory && needs.setup.outputs.enterprise-memory-apps || '[]' }}
+          UMP_APPS:                ${{ inputs.deploy-ump            && needs.setup.outputs.ump-apps                || '[]' }}
+          TALENT_ACQUISITION_APPS: ${{ inputs.deploy-talent-acquisition && needs.setup.outputs.talent-acquisition-apps || '[]' }}
+          CONSTRUCT_APPS:          ${{ inputs.deploy-construct      && needs.setup.outputs.construct-apps          || '[]' }}
         run: |
           set -euo pipefail
           BUCKET="${{ env.S3_ARTIFACT_BUCKET }}"
