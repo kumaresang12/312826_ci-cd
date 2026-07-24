@@ -266,7 +266,7 @@ jobs:
             while IFS= read -r app; do
               S3_KEY="state/${SOURCE_ENV}/${app}/current.json"
               if state=$(aws s3 cp "s3://${BUCKET}/${S3_KEY}" - 2>/dev/null); then
-                version=$(echo "$state" | jq -r '.version // empty')
+                version=$(echo "$state" | jq -r '.deployment.version // empty')
                 if [ -n "$version" ]; then
                   tmp=$(mktemp)
                   jq --arg a "$app" --arg v "$version" '. + {($a): $v}' "$VERSIONS_FILE" > "$tmp" && mv "$tmp" "$VERSIONS_FILE"
