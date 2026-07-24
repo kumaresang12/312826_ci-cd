@@ -295,7 +295,7 @@ jobs:
             done < <(echo "$apps_json" | jq -r '.[]')
 
             if [ "$(echo "$filtered" | jq 'length')" -eq 0 ]; then
-              echo "::warning::No apps from ${label} group found in '${SOURCE_ENV}' — group will be skipped"
+              echo "::warning::No apps from ${label} group — group will be skipped"
               echo "${out_key}-apps=[]" >> "$GITHUB_OUTPUT"
               echo "${out_key}-has-apps=false" >> "$GITHUB_OUTPUT"
             else
