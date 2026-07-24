@@ -212,6 +212,7 @@ jobs:
       image-repository: ${{ steps.artifact.outputs.image-repository }}
       has-deploy-values: ${{ steps.artifact.outputs.has-deploy-values }}
       manifests-path: ${{ steps.artifact.outputs.manifests-path }}
+      image-count: ${{ steps.artifact.outputs.image-count }}
 
     steps:
       - uses: actions/checkout@v6
