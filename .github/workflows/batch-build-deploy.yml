@@ -3,17 +3,24 @@
 # =============================================================================
 # Build-once deploy-many approach using version auto-{branch}-latest.
 #
-# Phase 1 – Build (parallel per product group, skipped when skip-build=true):
+# Phase 1 – Build (parallel per product group, skipped when skip-build=true
+#   or clone-from is set):
 #   Each matrix job reads the app's config.yaml, triggers the build workflow
 #   in the source repo with version-override=auto-{branch}-latest, and waits.
 #
 # Phase 2 – Deploy (parallel per product group):
 #   Calls deploy-application.yml for each app with version=auto-{branch}-latest.
 #   Each deploy group waits for its corresponding build group to finish.
+#
+# Clone-From Mode (clone-from input set):
+#   Skips build entirely. Reads s3://312826-riai-deployment-artifacts/state/
+#   {source-env}/{app}/current.json to resolve the version currently deployed
+#   in the source environment, then deploys that exact version to the target.
+#   Apps not found in the source environment are skipped with a warning.
 # =============================================================================
 
 name: Batch Build and Deploy
-run-name: "Batch Build and Deploy [${{ inputs.ref }} → ${{ inputs.environment }}]"
+run-name: "${{ inputs.clone-from != '' && format('Batch Clone [{0} → {1}]', inputs.clone-from, inputs.environment) || format('Batch Build and Deploy [{0} → {1}]', inputs.ref, inputs.environment) }}"
 
 on:
   workflow_dispatch:
@@ -29,6 +36,12 @@ on:
         required: false
         type: boolean
         default: false
+
+      clone-from:
+        description: 'Clone from source environment'
+        required: false
+        type: string
+        default: ''
 
       environment:
         description: 'Target environment'
@@ -167,6 +180,7 @@ jobs:
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ steps.version.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Skip Build | ${{ inputs.skip-build }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Clone From | \`${{ inputs.clone-from || '—' }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Product | Selected |" >> $GITHUB_STEP_SUMMARY
@@ -182,17 +196,133 @@ jobs:
           echo "| Construct | ${{ inputs.deploy-construct && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
+  # JOB: RESOLVE CLONE-FROM VERSIONS
+  # Reads S3 state for the source environment to
+  # determine which version of each app to deploy.
+  # Only runs when clone-from input is set.
+  # Apps not found in the source environment are
+  # removed from the matrix with a warning.
+  # ============================================
+  resolve-clone-versions:
+    name: Resolve Clone-From Versions
+    needs: setup
+    if: inputs.clone-from != ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      versions:                     ${{ steps.resolve.outputs.versions }}
+      canvas-apps:                  ${{ steps.resolve.outputs.canvas-apps }}
+      canvas-has-apps:              ${{ steps.resolve.outputs.canvas-has-apps }}
+      integration-hub-apps:         ${{ steps.resolve.outputs.integration-hub-apps }}
+      integration-hub-has-apps:     ${{ steps.resolve.outputs.integration-hub-has-apps }}
+      marketplace-apps:             ${{ steps.resolve.outputs.marketplace-apps }}
+      marketplace-has-apps:         ${{ steps.resolve.outputs.marketplace-has-apps }}
+      tools-apps:                   ${{ steps.resolve.outputs.tools-apps }}
+      tools-has-apps:               ${{ steps.resolve.outputs.tools-has-apps }}
+      control-tower-apps:           ${{ steps.resolve.outputs.control-tower-apps }}
+      control-tower-has-apps:       ${{ steps.resolve.outputs.control-tower-has-apps }}
+      enterprise-memory-apps:       ${{ steps.resolve.outputs.enterprise-memory-apps }}
+      enterprise-memory-has-apps:   ${{ steps.resolve.outputs.enterprise-memory-has-apps }}
+      ump-apps:                     ${{ steps.resolve.outputs.ump-apps }}
+      ump-has-apps:                 ${{ steps.resolve.outputs.ump-has-apps }}
+      talent-acquisition-apps:      ${{ steps.resolve.outputs.talent-acquisition-apps }}
+      talent-acquisition-has-apps:  ${{ steps.resolve.outputs.talent-acquisition-has-apps }}
+      construct-apps:               ${{ steps.resolve.outputs.construct-apps }}
+      construct-has-apps:           ${{ steps.resolve.outputs.construct-has-apps }}
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Resolve versions from source environment
+        id: resolve
+        env:
+          SOURCE_ENV:              ${{ inputs.clone-from }}
+          CANVAS_APPS:             ${{ needs.setup.outputs.canvas-apps }}
+          INTEGRATION_HUB_APPS:    ${{ needs.setup.outputs.integration-hub-apps }}
+          MARKETPLACE_APPS:        ${{ needs.setup.outputs.marketplace-apps }}
+          TOOLS_APPS:              ${{ needs.setup.outputs.tools-apps }}
+          CONTROL_TOWER_APPS:      ${{ needs.setup.outputs.control-tower-apps }}
+          ENTERPRISE_MEMORY_APPS:  ${{ needs.setup.outputs.enterprise-memory-apps }}
+          UMP_APPS:                ${{ needs.setup.outputs.ump-apps }}
+          TALENT_ACQUISITION_APPS: ${{ needs.setup.outputs.talent-acquisition-apps }}
+          CONSTRUCT_APPS:          ${{ needs.setup.outputs.construct-apps }}
+        run: |
+          set -euo pipefail
+          BUCKET="${{ env.S3_ARTIFACT_BUCKET }}"
+          VERSIONS_FILE=$(mktemp)
+          echo '{}' > "$VERSIONS_FILE"
+
+          resolve_group() {
+            local label="$1"
+            local apps_json="$2"
+            local out_key="$3"
+            local filtered='[]'
+
+            echo "Resolving ${label}:"
+            while IFS= read -r app; do
+              S3_KEY="state/${SOURCE_ENV}/${app}/current.json"
+              if state=$(aws s3 cp "s3://${BUCKET}/${S3_KEY}" - 2>/dev/null); then
+                version=$(echo "$state" | jq -r '.version // empty')
+                if [ -n "$version" ]; then
+                  tmp=$(mktemp)
+                  jq --arg a "$app" --arg v "$version" '. + {($a): $v}' "$VERSIONS_FILE" > "$tmp" && mv "$tmp" "$VERSIONS_FILE"
+                  filtered=$(echo "$filtered" | jq --arg a "$app" '. + [$a]')
+                  echo "  ✅ ${app} → ${version}"
+                else
+                  echo "::warning::${app}: state found in '${SOURCE_ENV}' but version field is empty — skipping"
+                fi
+              else
+                echo "::warning::${app}: not found in '${SOURCE_ENV}' (s3://${BUCKET}/${S3_KEY}) — skipping"
+              fi
+            done < <(echo "$apps_json" | jq -r '.[]')
+
+            if [ "$(echo "$filtered" | jq 'length')" -eq 0 ]; then
+              echo "::warning::No apps from ${label} group found in '${SOURCE_ENV}' — group will be skipped"
+              echo "${out_key}-apps=[]" >> "$GITHUB_OUTPUT"
+              echo "${out_key}-has-apps=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "${out_key}-apps=${filtered}" >> "$GITHUB_OUTPUT"
+              echo "${out_key}-has-apps=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
+          resolve_group "Canvas"             "$CANVAS_APPS"             "canvas"
+          resolve_group "Integration Hub"    "$INTEGRATION_HUB_APPS"    "integration-hub"
+          resolve_group "Marketplace"        "$MARKETPLACE_APPS"        "marketplace"
+          resolve_group "Tools"              "$TOOLS_APPS"              "tools"
+          resolve_group "Control Tower"      "$CONTROL_TOWER_APPS"      "control-tower"
+          resolve_group "Enterprise Memory"  "$ENTERPRISE_MEMORY_APPS"  "enterprise-memory"
+          resolve_group "UMP"                "$UMP_APPS"                "ump"
+          resolve_group "Talent Acquisition" "$TALENT_ACQUISITION_APPS" "talent-acquisition"
+          resolve_group "Construct"          "$CONSTRUCT_APPS"          "construct"
+
+          echo "versions=$(cat "$VERSIONS_FILE")" >> "$GITHUB_OUTPUT"
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Clone-From Resolution" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Source environment: \`${SOURCE_ENV}\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | Version |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------------|---------|" >> $GITHUB_STEP_SUMMARY
+          jq -r 'to_entries[] | "| `\(.key)` | `\(.value)` |"' "$VERSIONS_FILE" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
   # BUILD JOBS
   # One per product group. Each matrix item triggers
   # the build workflow in the application's own repo
   # and waits for it to complete.
-  # Skipped entirely when skip-build=true.
+  # Skipped entirely when skip-build=true or clone-from is set.
   # ============================================
 
   build-canvas:
     name: "Build Canvas / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-canvas == true && inputs.skip-build == false
+    if: inputs.deploy-canvas == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -255,7 +385,7 @@ jobs:
   build-integration-hub:
     name: "Build Integration Hub / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-integration-hub == true && inputs.skip-build == false
+    if: inputs.deploy-integration-hub == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -307,7 +437,7 @@ jobs:
   build-marketplace:
     name: "Build Marketplace / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-marketplace == true && inputs.skip-build == false
+    if: inputs.deploy-marketplace == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -359,7 +489,7 @@ jobs:
   build-tools:
     name: "Build Tools / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-tools == true && inputs.skip-build == false
+    if: inputs.deploy-tools == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -411,7 +541,7 @@ jobs:
   build-control-tower:
     name: "Build Control Tower / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-control-tower == true && inputs.skip-build == false
+    if: inputs.deploy-control-tower == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -463,7 +593,7 @@ jobs:
   build-enterprise-memory:
     name: "Build Enterprise Memory / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-enterprise-memory == true && inputs.skip-build == false
+    if: inputs.deploy-enterprise-memory == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -515,7 +645,7 @@ jobs:
   build-ump:
     name: "Build UMP / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-ump == true && inputs.skip-build == false
+    if: inputs.deploy-ump == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -567,7 +697,7 @@ jobs:
   build-talent-acquisition:
     name: "Build Talent Acquisition / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-talent-acquisition == true && inputs.skip-build == false
+    if: inputs.deploy-talent-acquisition == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -619,7 +749,7 @@ jobs:
   build-construct:
     name: "Build Construct / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-construct == true && inputs.skip-build == false
+    if: inputs.deploy-construct == true && inputs.skip-build == false && inputs.clone-from == ''
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -677,189 +807,207 @@ jobs:
 
   deploy-canvas:
     name: Deploy Canvas
-    needs: [setup, build-canvas]
+    needs: [setup, build-canvas, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-canvas == true &&
       needs.setup.result == 'success' &&
-      (needs.build-canvas.result == 'success' || needs.build-canvas.result == 'skipped')
+      (needs.build-canvas.result == 'success' || needs.build-canvas.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.canvas-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.canvas-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.canvas-apps) || fromJson(needs.setup.outputs.canvas-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   deploy-integration-hub:
     name: Deploy Integration Hub
-    needs: [setup, build-integration-hub]
+    needs: [setup, build-integration-hub, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-integration-hub == true &&
       needs.setup.result == 'success' &&
-      (needs.build-integration-hub.result == 'success' || needs.build-integration-hub.result == 'skipped')
+      (needs.build-integration-hub.result == 'success' || needs.build-integration-hub.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.integration-hub-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.integration-hub-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.integration-hub-apps) || fromJson(needs.setup.outputs.integration-hub-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   deploy-marketplace:
     name: Deploy Marketplace
-    needs: [setup, build-marketplace]
+    needs: [setup, build-marketplace, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-marketplace == true &&
       needs.setup.result == 'success' &&
-      (needs.build-marketplace.result == 'success' || needs.build-marketplace.result == 'skipped')
+      (needs.build-marketplace.result == 'success' || needs.build-marketplace.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.marketplace-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.marketplace-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.marketplace-apps) || fromJson(needs.setup.outputs.marketplace-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   deploy-tools:
     name: Deploy Tools
-    needs: [setup, build-tools]
+    needs: [setup, build-tools, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-tools == true &&
       needs.setup.result == 'success' &&
-      (needs.build-tools.result == 'success' || needs.build-tools.result == 'skipped')
+      (needs.build-tools.result == 'success' || needs.build-tools.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.tools-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.tools-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.tools-apps) || fromJson(needs.setup.outputs.tools-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   deploy-control-tower:
     name: Deploy Control Tower
-    needs: [setup, build-control-tower]
+    needs: [setup, build-control-tower, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-control-tower == true &&
       needs.setup.result == 'success' &&
-      (needs.build-control-tower.result == 'success' || needs.build-control-tower.result == 'skipped')
+      (needs.build-control-tower.result == 'success' || needs.build-control-tower.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.control-tower-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.control-tower-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.control-tower-apps) || fromJson(needs.setup.outputs.control-tower-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   deploy-enterprise-memory:
     name: Deploy Enterprise Memory
-    needs: [setup, build-enterprise-memory]
+    needs: [setup, build-enterprise-memory, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-enterprise-memory == true &&
       needs.setup.result == 'success' &&
-      (needs.build-enterprise-memory.result == 'success' || needs.build-enterprise-memory.result == 'skipped')
+      (needs.build-enterprise-memory.result == 'success' || needs.build-enterprise-memory.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.enterprise-memory-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.enterprise-memory-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.enterprise-memory-apps) || fromJson(needs.setup.outputs.enterprise-memory-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   deploy-ump:
     name: Deploy UMP
-    needs: [setup, build-ump]
+    needs: [setup, build-ump, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-ump == true &&
       needs.setup.result == 'success' &&
-      (needs.build-ump.result == 'success' || needs.build-ump.result == 'skipped')
+      (needs.build-ump.result == 'success' || needs.build-ump.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.ump-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.ump-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.ump-apps) || fromJson(needs.setup.outputs.ump-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   deploy-talent-acquisition:
     name: Deploy Talent Acquisition
-    needs: [setup, build-talent-acquisition]
+    needs: [setup, build-talent-acquisition, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-talent-acquisition == true &&
       needs.setup.result == 'success' &&
-      (needs.build-talent-acquisition.result == 'success' || needs.build-talent-acquisition.result == 'skipped')
+      (needs.build-talent-acquisition.result == 'success' || needs.build-talent-acquisition.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.talent-acquisition-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.talent-acquisition-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.talent-acquisition-apps) || fromJson(needs.setup.outputs.talent-acquisition-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   deploy-construct:
     name: Deploy Construct
-    needs: [setup, build-construct]
+    needs: [setup, build-construct, resolve-clone-versions]
     if: |
       always() &&
       inputs.deploy-construct == true &&
       needs.setup.result == 'success' &&
-      (needs.build-construct.result == 'success' || needs.build-construct.result == 'skipped')
+      (needs.build-construct.result == 'success' || needs.build-construct.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.construct-has-apps == 'true')
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        application: ${{ fromJson(needs.setup.outputs.construct-apps) }}
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.construct-apps) || fromJson(needs.setup.outputs.construct-apps) }}
     uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      version: ${{ needs.setup.outputs.version }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
@@ -872,6 +1020,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - setup
+      - resolve-clone-versions
       - build-canvas
       - build-integration-hub
       - build-marketplace
@@ -902,6 +1051,7 @@ jobs:
           echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ needs.setup.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Clone From | \`${{ inputs.clone-from || '—' }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Skip Build | ${{ inputs.skip-build }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
