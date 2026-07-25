@@ -126,12 +126,13 @@ jobs:
           echo "ecr=${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com" >> $GITHUB_OUTPUT
           echo "account-id=${{ vars.AWS_ACCOUNT_ID }}" >> $GITHUB_OUTPUT
           echo "region=${{ vars.AWS_REGION }}" >> $GITHUB_OUTPUT
-
-      - name: Configure AWS credentials (Master account for S3)
-        uses: aws-actions/configure-aws-credentials@v6
+          
+      - name: Configure AWS Credentials (OIDC)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-account-id: ${{ vars.AWS_MASTER_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_MASTER_REGION }}
+          environment: ${{ inputs.target-environment }}
 
       - name: Validate artifact exists in S3
         id: validate
