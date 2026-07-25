@@ -17,9 +17,8 @@
 # Target environment must define:
 #   - AWS_ACCOUNT_ID: The AWS account ID
 #   - AWS_REGION: The AWS region
-#   - OPA_BUNDLE_BUCKET: Target S3 bucket for OPA bundles (or derived from CLIENT_ID)
+#   - OPA_BUNDLE_BUCKET: Target S3 bucket for OPA bundles
 #   - OPA_BUNDLE_PREFIX: Prefix path within the bucket (default: opa/bundles)
-#   - CLIENT_ID: Client identifier for bucket name derivation
 #
 # Repository Variables (global):
 #   - AWS_MASTER_ACCOUNT_ID: Account where central S3 artifacts are stored
@@ -177,12 +176,11 @@ jobs:
       - name: Determine target bucket
         id: target
         run: |
-          # Use explicit bucket if set, otherwise derive from CLIENT_ID
+          # Use explicit bucket if set
           if [ -n "${{ vars.OPA_BUNDLE_BUCKET }}" ]; then
             TARGET_BUCKET="${{ vars.OPA_BUNDLE_BUCKET }}"
           else
-            CLIENT_ID_LOWER=$(echo "${{ vars.CLIENT_ID }}" | tr '[:upper:]' '[:lower:]')
-            TARGET_BUCKET="${CLIENT_ID_LOWER}-${{ inputs.target-environment }}-opa-configmap"
+            TARGET_BUCKET="riai-${{ inputs.target-environment }}-opa-configmap"
           fi
 
           TARGET_PREFIX="${{ vars.OPA_BUNDLE_PREFIX || 'opa/bundles' }}"
