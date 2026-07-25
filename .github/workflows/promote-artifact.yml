@@ -210,11 +210,12 @@ jobs:
           sudo mv crane /usr/local/bin/
           crane version
 
-      - name: Configure AWS credentials (target account for ECR check)
-        uses: aws-actions/configure-aws-credentials@v6
+      - name: Configure AWS Credentials (OIDC)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_REGION }}
+          environment: ${{ inputs.target-environment }}
 
       - name: Login to target ECR for check
         run: |
@@ -273,11 +274,12 @@ jobs:
           sudo mv crane /usr/local/bin/
           crane version
 
-      - name: Configure AWS credentials (source account for ECR read)
-        uses: aws-actions/configure-aws-credentials@v6
+      - name: Configure AWS Credentials (OIDC)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
         with:
-          role-to-assume: arn:aws:iam::${{ needs.validate.outputs.source-account-id }}:role/github-actions-ecr-read
-          aws-region: ${{ needs.validate.outputs.source-region }}
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          environment: ${{ inputs.target-environment }}
 
       - name: Login to source ECR
         run: |
@@ -309,11 +311,12 @@ jobs:
           
           echo "✅ Source image verified with digest: $ACTUAL_DIGEST"
 
-      - name: Configure AWS credentials (target account for ECR push)
-        uses: aws-actions/configure-aws-credentials@v6
+      - name: Configure AWS Credentials (OIDC)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
           aws-region: ${{ vars.AWS_REGION }}
+          environment: ${{ inputs.target-environment }}
 
       - name: Login to target ECR
         run: |
@@ -430,11 +433,12 @@ jobs:
     environment: ${{ inputs.target-environment }}
     
     steps:
-      - name: Configure AWS credentials (Master account for S3)
-        uses: aws-actions/configure-aws-credentials@v6
+      - name: Configure AWS Credentials (OIDC)
+        uses: Accenture-NEU/312826_ci-cd/.github/actions/aws-oidc-auth@dev
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
-          aws-region: ${{ vars.AWS_MASTER_REGION }}
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          environment: ${{ inputs.target-environment }}
 
       - name: Create promotion record
         run: |
