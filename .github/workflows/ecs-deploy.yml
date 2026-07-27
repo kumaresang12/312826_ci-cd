@@ -142,12 +142,12 @@ jobs:
             --region        "${{ env.CODEARTIFACT_REGION }}" \
             --query authorizationToken \
             --output text)
-          # Mask the token before anything else so it never appears in logs
-          echo "::add-mask::$TOKEN"
           URL="https://aws:${TOKEN}@${{ env.CODEARTIFACT_DOMAIN }}-${{ env.CODEARTIFACT_DOMAIN_OWNER }}.d.codeartifact.${{ env.CODEARTIFACT_REGION }}.amazonaws.com/pypi/${{ env.CODEARTIFACT_REPOSITORY }}/simple/"
-          # Write output BEFORE masking the URL — masking replaces the value
-          # in GITHUB_OUTPUT with *** making it empty in the consuming job
+          # Write output before masking — masking rewrites any matching string
+          # in GITHUB_OUTPUT with *** which corrupts the URL in the consuming job.
+          # TOKEN is never echoed to logs (captured directly), so delaying is safe.
           echo "pip_index_url=$URL" >> "$GITHUB_OUTPUT"
+          echo "::add-mask::$TOKEN"
           echo "::add-mask::$URL"
 
   # ---------------------------------------------------------------------------
