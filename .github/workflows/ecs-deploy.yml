@@ -225,6 +225,16 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Debug CodeArtifact build arg
+        shell: bash
+        run: |
+          URL="${{ needs.codeartifact-auth.outputs.pip_index_url }}"
+          if [ -n "$URL" ]; then
+            echo "PIP_INDEX_URL is set (non-empty)"
+          else
+            echo "PIP_INDEX_URL is EMPTY — codeartifact-auth output was not passed through"
+          fi
+
       - name: Build image (save to tar, no push)
         uses: docker/build-push-action@v6
         with:
