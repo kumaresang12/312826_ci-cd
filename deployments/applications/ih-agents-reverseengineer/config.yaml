@@ -24,7 +24,7 @@ source:
 
 # Docker image configuration
 image:
-  repository: ih-agent
+  repository: reinvention-ai
 
 # Deployment configuration
 deployment:
