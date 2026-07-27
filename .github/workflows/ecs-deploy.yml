@@ -6,7 +6,8 @@
 #
 # Pipeline:
 #   validate (no AWS, no checkout)
-#     → build (no AWS; cross-repo checkout of 312826_assets; save image tar)
+#     → codeartifact-auth (OIDC; fetch pip index URL for internal PyPI)  ┐
+#     → build (no AWS; cross-repo checkout of 312826_assets; save image tar) ← both feed build
 #     → push (OIDC; ECR push from tar)
 #     → deploy (OIDC; render task-def → register → service → inactive rule)
 #
@@ -59,6 +60,12 @@ permissions:
   contents: read
   deployments: write
 
+env:
+  CODEARTIFACT_DOMAIN: "riai"
+  CODEARTIFACT_DOMAIN_OWNER: "952787156724"
+  CODEARTIFACT_REPOSITORY: "pypi-internal"
+  CODEARTIFACT_REGION: "us-east-1"
+
 jobs:
 
   # ---------------------------------------------------------------------------
@@ -101,13 +108,53 @@ jobs:
           fi
 
   # ---------------------------------------------------------------------------
-  # 2. Build — cross-repo checkout of 312826_assets, build Dockerfile,
+  # 2. CodeArtifact auth — fetch a short-lived pip index URL so the build job
+  #    can install from the internal PyPI repo without needing AWS creds itself.
+  #    Uses github-actions-ecr-push (account 952787156724) which already has
+  #    CodeArtifact read permissions — no IAM changes required.
+  # ---------------------------------------------------------------------------
+  codeartifact-auth:
+    name: Get CodeArtifact pip index URL
+    runs-on: ubuntu-latest
+    needs: validate
+    environment: ${{ inputs.environment }}
+    outputs:
+      pip_index_url: ${{ steps.token.outputs.pip_index_url }}
+    steps:
+      - name: Checkout ci-cd
+        uses: actions/checkout@v6
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ env.CODEARTIFACT_DOMAIN_OWNER }}
+          aws-region: ${{ env.CODEARTIFACT_REGION }}
+          role-name: github-actions-ecr-push
+          environment: ${{ inputs.environment }}
+
+      - name: Fetch CodeArtifact token
+        id: token
+        shell: bash
+        run: |
+          TOKEN=$(aws codeartifact get-authorization-token \
+            --domain        "${{ env.CODEARTIFACT_DOMAIN }}" \
+            --domain-owner  "${{ env.CODEARTIFACT_DOMAIN_OWNER }}" \
+            --region        "${{ env.CODEARTIFACT_REGION }}" \
+            --query authorizationToken \
+            --output text)
+          echo "::add-mask::$TOKEN"
+          URL="https://aws:${TOKEN}@${{ env.CODEARTIFACT_DOMAIN }}-${{ env.CODEARTIFACT_DOMAIN_OWNER }}.d.codeartifact.${{ env.CODEARTIFACT_REGION }}.amazonaws.com/pypi/${{ env.CODEARTIFACT_REPOSITORY }}/simple/"
+          echo "::add-mask::$URL"
+          echo "pip_index_url=$URL" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # 3. Build — cross-repo checkout of 312826_assets, build Dockerfile,
   #            save as tar artifact. NO AWS CREDENTIALS in this job.
   # ---------------------------------------------------------------------------
   build:
     name: Build image (no AWS creds)
     runs-on: ubuntu-latest
-    needs: validate
+    needs: [validate, codeartifact-auth]
     outputs:
       tags: ${{ steps.tags.outputs.tags }}
       primary_tag: ${{ steps.tags.outputs.primary_tag }}
@@ -184,7 +231,9 @@ jobs:
           push: false
           tags: codegen-app:local
           platforms: ${{ steps.image.outputs.platforms }}
-          build-args: ${{ steps.image.outputs.build_args }}
+          build-args: |
+            ${{ steps.image.outputs.build_args }}
+            PIP_INDEX_URL=${{ needs.codeartifact-auth.outputs.pip_index_url }}
           provenance: false
 
       - name: Upload image tar artifact
