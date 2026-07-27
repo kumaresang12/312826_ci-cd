@@ -44,6 +44,9 @@ on:
           - control-tower
           - databasemcp
           - enterprise-memory
+          - em-cognee-policy-service
+          - enterprise-memory-cognee-ui
+          - enterprise-memory-cognee-upstream
           - golden-fastapi-template
           - guardrails-service
           - helmgenerator-agent
@@ -64,7 +67,7 @@ on:
           - runagent
           - scm-mcp
           - secretstore-mcp
-          - sec-gov-control-plane-api
+          - security-api
           - security-agent
           - superadmin-api
           - superadmin-ui
