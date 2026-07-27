@@ -142,10 +142,13 @@ jobs:
             --region        "${{ env.CODEARTIFACT_REGION }}" \
             --query authorizationToken \
             --output text)
+          # Mask the token before anything else so it never appears in logs
           echo "::add-mask::$TOKEN"
           URL="https://aws:${TOKEN}@${{ env.CODEARTIFACT_DOMAIN }}-${{ env.CODEARTIFACT_DOMAIN_OWNER }}.d.codeartifact.${{ env.CODEARTIFACT_REGION }}.amazonaws.com/pypi/${{ env.CODEARTIFACT_REPOSITORY }}/simple/"
-          echo "::add-mask::$URL"
+          # Write output BEFORE masking the URL — masking replaces the value
+          # in GITHUB_OUTPUT with *** making it empty in the consuming job
           echo "pip_index_url=$URL" >> "$GITHUB_OUTPUT"
+          echo "::add-mask::$URL"
 
   # ---------------------------------------------------------------------------
   # 3. Build — cross-repo checkout of 312826_assets, build Dockerfile,
