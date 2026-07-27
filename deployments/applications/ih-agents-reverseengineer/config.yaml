@@ -18,7 +18,7 @@ namespace: ih-agent
 
 # Source repository information
 source:
-  repository: Accenture-NEU/312826_RE_Agents
+  repository: Accenture-NEU/312826_Integration-Hub-Agents
   path: rein_ai_agents/reverse_engg_agent
   buildWorkflow: reverse_engg_agent.yml
 
