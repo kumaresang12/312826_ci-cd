@@ -46,6 +46,7 @@ on:
           - ih-agents-code-builder
           - ih-agents-code-deployer
           - ih-agents-multiagent
+          - ih-agents-reverseengineer
           - imagegenerator-agent
           - integration-hub
           - lang-translation-agent
