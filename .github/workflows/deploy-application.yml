@@ -336,12 +336,6 @@ jobs:
           if aws s3 ls "${ARTIFACT_PATH}/k8s-manifests.tar.gz" > /dev/null 2>&1; then
             aws s3 cp "${ARTIFACT_PATH}/k8s-manifests.tar.gz" artifact/
             tar -xzf artifact/k8s-manifests.tar.gz -C artifact/
-            echo "===== TAR CONTENTS ====="
-            tar -tzf artifact/k8s-manifests.tar.gz
-
-            echo
-            echo "===== AFTER EXTRACTION ====="
-            find artifact -maxdepth 3 | sort
             echo "manifests-type=kustomize" >> $GITHUB_OUTPUT
           fi
 
@@ -404,13 +398,6 @@ jobs:
 
           echo "✅ Artifacts downloaded"
           ls -la artifact/
-
-          echo "===== Artifact Manifest ====="
-          cat artifact/artifact-manifest.json
-
-          echo
-          echo "===== Deployment Section ====="
-          jq '.deployment' artifact/artifact-manifest.json
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
