@@ -1,92 +1,118 @@
 # =============================================================================
-# Workflow: Batch Build and Deploy by Product
+# Workflow: Batch Build and Deploy
 # =============================================================================
-# This workflow orchestrates bulk build-and-deploy operations for multiple
-# applications grouped by product. Users select which product groups to deploy
-# and the workflow triggers builds and deployments for all applications in
-# those groups.
+# Build-once deploy-many approach using version auto-{branch}-latest.
 #
-# Products:
-# - canvas: Canvas platform (backend, web, OPA, collab)
-# - integration-hub: Integration Hub and agents
-# - marketplace: Marketplace UI and API
-# - tools: Tools API and MCPs
-# - control-tower: Control Tower and Control Plane API
-# - enterprise-memory: Enterprise Memory services
-# - ump: Unified Marketing Platform
+# Phase 1 – Build (parallel per product group, runs only when force-build=true
+#   and clone-from is not set):
+#   Each matrix job reads the app's config.yaml, triggers the build workflow
+#   in the source repo with version-override=auto-{branch}-latest, and waits.
 #
-# Version format: v1.0.0-YYYYMMDD-HHMMSS
+# Phase 2 – Deploy (parallel per product group):
+#   Calls deploy-application.yml for each app with version=auto-{branch}-latest.
+#   Each deploy group waits for its corresponding build group to finish.
+#
+# Clone-From Mode (clone-from input set):
+#   Skips build entirely. Reads s3://312826-riai-deployment-artifacts/state/
+#   {source-env}/{app}/current.json to resolve the version currently deployed
+#   in the source environment, then deploys that exact version to the target.
+#   Apps not found in the source environment are skipped with a warning.
 # =============================================================================
 
 name: Batch Build and Deploy
-run-name: Daily Batch Build and Deploy [${{ inputs.ref }} / ${{ inputs.environment }}]"
+run-name: "${{ inputs.clone-from != '' && format('Batch Clone [{0} → {1}]', inputs.clone-from, inputs.environment) || format('Batch Build and Deploy [{0} → {1}]', inputs.ref, inputs.environment) }}${{ inputs.deploy-canvas && ' C' || '' }}${{ inputs.deploy-integration-hub && ' IH' || '' }}${{ inputs.deploy-marketplace && ' MP' || '' }}${{ inputs.deploy-tools && ' T' || '' }}${{ inputs.deploy-control-tower && ' CT' || '' }}${{ inputs.deploy-enterprise-memory && ' EM' || '' }}${{ inputs.deploy-ump && ' U' || '' }}${{ inputs.deploy-talent-acquisition && ' TA' || '' }}"
 
 on:
   workflow_dispatch:
     inputs:
-      ref:
-        description: 'Git branch/ref to build from (applied to all repos)'
+      environment:
+        description: '🎯 Target environment'
         required: true
+        type: string
+        default: ''
+
+      force-build:
+        description: '🔨 Force build'
+        required: false
+        type: boolean
+        default: false
+
+      ref:
+        description: 'Git branch to build from'
+        required: false
         type: string
         default: 'dev'
 
-      environment:
-        description: 'Target environment'
-        required: true
+      clone-from:
+        description: '📋 Clone environment (skips build)'
+        required: false
         type: string
-        default: 'devops18'
+        default: ''
 
-      # Product group toggles
+      # ─── PRODUCT SELECTION ───────────────────────────────
       deploy-canvas:
-        description: 'Deploy Canvas (backend, web, opa, collab)'
+        description: 'Canvas'
         required: true
         type: boolean
         default: false
 
       deploy-integration-hub:
-        description: 'Deploy Integration Hub (hub, agents)'
+        description: 'Integration Hub'
         required: true
         type: boolean
         default: false
 
       deploy-marketplace:
-        description: 'Deploy Marketplace (UI, API)'
+        description: 'Marketplace'
         required: true
         type: boolean
         default: false
 
       deploy-tools:
-        description: 'Deploy Tools (API, MCPs)'
+        description: 'Tools'
         required: true
         type: boolean
         default: false
 
       deploy-control-tower:
-        description: 'Deploy Control Tower (tower, control-plane-api)'
+        description: 'Control Tower'
         required: true
         type: boolean
         default: false
 
       deploy-enterprise-memory:
-        description: 'Deploy Enterprise Memory'
+        description: 'Enterprise Memory'
         required: true
         type: boolean
         default: false
 
       deploy-ump:
-        description: 'Deploy UMP (api, canvas-backend, canvas-web, enterprise-memory)'
+        description: 'UMP'
         required: true
         type: boolean
         default: false
 
-      skip-build:
-        description: 'Skip build (use existing artifacts)'
-        required: false
+      deploy-talent-acquisition:
+        description: 'Talent Acquisition'
+        required: true
         type: boolean
         default: false
 
+      deploy-construct:
+        description: 'Construct'
+        required: true
+        type: boolean
+        default: false
+
+      deploy-sec-gov:
+        description: 'Sec-Gov'
+        required: true
+        type: boolean
+        default: false
+
+      # ─── OPTIONS ─────────────────────────────────────────
       dry-run:
-        description: 'Dry run (preview only, no actual deployment)'
+        description: '👁️ Dry run (preview only)'
         required: false
         type: boolean
         default: false
@@ -98,103 +124,78 @@ permissions:
 
 env:
   GITHUB_ORG: Accenture-NEU
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
 
 jobs:
   # ============================================
-  # JOB: SETUP - Generate version and validate
+  # JOB: SETUP
   # ============================================
   setup:
     name: Setup
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      timestamp: ${{ steps.version.outputs.timestamp }}
-      # Application lists for each product (JSON arrays)
-      canvas-apps: ${{ steps.apps.outputs.canvas }}
-      integration-hub-apps: ${{ steps.apps.outputs.integration-hub }}
-      marketplace-apps: ${{ steps.apps.outputs.marketplace }}
-      tools-apps: ${{ steps.apps.outputs.tools }}
-      control-tower-apps: ${{ steps.apps.outputs.control-tower }}
+      version:                ${{ steps.version.outputs.version }}
+      canvas-apps:            ${{ steps.apps.outputs.canvas }}
+      integration-hub-apps:   ${{ steps.apps.outputs.integration-hub }}
+      marketplace-apps:       ${{ steps.apps.outputs.marketplace }}
+      tools-apps:             ${{ steps.apps.outputs.tools }}
+      control-tower-apps:     ${{ steps.apps.outputs.control-tower }}
       enterprise-memory-apps: ${{ steps.apps.outputs.enterprise-memory }}
-      ump-apps: ${{ steps.apps.outputs.ump }}
+      ump-apps:               ${{ steps.apps.outputs.ump }}
+      talent-acquisition-apps: ${{ steps.apps.outputs.talent-acquisition }}
+      construct-apps:         ${{ steps.apps.outputs.construct }}
+      sec-gov-apps:           ${{ steps.apps.outputs.sec-gov }}
 
     steps:
       - uses: actions/checkout@v6
 
       - name: Validate environment
         run: |
-          echo "Environment: ${{ inputs.environment }}"
-          echo "AWS Account ID: ${{ vars.AWS_ACCOUNT_ID }}"
-          echo "Environment Type: ${{ vars.ENVIRONMENT_TYPE }}"
-          
           if [ -z "${{ vars.AWS_ACCOUNT_ID }}" ]; then
             echo "::error::AWS_ACCOUNT_ID not configured for environment '${{ inputs.environment }}'"
             exit 1
           fi
-          echo "✅ Environment validated"
+          echo "✅ Environment: ${{ inputs.environment }} (account: ${{ vars.AWS_ACCOUNT_ID }})"
 
-      - name: Generate version
+      - name: Compute version
         id: version
         run: |
-          # Generate date-based version: v1.0.0-YYYYMMDD-HHMMSS
-          TIMESTAMP=$(date -u +"%Y%m%d-%H%M%S")
-          VERSION="v1.0.0-${TIMESTAMP}"
-          
-          echo "timestamp=$TIMESTAMP" >> $GITHUB_OUTPUT
+          BRANCH=$(echo "${{ inputs.ref }}" | sed 's|[^a-zA-Z0-9._-]|-|g' | tr '[:upper:]' '[:lower:]')
+          VERSION="auto-${BRANCH}-latest"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Generated version: $VERSION"
+          echo "Version: $VERSION"
 
-      - name: Define application groups
+      - name: Load application groups from config
         id: apps
         run: |
-          # Define applications for each product group
-          # These match the folders in deployments/applications/
-          
-          # Canvas: Core platform UI and backend
-          CANVAS='["canvas-backend", "canvas-web", "canvas-opa", "canvas-collab"]'
-          
-          # Integration Hub: Orchestration and agents
-          INTEGRATION_HUB='["integration-hub", "ih-agents-code-builder", "ih-agents-code-deployer", "ih-agents-multiagent"]'
-          
-          # Marketplace: UI and API
-          MARKETPLACE='["marketplace-ui", "mkp-api", "databasemcp", "milvus-mcp", "objectstoremcp", "scm-mcp", "secretstore-mcp", "neumpmcp"]]'
-          
-          # Tools: Tools API and various MCPs
-          TOOLS='["tools-api", "tools-mcp"]'
-          
-          # Control Tower: Event routing and control plane
-          CONTROL_TOWER='["control-tower", "control-plane-api"]'
-          
-          # Enterprise Memory: RAG/vector services
-          ENTERPRISE_MEMORY='["enterprise-memory", "canvas-em-backend", "canvas-em-web"]'
-          
-          # UMP: Unified Marketing Platform
-          UMP='["ump-api", "ump-canvas-backend", "ump-canvas-web", "ump-enterprise-memory"]'
-          
-          echo "canvas=$CANVAS" >> $GITHUB_OUTPUT
-          echo "integration-hub=$INTEGRATION_HUB" >> $GITHUB_OUTPUT
-          echo "marketplace=$MARKETPLACE" >> $GITHUB_OUTPUT
-          echo "tools=$TOOLS" >> $GITHUB_OUTPUT
-          echo "control-tower=$CONTROL_TOWER" >> $GITHUB_OUTPUT
-          echo "enterprise-memory=$ENTERPRISE_MEMORY" >> $GITHUB_OUTPUT
-          echo "ump=$UMP" >> $GITHUB_OUTPUT
+          CONFIG="deployments/application-groups.json"
+          echo "canvas=$(jq -c '.canvas' "$CONFIG")"                         >> $GITHUB_OUTPUT
+          echo "integration-hub=$(jq -c '."integration-hub"' "$CONFIG")"     >> $GITHUB_OUTPUT
+          echo "marketplace=$(jq -c '.marketplace' "$CONFIG")"               >> $GITHUB_OUTPUT
+          echo "tools=$(jq -c '.tools' "$CONFIG")"                           >> $GITHUB_OUTPUT
+          echo "control-tower=$(jq -c '."control-tower"' "$CONFIG")"         >> $GITHUB_OUTPUT
+          echo "enterprise-memory=$(jq -c '."enterprise-memory"' "$CONFIG")" >> $GITHUB_OUTPUT
+          echo "ump=$(jq -c '.ump' "$CONFIG")"                               >> $GITHUB_OUTPUT
+          echo "talent-acquisition=$(jq -c '."talent-acquisition"' "$CONFIG")" >> $GITHUB_OUTPUT
+          echo "construct=$(jq -c '.construct' "$CONFIG")"                   >> $GITHUB_OUTPUT
+          echo "sec-gov=$(jq -c '."sec-gov"' "$CONFIG")"                     >> $GITHUB_OUTPUT
 
-      - name: Summary - Selected Products
+      - name: Summary
         run: |
-          echo "## 📦 Batch Build and Deploy" >> $GITHUB_STEP_SUMMARY
+          echo "## Batch Build and Deploy" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ steps.version.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Force Build | ${{ inputs.force-build }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Clone From | \`${{ inputs.clone-from || '—' }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Selected Products" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Product | Deploy |" >> $GITHUB_STEP_SUMMARY
-          echo "|---------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Product | Selected |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|----------|" >> $GITHUB_STEP_SUMMARY
           echo "| Canvas | ${{ inputs.deploy-canvas && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Integration Hub | ${{ inputs.deploy-integration-hub && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Marketplace | ${{ inputs.deploy-marketplace && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
@@ -202,271 +203,973 @@ jobs:
           echo "| Control Tower | ${{ inputs.deploy-control-tower && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Enterprise Memory | ${{ inputs.deploy-enterprise-memory && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| UMP | ${{ inputs.deploy-ump && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Talent Acquisition | ${{ inputs.deploy-talent-acquisition && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Construct | ${{ inputs.deploy-construct && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Sec-Gov | ${{ inputs.deploy-sec-gov && '✅' || '⬜' }} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
-  # CANVAS PRODUCT
+  # JOB: RESOLVE CLONE-FROM VERSIONS
+  # Reads S3 state for the source environment to
+  # determine which version of each app to deploy.
+  # Only runs when clone-from input is set.
+  # Apps not found in the source environment are
+  # removed from the matrix with a warning.
   # ============================================
-  canvas:
-    name: Canvas
+  resolve-clone-versions:
+    name: Resolve Clone-From Versions
     needs: setup
-    if: inputs.deploy-canvas == true
+    if: inputs.clone-from != ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      versions:                     ${{ steps.resolve.outputs.versions }}
+      canvas-apps:                  ${{ steps.resolve.outputs.canvas-apps }}
+      canvas-has-apps:              ${{ steps.resolve.outputs.canvas-has-apps }}
+      integration-hub-apps:         ${{ steps.resolve.outputs.integration-hub-apps }}
+      integration-hub-has-apps:     ${{ steps.resolve.outputs.integration-hub-has-apps }}
+      marketplace-apps:             ${{ steps.resolve.outputs.marketplace-apps }}
+      marketplace-has-apps:         ${{ steps.resolve.outputs.marketplace-has-apps }}
+      tools-apps:                   ${{ steps.resolve.outputs.tools-apps }}
+      tools-has-apps:               ${{ steps.resolve.outputs.tools-has-apps }}
+      control-tower-apps:           ${{ steps.resolve.outputs.control-tower-apps }}
+      control-tower-has-apps:       ${{ steps.resolve.outputs.control-tower-has-apps }}
+      enterprise-memory-apps:       ${{ steps.resolve.outputs.enterprise-memory-apps }}
+      enterprise-memory-has-apps:   ${{ steps.resolve.outputs.enterprise-memory-has-apps }}
+      ump-apps:                     ${{ steps.resolve.outputs.ump-apps }}
+      ump-has-apps:                 ${{ steps.resolve.outputs.ump-has-apps }}
+      talent-acquisition-apps:      ${{ steps.resolve.outputs.talent-acquisition-apps }}
+      talent-acquisition-has-apps:  ${{ steps.resolve.outputs.talent-acquisition-has-apps }}
+      construct-apps:               ${{ steps.resolve.outputs.construct-apps }}
+      construct-has-apps:           ${{ steps.resolve.outputs.construct-has-apps }}
+      sec-gov-apps:                 ${{ steps.resolve.outputs.sec-gov-apps }}
+      sec-gov-has-apps:             ${{ steps.resolve.outputs.sec-gov-has-apps }}
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ vars.AWS_MASTER_REGION || 'us-east-1' }}
+
+      - name: Resolve versions from source environment
+        id: resolve
+        env:
+          SOURCE_ENV:              ${{ inputs.clone-from }}
+          CANVAS_APPS:             ${{ inputs.deploy-canvas         && needs.setup.outputs.canvas-apps             || '[]' }}
+          INTEGRATION_HUB_APPS:    ${{ inputs.deploy-integration-hub && needs.setup.outputs.integration-hub-apps   || '[]' }}
+          MARKETPLACE_APPS:        ${{ inputs.deploy-marketplace    && needs.setup.outputs.marketplace-apps        || '[]' }}
+          TOOLS_APPS:              ${{ inputs.deploy-tools          && needs.setup.outputs.tools-apps              || '[]' }}
+          CONTROL_TOWER_APPS:      ${{ inputs.deploy-control-tower  && needs.setup.outputs.control-tower-apps      || '[]' }}
+          ENTERPRISE_MEMORY_APPS:  ${{ inputs.deploy-enterprise-memory && needs.setup.outputs.enterprise-memory-apps || '[]' }}
+          UMP_APPS:                ${{ inputs.deploy-ump            && needs.setup.outputs.ump-apps                || '[]' }}
+          TALENT_ACQUISITION_APPS: ${{ inputs.deploy-talent-acquisition && needs.setup.outputs.talent-acquisition-apps || '[]' }}
+          CONSTRUCT_APPS:          ${{ inputs.deploy-construct      && needs.setup.outputs.construct-apps          || '[]' }}
+          SEC_GOV_APPS:            ${{ inputs.deploy-sec-gov        && needs.setup.outputs.sec-gov-apps            || '[]' }}
+        run: |
+          set -euo pipefail
+          BUCKET="${{ env.S3_ARTIFACT_BUCKET }}"
+          VERSIONS_FILE=$(mktemp)
+          echo '{}' > "$VERSIONS_FILE"
+
+          resolve_group() {
+            local label="$1"
+            local apps_json="$2"
+            local out_key="$3"
+            local filtered='[]'
+
+            echo "Resolving ${label}:"
+            while IFS= read -r app; do
+              S3_KEY="state/${SOURCE_ENV}/${app}/current.json"
+              if state=$(aws s3 cp "s3://${BUCKET}/${S3_KEY}" - 2>/dev/null); then
+                version=$(echo "$state" | jq -r '.deployment.version // empty')
+                if [ -n "$version" ]; then
+                  tmp=$(mktemp)
+                  jq -c --arg a "$app" --arg v "$version" '. + {($a): $v}' "$VERSIONS_FILE" > "$tmp" && mv "$tmp" "$VERSIONS_FILE"
+                  filtered=$(echo "$filtered" | jq -c --arg a "$app" '. + [$a]')
+                  echo "  ✅ ${app} → ${version}"
+                else
+                  echo "::warning::${app}: state found in '${SOURCE_ENV}' but version field is empty — skipping"
+                fi
+              else
+                echo "::warning::${app}: not found in '${SOURCE_ENV}' (s3://${BUCKET}/${S3_KEY}) — skipping"
+              fi
+            done < <(echo "$apps_json" | jq -r '.[]')
+
+            if [ "$(echo "$filtered" | jq 'length')" -eq 0 ]; then
+              echo "::warning::No apps from ${label} group — group will be skipped"
+              echo "${out_key}-apps=[]" >> "$GITHUB_OUTPUT"
+              echo "${out_key}-has-apps=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "${out_key}-apps=${filtered}" >> "$GITHUB_OUTPUT"
+              echo "${out_key}-has-apps=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
+          resolve_group "Canvas"             "$CANVAS_APPS"             "canvas"
+          resolve_group "Integration Hub"    "$INTEGRATION_HUB_APPS"    "integration-hub"
+          resolve_group "Marketplace"        "$MARKETPLACE_APPS"        "marketplace"
+          resolve_group "Tools"              "$TOOLS_APPS"              "tools"
+          resolve_group "Control Tower"      "$CONTROL_TOWER_APPS"      "control-tower"
+          resolve_group "Enterprise Memory"  "$ENTERPRISE_MEMORY_APPS"  "enterprise-memory"
+          resolve_group "UMP"                "$UMP_APPS"                "ump"
+          resolve_group "Talent Acquisition" "$TALENT_ACQUISITION_APPS" "talent-acquisition"
+          resolve_group "Construct"          "$CONSTRUCT_APPS"          "construct"
+          resolve_group "Sec-Gov"            "$SEC_GOV_APPS"            "sec-gov"
+
+          echo "versions=$(cat "$VERSIONS_FILE")" >> "$GITHUB_OUTPUT"
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Clone-From Resolution" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Source environment: \`${SOURCE_ENV}\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | Version |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------------|---------|" >> $GITHUB_STEP_SUMMARY
+          jq -r 'to_entries[] | "| `\(.key)` | `\(.value)` |"' "$VERSIONS_FILE" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # BUILD JOBS
+  # One per product group. Each matrix item triggers
+  # the build workflow in the application's own repo
+  # and waits for it to complete.
+  # Skipped unless force-build=true (and clone-from is not set).
+  # ============================================
+
+  build-canvas:
+    name: "Build Canvas / ${{ matrix.application }}"
+    needs: setup
+    if: inputs.deploy-canvas == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.canvas-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          if [ ! -f "$CONFIG" ]; then echo "::error::Config not found: $CONFIG"; exit 1; fi
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}';
+            const repo        = '${{ steps.config.outputs.repository }}';
+            const ref         = '${{ inputs.ref }}';
+            const workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version     = process.env.BUILD_VERSION;
+            console.log(`Triggering ${workflow_id} in ${owner}/${repo}@${ref} version=${version}`);
+            const triggerTime = new Date().toISOString();
+            try {
+              await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } });
+            } catch (e) { core.setFailed(`Failed to trigger build: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) {
+                if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; }
+              }
+              if (!foundRun) { console.log(`Attempt ${i+1}: run not found, retrying...`); await new Promise(r => setTimeout(r, 3000)); }
+            }
+            if (!foundRun) { core.setFailed('Could not locate the triggered workflow run'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') {
+                if (run.conclusion === 'success') { console.log('✅ Build succeeded'); return; }
+                core.setFailed(`Build ${run.conclusion}`); return;
+              }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Build timed out after 30 minutes');
 
-  # ============================================
-  # INTEGRATION HUB PRODUCT
-  # ============================================
-  integration-hub:
-    name: Integration Hub
+  build-integration-hub:
+    name: "Build Integration Hub / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-integration-hub == true
+    if: inputs.deploy-integration-hub == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.integration-hub-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # MARKETPLACE PRODUCT
-  # ============================================
-  marketplace:
-    name: Marketplace
+  build-marketplace:
+    name: "Build Marketplace / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-marketplace == true
+    if: inputs.deploy-marketplace == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.marketplace-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # TOOLS PRODUCT
-  # ============================================
-  tools:
-    name: Tools
+  build-tools:
+    name: "Build Tools / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-tools == true
+    if: inputs.deploy-tools == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.tools-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # CONTROL TOWER PRODUCT
-  # ============================================
-  control-tower:
-    name: Control Tower
+  build-control-tower:
+    name: "Build Control Tower / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-control-tower == true
+    if: inputs.deploy-control-tower == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.control-tower-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # ENTERPRISE MEMORY PRODUCT
-  # ============================================
-  enterprise-memory:
-    name: Enterprise Memory
+  build-enterprise-memory:
+    name: "Build Enterprise Memory / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-enterprise-memory == true
+    if: inputs.deploy-enterprise-memory == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.enterprise-memory-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
-    with:
-      application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
-      environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
-      dry-run: ${{ inputs.dry-run }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
 
-  # ============================================
-  # UMP PRODUCT
-  # ============================================
-  ump:
-    name: UMP
+  build-ump:
+    name: "Build UMP / ${{ matrix.application }}"
     needs: setup
-    if: inputs.deploy-ump == true
+    if: inputs.deploy-ump == true && inputs.force-build == true && inputs.clone-from == ''
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         application: ${{ fromJson(needs.setup.outputs.ump-apps) }}
-    uses: ./.github/workflows/build-and-deploy.yml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
+
+  build-talent-acquisition:
+    name: "Build Talent Acquisition / ${{ matrix.application }}"
+    needs: setup
+    if: inputs.deploy-talent-acquisition == true && inputs.force-build == true && inputs.clone-from == ''
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.talent-acquisition-apps) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
+
+  build-construct:
+    name: "Build Construct / ${{ matrix.application }}"
+    needs: setup
+    if: inputs.deploy-construct == true && inputs.force-build == true && inputs.clone-from == ''
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.construct-apps) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
+
+  build-sec-gov:
+    name: "Build Sec-Gov / ${{ matrix.application }}"
+    needs: setup
+    if: inputs.deploy-sec-gov == true && inputs.force-build == true && inputs.clone-from == ''
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        application: ${{ fromJson(needs.setup.outputs.sec-gov-apps) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Read app config
+        id: config
+        run: |
+          CONFIG="deployments/applications/${{ matrix.application }}/config.yaml"
+          echo "repository=$(yq -r '.source.repository // ""' "$CONFIG" | sed 's|.*/||')" >> $GITHUB_OUTPUT
+          echo "build-workflow=$(yq -r '.source.buildWorkflow // "build.yml"' "$CONFIG")"  >> $GITHUB_OUTPUT
+      - name: Trigger and wait for build
+        uses: actions/github-script@v8
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+        with:
+          github-token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          script: |
+            const owner = '${{ env.GITHUB_ORG }}', repo = '${{ steps.config.outputs.repository }}';
+            const ref = '${{ inputs.ref }}', workflow_id = '${{ steps.config.outputs.build-workflow }}';
+            const version = process.env.BUILD_VERSION, triggerTime = new Date().toISOString();
+            try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref, inputs: { 'version-override': version } }); }
+            catch (e) { core.setFailed(`Failed: ${e.message}`); return; }
+            await new Promise(r => setTimeout(r, 5000));
+            let foundRun = null;
+            for (let i = 0; i < 6 && !foundRun; i++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id, event: 'workflow_dispatch', per_page: 10, created: `>=${triggerTime.split('T')[0]}` });
+              for (const run of data.workflow_runs) { if (new Date(run.created_at) >= new Date(new Date(triggerTime).getTime() - 30000)) { foundRun = run; break; } }
+              if (!foundRun) await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!foundRun) { core.setFailed('Run not found'); return; }
+            console.log(`Run: ${foundRun.html_url}`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: foundRun.id });
+              console.log(`Status: ${run.status}`);
+              if (run.status === 'completed') { if (run.conclusion === 'success') { return; } core.setFailed(`Build ${run.conclusion}`); return; }
+              await new Promise(r => setTimeout(r, 30000));
+            }
+            core.setFailed('Timeout');
+
+  # ============================================
+  # DEPLOY JOBS
+  # One per product group. Each waits for its
+  # build counterpart, then calls deploy-application.yml
+  # with version=auto-{branch}-latest.
+  # ============================================
+
+  deploy-canvas:
+    name: Deploy Canvas
+    needs: [setup, build-canvas, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-canvas == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-canvas.result == 'success' || needs.build-canvas.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.canvas-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.canvas-apps) || fromJson(needs.setup.outputs.canvas-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
     with:
       application: ${{ matrix.application }}
-      ref: ${{ inputs.ref }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
       environment: ${{ inputs.environment }}
-      version-override: ${{ needs.setup.outputs.version }}
-      skip-build: ${{ inputs.skip-build }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-integration-hub:
+    name: Deploy Integration Hub
+    needs: [setup, build-integration-hub, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-integration-hub == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-integration-hub.result == 'success' || needs.build-integration-hub.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.integration-hub-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.integration-hub-apps) || fromJson(needs.setup.outputs.integration-hub-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-marketplace:
+    name: Deploy Marketplace
+    needs: [setup, build-marketplace, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-marketplace == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-marketplace.result == 'success' || needs.build-marketplace.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.marketplace-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.marketplace-apps) || fromJson(needs.setup.outputs.marketplace-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-tools:
+    name: Deploy Tools
+    needs: [setup, build-tools, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-tools == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-tools.result == 'success' || needs.build-tools.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.tools-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.tools-apps) || fromJson(needs.setup.outputs.tools-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-control-tower:
+    name: Deploy Control Tower
+    needs: [setup, build-control-tower, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-control-tower == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-control-tower.result == 'success' || needs.build-control-tower.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.control-tower-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.control-tower-apps) || fromJson(needs.setup.outputs.control-tower-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-enterprise-memory:
+    name: Deploy Enterprise Memory
+    needs: [setup, build-enterprise-memory, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-enterprise-memory == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-enterprise-memory.result == 'success' || needs.build-enterprise-memory.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.enterprise-memory-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.enterprise-memory-apps) || fromJson(needs.setup.outputs.enterprise-memory-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-ump:
+    name: Deploy UMP
+    needs: [setup, build-ump, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-ump == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-ump.result == 'success' || needs.build-ump.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.ump-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.ump-apps) || fromJson(needs.setup.outputs.ump-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-talent-acquisition:
+    name: Deploy Talent Acquisition
+    needs: [setup, build-talent-acquisition, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-talent-acquisition == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-talent-acquisition.result == 'success' || needs.build-talent-acquisition.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.talent-acquisition-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.talent-acquisition-apps) || fromJson(needs.setup.outputs.talent-acquisition-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-construct:
+    name: Deploy Construct
+    needs: [setup, build-construct, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-construct == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-construct.result == 'success' || needs.build-construct.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.construct-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.construct-apps) || fromJson(needs.setup.outputs.construct-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
+
+  deploy-sec-gov:
+    name: Deploy Sec-Gov
+    needs: [setup, build-sec-gov, resolve-clone-versions]
+    if: |
+      always() &&
+      inputs.deploy-sec-gov == true &&
+      needs.setup.result == 'success' &&
+      (needs.build-sec-gov.result == 'success' || needs.build-sec-gov.result == 'skipped') &&
+      (needs.resolve-clone-versions.result == 'success' || needs.resolve-clone-versions.result == 'skipped') &&
+      (inputs.clone-from == '' || needs.resolve-clone-versions.outputs.sec-gov-has-apps == 'true')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        application: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.sec-gov-apps) || fromJson(needs.setup.outputs.sec-gov-apps) }}
+    uses: ./.github/workflows/deploy-application.yml
+    with:
+      application: ${{ matrix.application }}
+      version: ${{ inputs.clone-from != '' && fromJson(needs.resolve-clone-versions.outputs.versions)[matrix.application] || needs.setup.outputs.version }}
+      environment: ${{ inputs.environment }}
       dry-run: ${{ inputs.dry-run }}
     secrets: inherit
 
   # ============================================
-  # SUMMARY JOB
+  # JOB: SUMMARY
   # ============================================
   summary:
     name: Batch Summary
     runs-on: ubuntu-latest
     needs:
       - setup
-      - canvas
-      - integration-hub
-      - marketplace
-      - tools
-      - control-tower
-      - enterprise-memory
-      - ump
+      - resolve-clone-versions
+      - build-canvas
+      - build-integration-hub
+      - build-marketplace
+      - build-tools
+      - build-control-tower
+      - build-enterprise-memory
+      - build-ump
+      - build-talent-acquisition
+      - build-construct
+      - build-sec-gov
+      - deploy-canvas
+      - deploy-integration-hub
+      - deploy-marketplace
+      - deploy-tools
+      - deploy-control-tower
+      - deploy-enterprise-memory
+      - deploy-ump
+      - deploy-talent-acquisition
+      - deploy-construct
+      - deploy-sec-gov
     if: always()
 
     steps:
-      - name: Generate batch summary
+      - name: Generate summary
         run: |
-          echo "## 📊 Batch Deployment Results" >> $GITHUB_STEP_SUMMARY
+          echo "## Batch Build and Deploy — Results" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Version | \`${{ needs.setup.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | \`${{ inputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Branch | \`${{ inputs.ref }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Clone From | \`${{ inputs.clone-from || '—' }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Force Build | ${{ inputs.force-build }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Product Results" >> $GITHUB_STEP_SUMMARY
+          echo "| Product | Build | Deploy |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|-------|--------|" >> $GITHUB_STEP_SUMMARY
+
+          status_icon() {
+            case "$1" in
+              success) echo "✅" ;;
+              skipped) echo "⏭️" ;;
+              failure) echo "❌" ;;
+              *)       echo "⚪ $1" ;;
+            esac
+          }
+
+          echo "| Canvas | $(status_icon '${{ needs.build-canvas.result }}') | $(status_icon '${{ needs.deploy-canvas.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Integration Hub | $(status_icon '${{ needs.build-integration-hub.result }}') | $(status_icon '${{ needs.deploy-integration-hub.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Marketplace | $(status_icon '${{ needs.build-marketplace.result }}') | $(status_icon '${{ needs.deploy-marketplace.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Tools | $(status_icon '${{ needs.build-tools.result }}') | $(status_icon '${{ needs.deploy-tools.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Control Tower | $(status_icon '${{ needs.build-control-tower.result }}') | $(status_icon '${{ needs.deploy-control-tower.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Enterprise Memory | $(status_icon '${{ needs.build-enterprise-memory.result }}') | $(status_icon '${{ needs.deploy-enterprise-memory.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| UMP | $(status_icon '${{ needs.build-ump.result }}') | $(status_icon '${{ needs.deploy-ump.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Talent Acquisition | $(status_icon '${{ needs.build-talent-acquisition.result }}') | $(status_icon '${{ needs.deploy-talent-acquisition.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Construct | $(status_icon '${{ needs.build-construct.result }}') | $(status_icon '${{ needs.deploy-construct.result }}') |" >> $GITHUB_STEP_SUMMARY
+          echo "| Sec-Gov | $(status_icon '${{ needs.build-sec-gov.result }}') | $(status_icon '${{ needs.deploy-sec-gov.result }}') |" >> $GITHUB_STEP_SUMMARY
+
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Product | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|---------|--------|" >> $GITHUB_STEP_SUMMARY
-          
-          # Canvas
-          if [ "${{ inputs.deploy-canvas }}" == "true" ]; then
-            case "${{ needs.canvas.result }}" in
-              success) echo "| Canvas | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Canvas | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Canvas | ⚪ ${{ needs.canvas.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Canvas | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Integration Hub
-          if [ "${{ inputs.deploy-integration-hub }}" == "true" ]; then
-            case "${{ needs.integration-hub.result }}" in
-              success) echo "| Integration Hub | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Integration Hub | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Integration Hub | ⚪ ${{ needs.integration-hub.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Integration Hub | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Marketplace
-          if [ "${{ inputs.deploy-marketplace }}" == "true" ]; then
-            case "${{ needs.marketplace.result }}" in
-              success) echo "| Marketplace | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Marketplace | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Marketplace | ⚪ ${{ needs.marketplace.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Marketplace | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Tools
-          if [ "${{ inputs.deploy-tools }}" == "true" ]; then
-            case "${{ needs.tools.result }}" in
-              success) echo "| Tools | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Tools | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Tools | ⚪ ${{ needs.tools.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Tools | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Control Tower
-          if [ "${{ inputs.deploy-control-tower }}" == "true" ]; then
-            case "${{ needs.control-tower.result }}" in
-              success) echo "| Control Tower | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Control Tower | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Control Tower | ⚪ ${{ needs.control-tower.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Control Tower | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # Enterprise Memory
-          if [ "${{ inputs.deploy-enterprise-memory }}" == "true" ]; then
-            case "${{ needs.enterprise-memory.result }}" in
-              success) echo "| Enterprise Memory | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| Enterprise Memory | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| Enterprise Memory | ⚪ ${{ needs.enterprise-memory.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| Enterprise Memory | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          # UMP
-          if [ "${{ inputs.deploy-ump }}" == "true" ]; then
-            case "${{ needs.ump.result }}" in
-              success) echo "| UMP | ✅ Success |" >> $GITHUB_STEP_SUMMARY ;;
-              failure) echo "| UMP | ❌ Failed |" >> $GITHUB_STEP_SUMMARY ;;
-              *) echo "| UMP | ⚪ ${{ needs.ump.result }} |" >> $GITHUB_STEP_SUMMARY ;;
-            esac
-          else
-            echo "| UMP | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "---" >> $GITHUB_STEP_SUMMARY
-          echo "_Batch deployment completed at $(date -u +"%Y-%m-%d %H:%M:%S UTC")_" >> $GITHUB_STEP_SUMMARY
+          echo "_Completed at $(date -u +"%Y-%m-%d %H:%M:%S UTC")_" >> $GITHUB_STEP_SUMMARY

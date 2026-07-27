@@ -1,0 +1,71 @@
+{
+  "canvas": [
+    "canvas-backend",
+    "canvas-collab",
+    "canvas-web",
+    "canvas-opa",
+    "notification-service",
+    "microsite"
+  ],
+  "integration-hub": [
+    "integration-hub",
+    "ih-agents-code-builder",
+    "ih-agents-code-deployer",
+    "ih-agents-multiagent"
+  ],
+  "marketplace": [
+    "a2avalidator",
+    "code-structure",
+    "compliance-generation",
+    "marketplace-ui",
+    "mkp-api",
+    "databasemcp",
+    "milvus-mcp",
+    "objectstoremcp",
+    "scm-mcp",
+    "secretstore-mcp",
+    "neumpmcp",
+    "superadmin-api",
+    "superadmin-ui",
+    "guardrails-service",
+    "helmgenerator-agent",
+    "imagegenerator-agent",
+    "lang-translation-agent",
+    "security-agent",
+    "responsible-ai",
+    "runagent"
+  ],
+  "tools": [
+    "tools-api",
+    "tools-mcp"
+  ],
+  "control-tower": [
+    "control-tower"
+  ],
+  "enterprise-memory": [
+    "enterprise-memory",
+    "canvas-em-backend",
+    "canvas-em-web",
+    "enterprise-memory-cognee-ui",
+    "enterprise-memory-cognee-upstream",
+    "em-cognee-policy-service"
+  ],
+  "ump": [
+    "ump-api",
+    "ump-canvas-backend",
+    "ump-canvas-web",
+    "ump-enterprise-memory"
+  ],
+  "talent-acquisition": [
+    "thr-ta-agents",
+    "thr-ta-api",
+    "thr-ta-mcp",
+    "thr-ta-ui"
+  ],
+  "construct": [
+    "construct-asl"
+  ],
+  "sec-gov": [
+    "security-api"
+  ]
+}
