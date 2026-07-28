@@ -1005,9 +1005,10 @@ jobs:
           helm upgrade --install "$RELEASE" artifact/helm-chart.tgz \
             --namespace "$NAMESPACE" \
             --create-namespace \
+            --rollback-on-failure \
             --values helm-values.yaml \
             --wait \
-            --timeout 5m
+            --timeout 10m
 
           echo "✅ Helm deployment completed"
 
