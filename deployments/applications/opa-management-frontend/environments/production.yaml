@@ -1,0 +1,31 @@
+# Production Environment Configuration
+# ====================================
+# Runtime configuration for production environments.
+# Maps to application settings for live production.
+# GitHub Environment: prod01 (must have ENVIRONMENT_TYPE=production)
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: prod
+  # Logging and debug settings
+  LOG_LEVEL: WARN
+  APP_DEBUG: "false"
+
+# Deployment overrides for this environment
+deployment:
+  replicas: 3
+
+# Resource overrides for this environment (production - higher resources)
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: 2000m
+    memory: 1Gi
+
+# Scaling for this environment
+scaling:
+  minReplicas: 3
+  maxReplicas: 10
