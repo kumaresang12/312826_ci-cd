@@ -1,0 +1,7 @@
+# Test Environment Configuration
+# ===============================
+# Runtime configuration for test environment (test01).
+
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: INFO

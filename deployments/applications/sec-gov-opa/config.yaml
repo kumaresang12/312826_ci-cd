@@ -1,0 +1,45 @@
+# Bundle Deployment Configuration
+# =====================================
+# Sec-Gov OPA - Security & Governance Open Policy Agent Bundle
+# This file defines how the OPA bundle should be promoted across environments.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: BundleConfig
+
+metadata:
+  name: sec-gov-opa
+  team: sre-devops
+  description: Security & Governance OPA policy bundle for authorization decisions
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_OPA
+  path: opa/
+  buildWorkflow: build.yml
+
+# Bundle configuration (not Docker image-based)
+bundle:
+  type: opa-bundle
+  # Central S3 path where build artifacts are stored
+  artifactPath: bundles/sec-gov-opa
+  # The bundle file name within the artifact version directory
+  bundleFile: bundle.tar.gz
+
+# Promotion configuration
+promotion:
+  # How the bundle is delivered to the target environment
+  mechanism: s3-copy
+  # Target bucket naming pattern (resolved per environment)
+  # Uses OPA_BUNDLE_BUCKET env var, or derives from CLIENT_ID
+  targetPrefix: opa/bundles
+
+# Health check configuration
+health:
+  # OPA server health endpoint (within the cluster)
+  endpoint: /health
+  port: 8181
+  timeout: 30s
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []
