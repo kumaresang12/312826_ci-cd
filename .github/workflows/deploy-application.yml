@@ -1005,6 +1005,7 @@ jobs:
           helm upgrade --install "$RELEASE" artifact/helm-chart.tgz \
             --namespace "$NAMESPACE" \
             --create-namespace \
+            --atomic \
             --values helm-values.yaml \
             --wait \
             --timeout 5m
