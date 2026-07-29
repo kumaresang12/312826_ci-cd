@@ -82,8 +82,6 @@ jobs:
     outputs:
       matrix: ${{ steps.parse.outputs.matrix }}
       app-count: ${{ steps.parse.outputs.count }}
-      target-bucket: ${{ steps.config.outputs.target-bucket }}
-
     steps:
       - uses: actions/checkout@v6
 
