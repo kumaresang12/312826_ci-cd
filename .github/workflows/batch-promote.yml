@@ -106,12 +106,18 @@ jobs:
           
           # Extract applications array
           APPS=$(jq -c '.applications' "$MANIFEST")
-          
+
           if [ "$APPS" == "null" ] || [ -z "$APPS" ]; then
             echo "::error::No 'applications' array found in manifest"
             exit 1
           fi
-          
+
+          # Validate each entry has required fields
+          if ! jq -e '.applications | all(.name? and (.name|type=="string") and (.name!="") and .version? and (.version|type=="string") and (.version!=""))' "$MANIFEST" > /dev/null; then
+            echo "::error::Each application must have non-empty string fields: name, version"
+            exit 1
+          fi
+
           COUNT=$(echo "$APPS" | jq 'length')
           
           if [ "$COUNT" -eq 0 ]; then
