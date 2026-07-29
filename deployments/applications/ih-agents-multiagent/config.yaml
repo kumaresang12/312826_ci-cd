@@ -1,6 +1,6 @@
 # Application Deployment Configuration
 # =====================================
-# IH-Agents - Integration Hub AI Agents (ECS multi-service deployment)
+# IH-Agents - Integration Hub AI Agents (EKS multi-service deployment)
 # This file defines how the application should be deployed.
 # Environment-specific values are in the environments/ subdirectory.
 
@@ -22,33 +22,34 @@ source:
 image:
   repository: reinvention-ai/ih-agents-multi-agent
 
-# ECS deployment configuration
+# Deployment configuration
 deployment:
-  type: ecs
-  
-  # ECS-specific settings
-  # Note: Infrastructure values (cluster, roles, ALB, security groups) are resolved
-  # from SSM parameters published by the ih-agents Terraform module at:
-  # /${env}/riai/integration_hub/ih-agents/*
-  ecs:
-    containerPort: 8000
-    
-    # S3 bucket for builder/deployer artifacts
-    artifactBucketPattern: "riai-{env}-builder-agent-artifacts"
+  # Type: kustomize, helm, or raw
+  type: kustomize
 
-# Health check configuration (ECS target group health check)
+  # Path to manifests in the artifact (relative to extracted artifact)
+  manifestsPath: k8s/
+
+  # Representative deployment resource name for rollout status
+  deploymentName: agent-architect
+
+# Default namespace (can be overridden per environment)
+namespace: ih-agent
+
+# Health check configuration
 health:
   endpoint: /health
   port: 8000
-  interval: 30
-  timeout: 5
-  healthyThreshold: 2
-  unhealthyThreshold: 3
+  timeout: 30s
 
 # Resource defaults
 resources:
-  cpu: "4096"
-  memory: "8192"
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: 2000m
+    memory: 4Gi
 
 # Allowed environments (comment out to allow all)
 # allowedEnvironments:

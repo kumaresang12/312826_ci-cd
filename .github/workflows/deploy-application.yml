@@ -207,6 +207,7 @@ jobs:
       environment-type: ${{ steps.config.outputs.environment-type }}
       k8s-namespace: ${{ steps.config.outputs.namespace }}
       deployment-type: ${{ steps.config.outputs.deployment-type }}
+      deployment-name: ${{ steps.config.outputs.deployment-name }}
       image-repository: ${{ steps.artifact.outputs.image-repository }}
       has-deploy-values: ${{ steps.artifact.outputs.has-deploy-values }}
       manifests-path: ${{ steps.artifact.outputs.manifests-path }}
@@ -278,14 +279,17 @@ jobs:
 
           # Get deployment type (kustomize, helm, or raw)
           DEPLOY_TYPE=$(yq eval '.deployment.type // "kustomize"' "$CONFIG_FILE")
+          DEPLOYMENT_NAME=$(yq eval '.deployment.deploymentName // ""' "$CONFIG_FILE")
 
           echo "namespace=$NAMESPACE" >> $GITHUB_OUTPUT
           echo "deployment-type=$DEPLOY_TYPE" >> $GITHUB_OUTPUT
+          echo "deployment-name=$DEPLOYMENT_NAME" >> $GITHUB_OUTPUT
 
           echo "Configuration:"
           echo "  Environment Type: $ENV_TYPE"
           echo "  Namespace: $NAMESPACE"
           echo "  Deployment type: $DEPLOY_TYPE"
+          echo "  Deployment name: $DEPLOYMENT_NAME"
 
       - name: Configure AWS credentials (Master account for S3)
         uses: aws-actions/configure-aws-credentials@v6
@@ -742,9 +746,15 @@ jobs:
         run: |
           NAMESPACE="${{ needs.prepare.outputs.k8s-namespace }}"
           APP="${{ inputs.application }}"
+          DEPLOYMENT_NAME="${{ needs.prepare.outputs.deployment-name }}"
 
-          # Find deployment name (try common patterns)
-          DEPLOYMENT=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E "(${APP}|$(echo $APP | tr '-' '_'))" | head -1)
+          # Prefer the deploymentName from app config; fall back to app-name matching.
+          DEPLOYMENT="$DEPLOYMENT_NAME"
+          if [ -z "$DEPLOYMENT" ]; then
+            DEPLOYMENT=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E "(${APP}|$(echo $APP | tr '-' '_'))" | head -1)
+          else
+            DEPLOYMENT="deployment/$DEPLOYMENT"
+          fi
 
           if [ -n "$DEPLOYMENT" ]; then
             echo "Waiting for rollout: $DEPLOYMENT"

@@ -1,6 +1,6 @@
 # Application Deployment Configuration
 # =====================================
-# IH-Agents Code Builder - Integration Hub Code Builder Agent (ECS deployment)
+# IH-Agents Code Builder - Integration Hub Code Builder Agent (EKS deployment)
 # This file defines how the application should be deployed.
 # Environment-specific values are in the environments/ subdirectory.
 
@@ -22,21 +22,19 @@ source:
 image:
   repository: reinvention-ai/ih-agents-code-builder
 
-# ECS deployment configuration
+# Deployment configuration
 deployment:
-  type: ecs
-  
-  # ECS-specific settings
-  # Note: Infrastructure values (cluster, roles, ALB, security groups) are resolved
-  # from SSM parameters at deploy time. See environments/*.yaml for overrides.
-  ecs:
-    # Service discovery and routing
-    namespace: ih-agents
-    
-    # Task definition settings (can be overridden per environment)
-    taskDefaults:
-      cpu: "4096"
-      memory: "8192"
+  # Type: kustomize, helm, or raw
+  type: kustomize
+
+  # Path to manifests in the artifact (relative to extracted artifact)
+  manifestsPath: k8s/
+
+  # Deployment resource name (for rollout status)
+  deploymentName: agent-builder
+
+# Default namespace (can be overridden per environment)
+namespace: ih-agent
 
 # Health check configuration (used by deploy-application.yml)
 healthCheck:

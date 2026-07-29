@@ -3,10 +3,6 @@
 # Runtime configuration for sandbox environments (devops11, devops15).
 # Used for development and testing by the DevOps team.
 
-# ECS service configuration
-ecs:
-  desiredCount: 1
-
 # Agent model configuration
 # These values are injected as container environment variables
 agents:
