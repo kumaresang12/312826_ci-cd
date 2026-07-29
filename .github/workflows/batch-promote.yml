@@ -128,13 +128,6 @@ jobs:
           echo "matrix=$MATRIX" >> $GITHUB_OUTPUT
           echo "count=$COUNT" >> $GITHUB_OUTPUT
 
-      - name: Set target bucket configuration
-        id: config
-        run: |
-          # Target bucket can be overridden via environment variable or defaults to account-based naming
-          # This will be resolved in the promote job using environment context
-          echo "target-bucket-pattern=\${AWS_ACCOUNT_ID}-riai-deployment-artifacts" >> $GITHUB_OUTPUT
-
   # ============================================
   # JOB: VALIDATE ENVIRONMENT
   # ============================================
