@@ -260,7 +260,11 @@ jobs:
             echo "::error::Image digest not found in artifact manifest"
             exit 1
           fi
-          
+
+          if [ "$REPOSITORY" == "null" ] || [ -z "$REPOSITORY" ]; then
+            echo "::error::Image repository not found in artifact manifest"
+            exit 1
+          fi
           # Construct source ECR if not in manifest
           if [ -z "$SOURCE_ECR" ] || [ "$SOURCE_ECR" == "null" ]; then
             if [ -n "$SOURCE_ACCOUNT" ] && [ -n "$SOURCE_REGION" ]; then
