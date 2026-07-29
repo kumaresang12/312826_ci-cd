@@ -554,6 +554,18 @@ jobs:
                 VALUE="${!VAR_NAME:-}"
                 ;;
 
+              secretsmanager|asm)
+                # AWS Secrets Manager - resolve ${ENVIRONMENT} placeholder
+                SECRET_ID=$(echo "$SOURCE_PATH" | sed "s/\${ENVIRONMENT}/${{ inputs.environment }}/g")
+
+                echo "    Fetching Secrets Manager: ${SECRET_ID}"
+                VALUE=$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --query 'SecretString' --output text 2>/dev/null || echo "")
+
+                if [ -z "$VALUE" ]; then
+                  echo "::warning::Secrets Manager secret not found: ${SECRET_ID}"
+                fi
+                ;;
+
               *)
                 echo "::warning::Unknown source type: ${SOURCE_TYPE} for ${KEY}"
                 continue
@@ -562,7 +574,7 @@ jobs:
 
             # Export the value (mask secrets)
             if [ -n "$VALUE" ]; then
-              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ]; then
+              if [ "$SOURCE_TYPE" = "ssm" ] || [ "$SOURCE_TYPE" = "secret" ] || [ "$SOURCE_TYPE" = "secretsmanager" ] || [ "$SOURCE_TYPE" = "asm" ]; then
                 echo "::add-mask::${VALUE}"
               fi
               # Write to GITHUB_ENV in correct format (KEY=value, handle multiline)
