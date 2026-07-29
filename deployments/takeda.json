@@ -1,0 +1,12 @@
+{
+  "applications": [
+    {
+      "name": "canvas-backend",
+      "version": "v1.0.0-takeda"
+    },
+    {
+      "name": "canvas-ui",
+      "version": "v1.0.1-takeda"
+    }
+  ]
+}
