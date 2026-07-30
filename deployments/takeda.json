@@ -1,12 +1,8 @@
 {
   "applications": [
     {
-      "name": "canvas-backend",
-      "version": "SP16v1.0.4"
-    },
-    {
-      "name": "canvas-web",
-      "version": "V1.0.4"
+      "name": "golden-fastapi-template",
+      "version": "v1.0.8"
     }
   ]
 }
