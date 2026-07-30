@@ -452,11 +452,6 @@ jobs:
           
           echo "✅ Packaged K8s manifests from: $MANIFESTS_PATH"
 
-          echo "========================"
-          echo "Tar Contents"
-          echo "========================"
-          tar -tzvf k8s-manifests.tar.gz
-
       - name: Package ECS artifacts
         if: inputs.deployment-type == 'ecs'
         run: |
@@ -584,8 +579,6 @@ jobs:
           }
           EOF
           
-          echo "📋 Artifact manifest:"
-          cat artifact-manifest.json | jq .
       - name: Create image metadata
         run: |
           cat > image-metadata.json << EOF
