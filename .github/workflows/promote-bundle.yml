@@ -1,0 +1,312 @@
+# =============================================================================
+# Reusable Workflow: Promote OPA Bundle to Environment
+# =============================================================================
+# This workflow promotes an OPA policy bundle from the central artifact store
+# to an environment-specific S3 bucket where the OPA server polls for updates.
+#
+# Unlike promote-artifact.yml (which handles Docker image ECR replication),
+# this workflow handles S3-to-S3 bundle promotion for OPA policy bundles.
+#
+# Flow:
+# 1. Reads artifact-manifest.json from central S3 (validates the bundle exists)
+# 2. Copies bundle.tar.gz to the target environment's OPA bucket
+# 3. Records the promotion for audit trail
+# 4. OPA server auto-polls the bucket and reloads the bundle
+#
+# Environment Configuration (GitHub Environments):
+# Target environment must define:
+#   - AWS_ACCOUNT_ID: The AWS account ID
+#   - AWS_REGION: The AWS region
+#   - OPA_BUNDLE_BUCKET: Target S3 bucket for OPA bundles
+#   - OPA_BUNDLE_PREFIX: Prefix path within the bucket (default: opa/bundles)
+#
+# Repository Variables (global):
+#   - AWS_MASTER_ACCOUNT_ID: Account where central S3 artifacts are stored
+#   - AWS_MASTER_REGION: Region where central S3 artifacts are stored
+# =============================================================================
+
+name: Promote Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle:
+        description: 'Bundle name (must match artifact name in S3)'
+        required: true
+        type: choice
+        options:
+          - sec-gov-opa
+
+      version:
+        description: 'Version to promote (e.g., 0.1.0 or LATEST)'
+        required: true
+        type: string
+
+      target-environment:
+        description: 'Target environment (must match a GitHub Environment name)'
+        required: true
+        type: string
+
+      dry-run:
+        description: 'Dry run - validate only, do not copy'
+        required: false
+        type: boolean
+        default: false
+
+  workflow_call:
+    inputs:
+      bundle:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      target-environment:
+        required: true
+        type: string
+      dry-run:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+env:
+  S3_ARTIFACT_BUCKET: 312826-riai-deployment-artifacts
+  AWS_MASTER_REGION: us-east-1
+  AWS_MASTER_ACCOUNT_ID: '952787156724'
+
+jobs:
+  # ============================================
+  # JOB 1: VALIDATE BUNDLE EXISTS
+  # ============================================
+  validate:
+    name: Validate Bundle
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      bundle-path: ${{ steps.resolve.outputs.bundle-path }}
+      policy-version: ${{ steps.resolve.outputs.policy-version }}
+      revision: ${{ steps.resolve.outputs.revision }}
+
+    steps:
+      - name: Configure AWS credentials (Central S3 - read)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ env.AWS_MASTER_REGION }}
+
+      - name: Resolve version
+        id: resolve
+        run: |
+          BUNDLE_NAME="${{ inputs.bundle }}"
+          VERSION="${{ inputs.version }}"
+
+          # Resolve LATEST to actual version
+          if [ "$VERSION" == "LATEST" ] || [ "$VERSION" == "latest" ]; then
+            VERSION=$(aws s3 cp "s3://${{ env.S3_ARTIFACT_BUCKET }}/bundles/${BUNDLE_NAME}/LATEST" -)
+            echo "📌 Resolved LATEST to: $VERSION"
+          fi
+
+          S3_PATH="s3://${{ env.S3_ARTIFACT_BUCKET }}/bundles/${BUNDLE_NAME}/${VERSION}"
+
+          # Check artifact-manifest.json exists
+          if ! aws s3 ls "${S3_PATH}/artifact-manifest.json" > /dev/null 2>&1; then
+            echo "::error::artifact-manifest.json not found at ${S3_PATH}/"
+            echo "Available versions:"
+            aws s3 ls "s3://${{ env.S3_ARTIFACT_BUCKET }}/bundles/${BUNDLE_NAME}/" --recursive | tail -20
+            exit 1
+          fi
+
+          # Check bundle.tar.gz exists
+          if ! aws s3 ls "${S3_PATH}/bundle.tar.gz" > /dev/null 2>&1; then
+            echo "::error::bundle.tar.gz not found at ${S3_PATH}/"
+            exit 1
+          fi
+
+          # Download and parse manifest
+          aws s3 cp "${S3_PATH}/artifact-manifest.json" ./manifest.json
+          cat ./manifest.json | python3 -m json.tool
+
+          POLICY_VERSION=$(python3 -c "import json; m=json.load(open('manifest.json')); print(m.get('bundle',{}).get('policyVersion','v1'))")
+          REVISION=$(python3 -c "import json; m=json.load(open('manifest.json')); print(m.get('bundle',{}).get('revision','unknown'))")
+
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "bundle-path=${S3_PATH}" >> $GITHUB_OUTPUT
+          echo "policy-version=${POLICY_VERSION}" >> $GITHUB_OUTPUT
+          echo "revision=${REVISION}" >> $GITHUB_OUTPUT
+
+          echo "✅ Bundle validated: ${BUNDLE_NAME} v${VERSION} (policy: ${POLICY_VERSION}, rev: ${REVISION})"
+
+  # ============================================
+  # JOB 2: PROMOTE BUNDLE TO ENVIRONMENT
+  # ============================================
+  promote:
+    name: Promote to ${{ inputs.target-environment }}
+    runs-on: ubuntu-latest
+    needs: validate
+    environment: ${{ inputs.target-environment }}
+
+    steps:
+      - name: Configure AWS credentials (Central S3 - read)
+        id: aws-source
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-read
+          aws-region: ${{ env.AWS_MASTER_REGION }}
+
+      - name: Download bundle from central S3
+        run: |
+          mkdir -p ./bundle
+          aws s3 cp "${{ needs.validate.outputs.bundle-path }}/bundle.tar.gz" ./bundle/bundle.tar.gz
+          aws s3 cp "${{ needs.validate.outputs.bundle-path }}/artifact-manifest.json" ./bundle/artifact-manifest.json
+
+          echo "📦 Downloaded bundle:"
+          ls -la ./bundle/
+
+      - name: Configure AWS credentials (Target account - write)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Determine target bucket
+        id: target
+        run: |
+          # Use explicit bucket if set
+          if [ -n "${{ vars.OPA_BUNDLE_BUCKET }}" ]; then
+            TARGET_BUCKET="${{ vars.OPA_BUNDLE_BUCKET }}"
+          else
+            TARGET_BUCKET="riai-${{ inputs.target-environment }}-opa-configmap"
+          fi
+
+          TARGET_PREFIX="${{ vars.OPA_BUNDLE_PREFIX || 'opa/bundles' }}"
+          TARGET_PREFIX="${TARGET_PREFIX%/}"
+
+          echo "target-bucket=${TARGET_BUCKET}" >> $GITHUB_OUTPUT
+          echo "target-prefix=${TARGET_PREFIX}" >> $GITHUB_OUTPUT
+          echo "🎯 Target: s3://${TARGET_BUCKET}/${TARGET_PREFIX}/bundle.tar.gz"
+
+      - name: Promote bundle to environment
+        if: inputs.dry-run == false
+        run: |
+          TARGET_BUCKET="${{ steps.target.outputs.target-bucket }}"
+          TARGET_PREFIX="${{ steps.target.outputs.target-prefix }}"
+          VERSION="${{ needs.validate.outputs.version }}"
+          POLICY_VERSION="${{ needs.validate.outputs.policy-version }}"
+          REVISION="${{ needs.validate.outputs.revision }}"
+
+          # Upload bundle with metadata
+          METADATA="version=${VERSION},policy-version=${POLICY_VERSION},revision=${REVISION},promoted-by=github-actions,promoted-at=$(date -u +%Y-%m-%dT%H:%M:%SZ),source-run-id=${{ github.run_id }}"
+
+          aws s3 cp ./bundle/bundle.tar.gz "s3://${TARGET_BUCKET}/${TARGET_PREFIX}/bundle.tar.gz" \
+            --metadata "${METADATA}"
+
+          echo "✅ Bundle promoted to: s3://${TARGET_BUCKET}/${TARGET_PREFIX}/bundle.tar.gz"
+          echo "   Version: ${VERSION}"
+          echo "   Policy: ${POLICY_VERSION}"
+          echo "   Revision: ${REVISION}"
+
+      - name: Dry-run summary
+        if: inputs.dry-run == true
+        run: |
+          echo "🔍 DRY RUN - No changes made"
+          echo ""
+          echo "Would copy:"
+          echo "  FROM: ${{ needs.validate.outputs.bundle-path }}/bundle.tar.gz"
+          echo "  TO:   s3://${{ steps.target.outputs.target-bucket }}/${{ steps.target.outputs.target-prefix }}/bundle.tar.gz"
+          echo ""
+          echo "Bundle details:"
+          echo "  Version: ${{ needs.validate.outputs.version }}"
+          echo "  Policy:  ${{ needs.validate.outputs.policy-version }}"
+          echo "  Revision: ${{ needs.validate.outputs.revision }}"
+
+  # ============================================
+  # JOB 3: RECORD PROMOTION
+  # ============================================
+  record:
+    name: Record Promotion
+    runs-on: ubuntu-latest
+    needs: [validate, promote]
+    if: inputs.dry-run == false
+
+    steps:
+      - name: Configure AWS credentials (Central S3 - write)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_MASTER_ACCOUNT_ID }}:role/github-actions-s3-write
+          aws-region: ${{ env.AWS_MASTER_REGION }}
+
+      - name: Record promotion state
+        run: |
+          BUNDLE_NAME="${{ inputs.bundle }}"
+          VERSION="${{ needs.validate.outputs.version }}"
+          ENVIRONMENT="${{ inputs.target-environment }}"
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          DATE=$(date -u +%Y-%m-%d)
+
+          # Write promotion record
+          cat > promotion-record.json << EOF
+          {
+            "bundle": "${BUNDLE_NAME}",
+            "version": "${VERSION}",
+            "policyVersion": "${{ needs.validate.outputs.policy-version }}",
+            "revision": "${{ needs.validate.outputs.revision }}",
+            "environment": "${ENVIRONMENT}",
+            "promotedAt": "${TIMESTAMP}",
+            "promotedBy": "${{ github.actor }}",
+            "workflowRunId": ${{ github.run_id }},
+            "workflowRunUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+          EOF
+
+          # Upload to state tracking
+          aws s3 cp promotion-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENVIRONMENT}/${BUNDLE_NAME}/current.json"
+
+          # Upload to promotions audit trail
+          aws s3 cp promotion-record.json \
+            "s3://${{ env.S3_ARTIFACT_BUCKET }}/promotions/${DATE}/${BUNDLE_NAME}-${VERSION}-${ENVIRONMENT}.json"
+
+          echo "✅ Promotion recorded"
+          echo "   State: s3://${{ env.S3_ARTIFACT_BUCKET }}/state/${ENVIRONMENT}/${BUNDLE_NAME}/current.json"
+          echo "   Audit: s3://${{ env.S3_ARTIFACT_BUCKET }}/promotions/${DATE}/${BUNDLE_NAME}-${VERSION}-${ENVIRONMENT}.json"
+
+  # ============================================
+  # JOB 4: SUMMARY
+  # ============================================
+  summary:
+    name: Promotion Summary
+    runs-on: ubuntu-latest
+    needs: [validate, promote, record]
+    if: always()
+
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## 📦 OPA Bundle Promotion Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Bundle | \`${{ inputs.bundle }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | \`${{ needs.validate.outputs.version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Policy Version | \`${{ needs.validate.outputs.policy-version }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Target | \`${{ inputs.target-environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dry Run | ${{ inputs.dry-run }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          PROMOTE_RESULT="${{ needs.promote.result }}"
+          if [ "$PROMOTE_RESULT" == "success" ]; then
+            if [ "${{ inputs.dry-run }}" == "true" ]; then
+              echo "### 🔍 Dry run completed — no changes made" >> $GITHUB_STEP_SUMMARY
+            else
+              echo "### ✅ Bundle promoted successfully" >> $GITHUB_STEP_SUMMARY
+              echo "" >> $GITHUB_STEP_SUMMARY
+              echo "The OPA server in \`${{ inputs.target-environment }}\` will auto-reload the bundle on its next poll cycle." >> $GITHUB_STEP_SUMMARY
+            fi
+          else
+            echo "### ❌ Promotion failed — check workflow logs" >> $GITHUB_STEP_SUMMARY
+          fi

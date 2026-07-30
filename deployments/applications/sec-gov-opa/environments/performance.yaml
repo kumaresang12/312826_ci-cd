@@ -1,0 +1,7 @@
+# Performance/Staging Environment Configuration
+# ==============================================
+# Runtime configuration for staging/performance environments.
+
+env:
+  ENVIRONMENT: staging
+  LOG_LEVEL: INFO
