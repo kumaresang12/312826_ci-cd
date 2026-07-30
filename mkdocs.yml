@@ -44,6 +44,7 @@ nav:
   - Best Practices: CI-CD Best Practices.md
   - Workflow Examples: CI-CD Workflow Examples.md
   - Developer Workflow Guide: Developer-Workflow-Guide.md
+  - Application Onboarding Guide: Application-Onboarding-Guide.md
   - Application Migration Guide: Application-Migration-Guide.md
   - Build Once Deploy Many: Build-Once-Deploy-Many-Strategy.md
   - GitHub Environments Config: GitHub-Environments-Configuration.md
