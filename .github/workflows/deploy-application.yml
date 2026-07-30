@@ -708,6 +708,21 @@ jobs:
           echo "Rendered manifests:"
           cat "${OUTPUT_FILE}"
 
+      - name: Parse YAML
+        run: |
+          python3 - <<'PY'
+          import yaml
+          
+          try:
+              with open("artifact/rendered-manifests.yaml") as f:
+                  list(yaml.safe_load_all(f))
+              print("YAML OK")
+          except Exception as e:
+              import traceback
+              traceback.print_exc()
+              raise
+          PY
+
       - name: Validate manifests
         run: |
           kubectl apply --dry-run=client -f artifact/rendered-manifests.yaml
