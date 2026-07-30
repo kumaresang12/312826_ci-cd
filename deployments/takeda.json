@@ -2,11 +2,11 @@
   "applications": [
     {
       "name": "canvas-backend",
-      "version": "v1.0.0-takeda"
+      "version": "SP16v1.0.4"
     },
     {
-      "name": "canvas-ui",
-      "version": "v1.0.1-takeda"
+      "name": "canvas-web",
+      "version": "V1.0.4"
     }
   ]
 }
