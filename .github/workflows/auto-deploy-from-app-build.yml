@@ -30,6 +30,8 @@ on:
           - compliance-generation
           - construct-asl
           - control-tower
+          - cp-superadmin-backend
+          - cp-superadmin-web
           - databasemcp
           - enterprise-memory
           - em-cognee-policy-service

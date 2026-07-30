@@ -1,0 +1,50 @@
+# Application Deployment Configuration
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: cp-superadmin-backend
+  team: reinvention-ai
+  description: Control Plane Superadmin Backend API
+
+# Default Kubernetes namespace
+namespace: control-plane
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_controlplane-superadmin
+  path: backend
+  buildWorkflow: build-cp-superadmin-backend.yml
+
+# Docker image
+image:
+  repository: reinvention-ai/cp-superadmin-backend
+
+# Deployment configuration
+deployment:
+  type: kustomize
+  manifestsPath: k8s/
+  deploymentName: cp-superadmin-backend
+
+# Health check
+health:
+  endpoint: /health
+  port: 8010
+  timeout: 30s
+
+# Resource defaults
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 500m
+    memory: 1Gi
+
+# Scaling defaults
+scaling:
+  minReplicas: 2
+  maxReplicas: 5
+
+# Dependencies (apps that must be deployed before this one)
+dependencies: []
