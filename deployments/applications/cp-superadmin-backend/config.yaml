@@ -5,7 +5,7 @@ kind: ApplicationConfig
 metadata:
   name: cp-superadmin-backend
   team: reinvention-ai
-  description: Controlplane Superadmin Backend API
+  description: Control Plane Superadmin Backend API
 
 # Default Kubernetes namespace
 namespace: control-plane
