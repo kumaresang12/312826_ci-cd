@@ -97,7 +97,7 @@ jobs:
       target-ecr: ${{ steps.target.outputs.ecr }}
       target-account-id: ${{ steps.target.outputs.account-id }}
       target-region: ${{ steps.target.outputs.region }}
-      #skip-copy: ${{ steps.check-target.outputs.skip }}
+      skip-copy: ${{ steps.check-target.outputs.skip }}
       multi-image: ${{ steps.validate.outputs.multi-image }}
     
     steps:

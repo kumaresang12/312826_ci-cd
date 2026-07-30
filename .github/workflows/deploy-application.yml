@@ -713,11 +713,9 @@ jobs:
             fi
           else
             # Fallback: concatenate all YAML files
-            find . \
-              -maxdepth 1 \
-              -name "*.yaml" \
-              ! -name "rendered-manifests.yaml" \
-              -exec cat {} + > "$OUTPUT_FILE"
+              find . -maxdepth 1 -name "*.yaml" ! -name "rendered-manifests.yaml" -print0 \
+               | sort -z \
+               | xargs -0 cat > "$OUTPUT_FILE"
           fi
 
           # Replace image placeholder in rendered manifests (fallback for non-kustomize or edge cases)
