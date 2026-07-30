@@ -188,8 +188,10 @@ spec:
     matchLabels:
       app.kubernetes.io/name: my-app
   template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: my-app
     spec:
-      containers:
         - name: api
           image: my-app:latest
           ports:
