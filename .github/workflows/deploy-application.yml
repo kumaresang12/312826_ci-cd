@@ -861,7 +861,7 @@ jobs:
               -n "$NAMESPACE" \
               --timeout=600s; then
 
-              echo "::error::$DEPLOYMENT rollout failed"
+              echo "::error::${DEPLOYMENT} rollout failed"
               FAILED=1
             fi
           done

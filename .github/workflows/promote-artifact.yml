@@ -187,7 +187,6 @@ jobs:
 
           echo "image-digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "image-repository=$REPOSITORY" >> "$GITHUB_OUTPUT"
-          echo "source-ecr=$SOURCE_ECR" >> "$GITHUB_OUTPUT"
           
           # If source ECR not in manifest, try to construct from account/region
           if [ -z "$SOURCE_ECR" ] || [ "$SOURCE_ECR" == "null" ]; then
