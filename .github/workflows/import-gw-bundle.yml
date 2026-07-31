@@ -19,9 +19,9 @@
 # map_file to the corresponding imports/*/image-map.yml and use this same workflow.
 #
 # References:
-#   Runbook: docs/runbooks/partner-image-import-pipeline-handoff.md
+#   Runbook: 312826_Infrastructure/docs/runbooks/partner-image-import-pipeline-handoff.md
 #   Auth pattern: .github/workflows/promote-artifact.yml
-#   Ticket: RIAI-12238
+#   Ticket: RIAI-9999
 # =============================================================================
 
 name: Import Partner Image Bundle
@@ -79,6 +79,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install Python deps
+        run: python3 -m pip install --disable-pip-version-check --no-cache-dir pyyaml
 
       - name: Resolve version tag and S3 path
         id: resolve
@@ -232,8 +235,12 @@ jobs:
           for entry in data.get("mappings", []):
               src = str(entry.get("source", "")).strip()
               tgt = str(entry.get("target", "")).strip()
-              if src:
-                  source_to_target[src] = tgt
+              if not src:
+                  continue
+              if not tgt:
+                  print(f"::error::Mapping entry for '{src}' has no target value", file=sys.stderr)
+                  sys.exit(1)
+              source_to_target[src] = tgt
 
           plan     = []
           unmapped = []
@@ -303,7 +310,8 @@ jobs:
                 --repository-name "$REPO" \
                 --region "$AWS_REGION_VAR" \
                 --image-tag-mutability IMMUTABLE \
-                --image-scanning-configuration scanOnPush=true
+                --image-scanning-configuration scanOnPush=true \
+                --encryption-configuration encryptionType=AES256
             fi
 
             # Skip if this tag already exists — re-push to an IMMUTABLE repo fails hard
