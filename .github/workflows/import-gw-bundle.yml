@@ -1,0 +1,350 @@
+# =============================================================================
+# Workflow: Import Partner Image Bundle → Delivery ECR
+# =============================================================================
+# Downloads a docker-save bundle from a partner S3 bucket, loads every image,
+# retags each one to our delivery-account ECR, and pushes.  Cross-account ECR
+# replication (232245183416 → 959740417693) carries images to Takeda automatically;
+# this workflow ends at our registry.
+#
+# Run 1 — discovery only:
+#   Leave map_file unpopulated (or keep all source: entries blank).
+#   The job downloads + loads the bundle, prints every loaded repo:tag to the
+#   step summary, then exits 0 with a notice to fill in the mapping file.
+#
+# Run 2+ — push:
+#   Once image-map.yml has source names filled in, re-run to push images.
+#   The job fails loudly if any loaded image has no mapping entry.
+#
+# To import a different bundle (e.g. Enterprise Memory em-* images), set
+# map_file to the corresponding imports/*/image-map.yml and use this same workflow.
+#
+# References:
+#   Runbook: 312826_Infrastructure/docs/runbooks/partner-image-import-pipeline-handoff.md
+#   Auth pattern: .github/workflows/promote-artifact.yml
+#   Ticket: RIAI-9999
+# =============================================================================
+
+name: Import Partner Image Bundle
+
+run-name: "Import ${{ inputs.map_file }} → ${{ inputs.environment }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_file:
+        description: 'Filename of the bundle tarball (e.g. identitymanagement-images-4.2.0-1.tar.gz)'
+        required: true
+        type: string
+      s3_prefix:
+        description: 'S3 key prefix / folder (no leading slash, include trailing slash)'
+        required: false
+        type: string
+        default: 'takeda/eks/'
+      s3_bucket:
+        description: 'S3 bucket holding the bundle'
+        required: false
+        type: string
+        default: 'genwizard-caas-onprem'
+      version_tag:
+        description: 'ECR tag to apply (leave blank to parse from filename, e.g. 4.2.0-1)'
+        required: false
+        type: string
+        default: ''
+      map_file:
+        description: 'Path to image-map.yml relative to repo root'
+        required: false
+        type: string
+        default: 'imports/genwizard-im/image-map.yml'
+      environment:
+        description: 'GitHub Environment that holds AWS_ACCOUNT_ID and AWS_REGION for the delivery ECR account'
+        required: false
+        type: string
+        default: 'takeda-release'
+      dry_run:
+        description: 'Load + plan remap but skip ECR push'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  import-bundle:
+    name: Import Bundle
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Python deps
+        run: python3 -m pip install --disable-pip-version-check --no-cache-dir pyyaml
+
+      - name: Resolve version tag and S3 path
+        id: resolve
+        env:
+          BUNDLE_FILE: ${{ inputs.bundle_file }}
+          S3_BUCKET: ${{ inputs.s3_bucket }}
+          S3_PREFIX: ${{ inputs.s3_prefix }}
+          VERSION_INPUT: ${{ inputs.version_tag }}
+        run: |
+          TAG="$VERSION_INPUT"
+          if [ -z "$TAG" ]; then
+            FILENAME=$(basename "$BUNDLE_FILE" .tar.gz)
+            TAG=$(echo "$FILENAME" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' \
+                  || echo "$FILENAME" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+$' \
+                  || true)
+            if [ -z "$TAG" ]; then
+              echo "::error::Cannot parse version from '$BUNDLE_FILE'. Set version_tag explicitly."
+              exit 1
+            fi
+            echo "Parsed version tag from filename: $TAG"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "s3_path=s3://${S3_BUCKET}/${S3_PREFIX}${BUNDLE_FILE}" >> "$GITHUB_OUTPUT"
+          echo "S3 source: s3://${S3_BUCKET}/${S3_PREFIX}${BUNDLE_FILE}"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Download bundle from S3
+        run: |
+          aws s3 cp "${{ steps.resolve.outputs.s3_path }}" bundle.tar.gz
+          ls -lh bundle.tar.gz
+          df -h .
+
+      - name: Inspect tarball structure
+        run: |
+          {
+            echo "## Bundle: ${{ inputs.bundle_file }}"
+            echo ""
+            echo "### Tarball top-level entries"
+            echo '```'
+            tar -tzf bundle.tar.gz | head -100
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Load images and free disk
+        id: load
+        run: |
+          echo "Loading images..."
+          docker load -i bundle.tar.gz
+          rm -f bundle.tar.gz
+          docker image prune -f --filter "dangling=true"
+          df -h .
+
+          IMAGES=$(docker images --format '{{.Repository}}:{{.Tag}}' \
+                   | grep -v '^<none>:<none>$' | sort -u)
+
+          echo "Loaded images:"
+          echo "$IMAGES"
+
+          {
+            echo "images<<__IMAGES_EOF__"
+            echo "$IMAGES"
+            echo "__IMAGES_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo ""
+            echo "### Loaded Images"
+            echo "| Repository:Tag |"
+            echo "|---|"
+            while IFS= read -r img; do
+              [ -n "$img" ] && echo "| \`$img\` |"
+            done <<< "$IMAGES"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check mapping file readiness
+        id: mapcheck
+        env:
+          MAP_FILE: ${{ inputs.map_file }}
+        run: |
+          if [ ! -f "$MAP_FILE" ]; then
+            {
+              echo ""
+              echo "---"
+              echo "### Run 1 — Discovery complete"
+              echo "Mapping file \`$MAP_FILE\` not found."
+              echo "Create it with the source names listed above, commit, and re-run to push images."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Populate $MAP_FILE and re-run."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FILLED=$(python3 - <<'PYEOF'
+          import yaml, os
+          path = os.environ["MAP_FILE"]
+          with open(path) as f:
+              data = yaml.safe_load(f) or {}
+          filled = [e for e in data.get("mappings", []) if str(e.get("source", "")).strip()]
+          print("yes" if filled else "no")
+          PYEOF
+          )
+
+          if [ "$FILLED" = "no" ]; then
+            {
+              echo ""
+              echo "---"
+              echo "### Run 1 — Discovery complete"
+              echo "Mapping file \`$MAP_FILE\` exists but all \`source:\` entries are empty."
+              echo "Fill in the source image names from the loaded images above, commit, and re-run."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Fill source entries in $MAP_FILE and re-run."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Login to ECR
+        if: steps.mapcheck.outputs.ready == 'true'
+        run: |
+          REGISTRY="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+          aws ecr get-login-password --region "${{ vars.AWS_REGION }}" \
+            | docker login --username AWS --password-stdin "$REGISTRY"
+
+      - name: Build remap plan
+        id: plan
+        if: steps.mapcheck.outputs.ready == 'true'
+        env:
+          LOADED_IMAGES: ${{ steps.load.outputs.images }}
+          VERSION_TAG: ${{ steps.resolve.outputs.tag }}
+          MAP_FILE: ${{ inputs.map_file }}
+          ECR_REGISTRY: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com
+        run: |
+          python3 - <<'PYEOF'
+          import yaml, sys, os, json
+
+          map_file = os.environ["MAP_FILE"]
+          version  = os.environ["VERSION_TAG"]
+          registry = os.environ["ECR_REGISTRY"]
+          loaded   = [l.strip() for l in os.environ.get("LOADED_IMAGES", "").splitlines() if l.strip()]
+
+          with open(map_file) as f:
+              data = yaml.safe_load(f) or {}
+
+          source_to_target = {}
+          for entry in data.get("mappings", []):
+              src = str(entry.get("source", "")).strip()
+              tgt = str(entry.get("target", "")).strip()
+              if not src:
+                  continue
+              if not tgt:
+                  print(f"::error::Mapping entry for '{src}' has no target value", file=sys.stderr)
+                  sys.exit(1)
+              source_to_target[src] = tgt
+
+          plan     = []
+          unmapped = []
+          for img in loaded:
+              if img in source_to_target:
+                  repo = source_to_target[img]
+                  plan.append({"source": img, "repo": repo,
+                               "target": f"{registry}/{repo}:{version}"})
+              else:
+                  unmapped.append(img)
+
+          if unmapped:
+              for u in unmapped:
+                  print(f"::error::No mapping entry for loaded image: {u}", file=sys.stderr)
+              sys.exit(1)
+
+          with open("remap-plan.json", "w") as f:
+              json.dump(plan, f, indent=2)
+
+          print(f"Remap plan ({len(plan)} image(s)):")
+          for p in plan:
+              print(f"  {p['source']}  ->  {p['target']}")
+          PYEOF
+
+      - name: Dry-run summary
+        if: steps.mapcheck.outputs.ready == 'true' && inputs.dry_run == true
+        run: |
+          {
+            echo ""
+            echo "### Dry-run Remap Plan (no images pushed)"
+            echo "| Source image | Target ECR |"
+            echo "|---|---|"
+            jq -r '.[] | "| `\(.source)` | `\(.target)` |"' remap-plan.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push images to ECR
+        if: steps.mapcheck.outputs.ready == 'true' && inputs.dry_run != true
+        env:
+          ECR_REGISTRY: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com
+          VERSION_TAG: ${{ steps.resolve.outputs.tag }}
+          AWS_REGION_VAR: ${{ vars.AWS_REGION }}
+        run: |
+          PUSHED=0
+          SKIPPED=0
+          FAILED=0
+
+          {
+            echo ""
+            echo "### Push Results"
+            echo "| Status | Target ECR | Digest |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          COUNT=$(jq length remap-plan.json)
+          for i in $(seq 0 $((COUNT - 1))); do
+            SRC=$(jq -r ".[$i].source" remap-plan.json)
+            REPO=$(jq -r ".[$i].repo"   remap-plan.json)
+            TARGET=$(jq -r ".[$i].target" remap-plan.json)
+
+            # Ensure ECR repository exists (IMMUTABLE + scan on push)
+            if ! aws ecr describe-repositories \
+                   --repository-names "$REPO" \
+                   --region "$AWS_REGION_VAR" \
+                   --output text > /dev/null 2>&1; then
+              echo "Creating ECR repository: $REPO"
+              aws ecr create-repository \
+                --repository-name "$REPO" \
+                --region "$AWS_REGION_VAR" \
+                --image-tag-mutability IMMUTABLE \
+                --image-scanning-configuration scanOnPush=true \
+                --encryption-configuration encryptionType=AES256
+            fi
+
+            # Skip if this tag already exists — re-push to an IMMUTABLE repo fails hard
+            if aws ecr describe-images \
+                 --repository-name "$REPO" \
+                 --image-ids "imageTag=$VERSION_TAG" \
+                 --region "$AWS_REGION_VAR" \
+                 --output text > /dev/null 2>&1; then
+              echo "SKIP: $REPO:$VERSION_TAG already exists"
+              echo "| SKIPPED | \`$TARGET\` | _(existing)_ |" >> "$GITHUB_STEP_SUMMARY"
+              SKIPPED=$((SKIPPED + 1))
+              continue
+            fi
+
+            docker tag "$SRC" "$TARGET"
+
+            if docker push "$TARGET"; then
+              DIGEST=$(docker inspect \
+                --format='{{index .RepoDigests 0}}' "$TARGET" 2>/dev/null \
+                | grep -oE 'sha256:[a-f0-9]+' || echo "unknown")
+              echo "PUSHED: $TARGET ($DIGEST)"
+              echo "| PUSHED | \`$TARGET\` | \`$DIGEST\` |" >> "$GITHUB_STEP_SUMMARY"
+              PUSHED=$((PUSHED + 1))
+            else
+              echo "::error::Push failed: $TARGET"
+              echo "| FAILED | \`$TARGET\` | — |" >> "$GITHUB_STEP_SUMMARY"
+              FAILED=$((FAILED + 1))
+            fi
+          done
+
+          {
+            echo ""
+            echo "**Pushed: $PUSHED | Skipped: $SKIPPED | Failed: $FAILED**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          [ "$FAILED" -eq 0 ] || exit 1
