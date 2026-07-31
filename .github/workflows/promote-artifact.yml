@@ -176,6 +176,9 @@ jobs:
           DIGEST=$(echo "$MANIFEST" | jq -r '.images[0].digest')
           REPOSITORY=$(echo "$MANIFEST" | jq -r '.images[0].repository')
           SOURCE_ECR=$(echo "$MANIFEST" | jq -r '.images[0].registry // .build.ecrUri')
+          
+          SOURCE_ACCOUNT=$(echo "$MANIFEST" | jq -r '.build.awsAccountId // empty')
+          SOURCE_REGION=$(echo "$MANIFEST" | jq -r '.build.awsRegion // empty')
 
           if [ "$DIGEST" = "null" ] || [ -z "$DIGEST" ]; then
               echo "::error::First image is missing digest"

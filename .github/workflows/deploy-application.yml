@@ -379,18 +379,21 @@ jobs:
             echo "ℹ️ No deploy-values.yaml found (no placeholder substitution)"
           fi
 
-          # Extract image repository from manifest
-          IMAGE_COUNT=$(jq '.images | length' artifact/artifact-manifest.json)
+          # Extract image information from manifest
+          IMAGE_COUNT=$(jq '(.images // []) | length' artifact/artifact-manifest.json)
+
+          if [ "$IMAGE_COUNT" -eq 0 ]; then
+            echo "::error::Artifact manifest contains no images"
+            exit 1
+          fi
 
           echo "Found $IMAGE_COUNT image(s)"
 
           echo "image-count=$IMAGE_COUNT" >> "$GITHUB_OUTPUT"
 
-          if [ "$IMAGE_COUNT" -gt 0 ]; then
-              IMAGE_REPO=$(jq -r '.images[0].repository' artifact/artifact-manifest.json)
-              echo "image-repository=$IMAGE_REPO" >> "$GITHUB_OUTPUT"
-          fi
-
+          # Keep existing output for backward compatibility
+          IMAGE_REPO=$(jq -r '.images[0].repository' artifact/artifact-manifest.json)
+          echo "image-repository=$IMAGE_REPO" >> "$GITHUB_OUTPUT"
           # Extract manifests path from artifact manifest, default to 'k8s'
           MANIFESTS_PATH=$(jq -r '.deployment.manifestsPath // "k8s"' artifact/artifact-manifest.json | sed 's|/$||')
           echo "manifests-path=$MANIFESTS_PATH" >> $GITHUB_OUTPUT
@@ -611,38 +614,28 @@ jobs:
           ECR_URI="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
           ARTIFACT_DIR="${GITHUB_WORKSPACE}/artifact"
           echo "ARTIFACT_DIR=${ARTIFACT_DIR}"
-          echo "MANIFESTS_PATH=${MANIFESTS_PATH}"
 
-          echo "===== Artifact tree ====="
-          find "${ARTIFACT_DIR}" -maxdepth 3 | sort
           OUTPUT_FILE="${ARTIFACT_DIR}/rendered-manifests.yaml"
           MANIFEST="${ARTIFACT_DIR}/artifact-manifest.json"
-          IMAGE_COUNT=$(jq '.images | length' "$MANIFEST")
+          IMAGE_COUNT=$(jq '(.images // []) | length' "$MANIFEST")
 
           echo "Found ${IMAGE_COUNT} image(s)"
           MANIFESTS_PATH="${{ needs.prepare.outputs.manifests-path }}"
           APP_NAME="${{ inputs.application }}"
           
-
           
           echo "Manifests path: $MANIFESTS_PATH"
-          echo "Artifact contents:"
-          find "${ARTIFACT_DIR}" -maxdepth 3 -type f | sort
-
-          echo
-          echo "Directories:"
-          find "${ARTIFACT_DIR}" -maxdepth 3 -type d | sort
 
           echo "================ Artifact Contents ================"
           find "${ARTIFACT_DIR}" -maxdepth 4 | sort
           echo "=================================================="
-                    # Navigate to manifests directory (configurable path from artifact manifest)
-                    if [ -d "${ARTIFACT_DIR}/${MANIFESTS_PATH}" ]; then
-                      cd "${ARTIFACT_DIR}/${MANIFESTS_PATH}"
-                    else
-                      echo "::warning::Manifests path '${ARTIFACT_DIR}/${MANIFESTS_PATH}' not found, trying artifact/"
-                      cd "${ARTIFACT_DIR}"
-                    fi
+              # Navigate to manifests directory (configurable path from artifact manifest)
+              if [ -d "${ARTIFACT_DIR}/${MANIFESTS_PATH}" ]; then
+                cd "${ARTIFACT_DIR}/${MANIFESTS_PATH}"
+              else
+                echo "::warning::Manifests path '${ARTIFACT_DIR}/${MANIFESTS_PATH}' not found, trying artifact/"
+                cd "${ARTIFACT_DIR}"
+              fi
 
           # Install kustomize (pinned version with checksum verification)
           if ! command -v kustomize &> /dev/null; then
