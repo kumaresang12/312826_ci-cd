@@ -1,0 +1,31 @@
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environments (devops18).
+# Maps to application settings for experimental development.
+# GitHub Environment: devops18 (must have ENVIRONMENT_TYPE=sandbox)
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: dev
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  APP_DEBUG: "false"
+
+# Deployment overrides for this environment
+deployment:
+  replicas: 1
+
+# Resource overrides for this environment (dev - smaller resources)
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Scaling for this environment
+scaling:
+  minReplicas: 1
+  maxReplicas: 3

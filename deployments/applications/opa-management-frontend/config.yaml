@@ -1,0 +1,64 @@
+# Application Deployment Configuration
+# =====================================
+# OPA Management Frontend - SRE Security & Governance Control Plane
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: opa-management-frontend
+  team: sre-devops
+  description: OPA Management Frontend Service
+
+# Default namespace (can be overridden per environment)
+namespace: opa-management
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_OPA-Management
+  path: frontend
+  buildWorkflow: build-deploy-frontend.yml
+
+# Docker image configuration
+image:
+  repository: sre-devops/opa-management-frontend
+  # Tag is set during deployment based on version
+
+# Deployment configuration
+deployment:
+  # Type: kustomize, helm, or raw
+  type: kustomize
+  
+  # Path to manifests in the artifact (relative to source path)
+  manifestsPath: k8s/base
+  
+  # Deployment resource name (for rollout status)
+  deploymentName: opa-management-frontend
+
+# Health check configuration
+health:
+  # Endpoint to check after deployment
+  endpoint: /healthz
+  # Port to check (nginx listens on 80)
+  port: 80
+  # Timeout for health check
+  timeout: 30s
+
+# Resource defaults (can be overridden per environment via SSM)
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Scaling defaults
+scaling:
+  minReplicas: 1
+  maxReplicas: 5
+
+# Dependencies (other applications that must be deployed first)
+dependencies: []

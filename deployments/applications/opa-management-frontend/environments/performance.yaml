@@ -1,0 +1,31 @@
+# Performance Environment Configuration
+# =====================================
+# Runtime configuration for performance testing environments.
+# Maps to application settings for load and stress testing.
+# GitHub Environments: devops15, devops17 (must have ENVIRONMENT_TYPE=performance)
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: staging
+  # Logging and debug settings
+  LOG_LEVEL: INFO
+  APP_DEBUG: "false"
+
+# Deployment overrides for this environment
+deployment:
+  replicas: 2
+
+# Resource overrides for this environment (staging - moderate resources)
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# Scaling for this environment
+scaling:
+  minReplicas: 2
+  maxReplicas: 10
