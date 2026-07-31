@@ -1,3 +1,0 @@
-env:
-  ENVIRONMENT: staging
-  LOG_LEVEL: INFO
