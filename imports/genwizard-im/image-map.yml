@@ -1,0 +1,34 @@
+# GenWizard Identity Management — image map
+#
+# source: the repo:tag reported by `docker images` after `docker load` (Run 1).
+#         Leave blank until Run 1 of import-gw-bundle.yml reveals actual names.
+# target: ECR repository name in our delivery account (without registry prefix).
+#         Names are preserved across cross-account replication to Takeda (959740417693).
+#
+# After Run 1: fill in every source field, commit this file, then re-run the workflow.
+# The workflow fails if any loaded image has no matching source entry here.
+#
+# For the Enterprise Memory bundle, create a parallel imports/genwizard-em/image-map.yml
+# and point the workflow at it via the map_file input.
+
+mappings:
+  - source: ""   # TBD: fill after Run 1
+    target: reinventionai-im
+  - source: ""
+    target: reinventionai-im-client
+  - source: ""
+    target: reinventionai-im-consul
+  - source: ""
+    target: reinventionai-im-mongo
+  - source: ""
+    target: reinventionai-im-gateway
+  - source: ""
+    target: reinventionai-im-nginx
+  - source: ""
+    target: reinventionai-im-notif
+  - source: ""
+    target: reinventionai-im-busybox
+  - source: ""
+    target: busybox
+  - source: ""
+    target: wait_for_service
