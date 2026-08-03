@@ -1,0 +1,19 @@
+# ECR vulnerability-scan target list — canvas + related images
+# ---------------------------------------------------------------------------
+# One image per line, pipe-separated:
+#     <deployment-name> | <ecr-repository> | <image-tag>
+# ---------------------------------------------------------------------------
+
+canvas-backend                     | reinvention-ai/canvas-backend              | SP16v1.0.4
+canvas-collab                      | reinvention-ai/canvas-collab               | V1.1.1
+canvas-opa                         | reinvention-ai/canvas-opa                  | V1.1.1
+canvas-web                         | reinvention-ai/canvas-web                  | SP15V1.0.1
+notification-service               | reinvention-ai/notification-service        | SP15v1.1.2
+canvas-em-backend                  | reinvention-ai/canvas-em-backend           | SP16V1.0.3
+canvas-em-web                      | reinvention-ai/canvas-em-web               | SP16V1.0.3
+cp-superadmin-backend              | reinvention-ai/cp-superadmin-backend       | CP-V1.0.0
+cp-superadmin-web                  | reinvention-ai/cp-superadmin-web           | CP-V1.0.0
+em-cognee-policy-service           | reinvention-ai/em-cognee-policy-service    | sha-efc1d14
+enterprise-memory-cognee-ui        | reinvention-ai/enterprise-memory-cognee-ui | sha-efc1d14
+integration-hub                    | reinvention-ai/integration-hub             | sha-7afe27f
+tools-api                          | reinvention-ai/tools-api                   | SP14V3.0.1

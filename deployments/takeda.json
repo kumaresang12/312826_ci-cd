@@ -1,8 +1,8 @@
 {
   "applications": [
     {
-      "name": "golden-fastapi-template",
-      "version": "v1.0.8"
+      "name": "security-api",
+      "version": "sha-d2f9f65"
     }
   ]
 }
