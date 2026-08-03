@@ -705,12 +705,6 @@ jobs:
           # (e.g., CORS_ORIGINS: ["url1","url2"] — valid JSON arrays that K8s env vars must receive as strings)
           sed -i -E "/^[[:space:]]*-[[:space:]]+name:/{ n; s/^([[:space:]]+value: )(\[.+\])$/\1'\2'/ }" "${OUTPUT_FILE}"
 
-          # Quote any remaining unquoted env var values — catches YAML-special characters
-          # like # (comment indicator), { (flow mapping), [ (flow sequence), $ (variable-like),
-          # and other chars that break YAML parsing when values are substituted by envsubst.
-          # Only affects values NOT already wrapped in " or ' by the rules above.
-          sed -i -E '/^[[:space:]]*-[[:space:]]+name:/{ n; /^[[:space:]]+value: ["'"'"']/!s/^([[:space:]]+value: )(.+)$/\1"\2"/ }' "${OUTPUT_FILE}"
-
           echo "Rendered manifests:"
           cat "${OUTPUT_FILE}"
 
