@@ -1,0 +1,4 @@
+env:
+  ENVIRONMENT: test
+  LOG_LEVEL: INFO
+  APP_DEBUG: "false"

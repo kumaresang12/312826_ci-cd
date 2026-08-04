@@ -1,0 +1,4 @@
+env:
+  ENVIRONMENT: prod
+  LOG_LEVEL: WARNING
+  APP_DEBUG: "false"

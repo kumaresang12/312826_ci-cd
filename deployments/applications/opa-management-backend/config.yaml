@@ -1,0 +1,43 @@
+# Application Deployment Configuration
+# =====================================
+# OPA Management Backend - FastAPI service for OPA policy management
+# This file defines how the application should be deployed.
+# Environment-specific values are in the environments/ subdirectory.
+
+apiVersion: riai.accenture.com/v1
+kind: ApplicationConfig
+
+metadata:
+  name: opa-management-backend
+  team: sre-devops
+  description: OPA Management Backend for policy authoring, versioning, and deployment
+
+# Default namespace (can be overridden per environment)
+namespace: opa-management
+
+# Source repository information
+source:
+  repository: Accenture-NEU/312826_OPA-Management
+  path: backend
+  buildWorkflow: build-backend.yml
+
+# Docker image configuration
+image:
+  repository: sre-devops/opa-management-backend
+
+# Deployment configuration
+deployment:
+  # Type: kustomize, helm, or raw
+  type: kustomize
+
+  # Path to manifests in the artifact (relative to extracted artifact)
+  manifestsPath: k8s/
+
+  # Deployment resource name (for rollout status)
+  deploymentName: opa-management-backend
+
+# Health check configuration
+health:
+  endpoint: /health
+  port: 8002
+  timeout: 30s
