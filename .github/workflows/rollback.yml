@@ -30,6 +30,9 @@ on:
         type: choice
         options:
           - a2avalidator
+          - audit-consumer-domain-event-router
+          - audit-consumer-to-audit-events
+          - audit-consumer-to-decision-audit-events
           - canvas-backend
           - canvas-collab
           - canvas-em-backend
