@@ -1,80 +1,260 @@
 # =============================================================================
 # Deploy Agent to EKS
 # =============================================================================
-# Deploys an adaptive agent to an EKS cluster via GitHub Actions.
-# Supports deployment to the same cluster as the calling application (same-cluster
-# mode) or to a separate dedicated agent cluster (separate-cluster mode), selected
-# by the environment input.
+# Deploys an agent image to ECR for subsequent deployment to EKS.
+# Adapted from ecs-deploy.yml — validate, build, push only; deploy job pending.
 #
 # Pipeline:
 #   validate (no AWS, no checkout)
-#     → build (no AWS; cross-repo checkout of assets; save image tar)
+#     → build (OIDC for CodeArtifact token; cross-repo checkout of 312826_assets; save image tar)
 #     → push (OIDC; ECR push from tar)
-#     → deploy (OIDC; kubectl apply manifests → rollout wait)
+#     → deploy (OIDC; kubectl apply manifests → rollout wait) [NOT YET IMPLEMENTED]
 #
 # Identity contract:
 #   - The workflow file itself is the trust anchor (lives in ci-cd).
-#   - assets_ref names what to check out from the assets repo.
-#   - agent_id, environment, namespace, and config come from dispatch inputs.
+#   - assets_ref names what to check out from 312826_assets.
+#   - application + user + environment + config come from dispatch inputs (same as ecs-deploy.yml).
+#   - namespace is the additional kubernetes-specific input.
+#   - No file in the assets repo is read other than the Dockerfile.
 # =============================================================================
 
 name: Deploy Agent to EKS
-run-name: "Deploy Agent to EKS [${{ inputs.agent_id }}: ${{ inputs.environment }}]"
+run-name: "Deploy Agent to EKS [${{ inputs.application }}: ${{ inputs.user }} / ${{ inputs.environment }}]"
 
 on:
   workflow_dispatch:
     inputs:
       assets_ref:
-        description: 'Branch name or SHA in assets repo to check out and build'
-        required: true
+        description: 'Branch name or SHA in 312826_assets to check out and build (default is temporary for trialling)'
+        required: false
         type: string
+        default: 'feat/RIAI-1111-uat01-http-build-ba505e78'
       environment:
         description: 'Target environment (must exist as a GH Environment in this repo)'
         required: true
         type: string
-      agent_id:
-        description: 'Agent ID (lowercase DNS label, used for resource naming)'
+      application:
+        description: 'Application slug (lowercase DNS label, 1-32 chars)'
         required: true
         type: string
+      user:
+        description: 'Tenant/user slug (lowercase DNS label, default: default)'
+        required: false
+        type: string
+        default: 'default'
       namespace:
         description: 'Kubernetes namespace for agent pods'
         required: false
         type: string
-        default: 'adaptive-agents'
+        default: 'agents'
       config:
         description: 'JSON config (image/env blocks)'
         required: true
         type: string
       dry_run:
-        description: 'Render manifests only; skip kubectl apply'
+        description: 'Build and push image only; skip deploy'
         required: false
         type: boolean
         default: false
 
 concurrency:
-  group: deploy-agent-${{ inputs.environment }}-${{ inputs.agent_id }}
+  group: deploy-${{ inputs.environment }}-${{ inputs.user }}-${{ inputs.application }}
   cancel-in-progress: false
 
 permissions:
   id-token: write
   contents: read
+  deployments: write
+
+env:
+  CODEARTIFACT_DOMAIN: "riai"
+  CODEARTIFACT_DOMAIN_OWNER: "952787156724"
+  CODEARTIFACT_REPOSITORY: "pypi-internal"
+  CODEARTIFACT_REGION: "us-east-1"
 
 jobs:
 
   # ---------------------------------------------------------------------------
-  # Placeholder — full implementation pending
+  # 1. Validate — local, no AWS, no assets checkout. Fails fast on bad config.
   # ---------------------------------------------------------------------------
-  placeholder:
-    name: Placeholder (not yet implemented)
+  validate:
+    name: Validate config
     runs-on: ubuntu-latest
+    outputs:
+      container_port: ${{ steps.validate.outputs.container_port }}
+      cpu: ${{ steps.validate.outputs.cpu }}
+      memory: ${{ steps.validate.outputs.memory }}
     steps:
-      - name: Acknowledge dispatch
+      - name: Checkout ci-cd
+        uses: actions/checkout@v6
+
+      - name: Validate deploy config
+        id: validate
+        uses: ./.github/actions/validate-deploy-config
+        with:
+          application: ${{ inputs.application }}
+          user: ${{ inputs.user }}
+          environment: ${{ inputs.environment }}
+          config: ${{ inputs.config }}
+
+  # ---------------------------------------------------------------------------
+  # 2. Build — cross-repo checkout of 312826_assets, build Dockerfile, save tar.
+  #    Fetches a CodeArtifact token in-job (masked values can't cross the job
+  #    boundary as outputs) for the pip install during the Docker build.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build image
+    runs-on: ubuntu-latest
+    needs: validate
+    environment: ${{ inputs.environment }}
+    outputs:
+      tags: ${{ steps.tags.outputs.tags }}
+      primary_tag: ${{ steps.tags.outputs.primary_tag }}
+      assets_sha: ${{ steps.assets-info.outputs.sha }}
+    steps:
+      - name: Checkout 312826_assets @ ${{ inputs.assets_ref }}
+        uses: actions/checkout@v6
+        with:
+          repository: Accenture-NEU/312826_assets
+          ref: ${{ inputs.assets_ref }}
+          token: ${{ secrets.RIAI_CICD_CROSS_REPO_TOKEN_312826 }}
+          path: assets
+
+      - name: Resolve assets SHA
+        id: assets-info
+        shell: bash
         run: |
-          echo "deploy-agent-to-eks.yml received dispatch"
-          echo "  agent_id:   ${{ inputs.agent_id }}"
-          echo "  environment: ${{ inputs.environment }}"
-          echo "  namespace:   ${{ inputs.namespace }}"
-          echo "  assets_ref:  ${{ inputs.assets_ref }}"
-          echo "  dry_run:     ${{ inputs.dry_run }}"
-          echo ""
-          echo "Full implementation pending."
+          SHA=$(git -C assets rev-parse HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Resolved assets SHA: $SHA"
+
+      - name: Checkout 312826_ci-cd (for composite actions)
+        uses: actions/checkout@v6
+        with:
+          path: ci-cd
+
+      - name: AWS OIDC auth (for CodeArtifact token)
+        uses: ./ci-cd/.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ env.CODEARTIFACT_DOMAIN_OWNER }}
+          aws-region: ${{ env.CODEARTIFACT_REGION }}
+          role-name: github-actions-ecr-push
+          environment: ${{ inputs.environment }}
+
+      - name: Fetch CodeArtifact pip index URL
+        id: token
+        shell: bash
+        run: |
+          TOKEN=$(aws codeartifact get-authorization-token \
+            --domain        "${{ env.CODEARTIFACT_DOMAIN }}" \
+            --domain-owner  "${{ env.CODEARTIFACT_DOMAIN_OWNER }}" \
+            --region        "${{ env.CODEARTIFACT_REGION }}" \
+            --query authorizationToken \
+            --output text)
+          echo "::add-mask::$TOKEN"
+          URL="https://aws:${TOKEN}@${{ env.CODEARTIFACT_DOMAIN }}-${{ env.CODEARTIFACT_DOMAIN_OWNER }}.d.codeartifact.${{ env.CODEARTIFACT_REGION }}.amazonaws.com/pypi/${{ env.CODEARTIFACT_REPOSITORY }}/simple/"
+          echo "::add-mask::$URL"
+          echo "pip_index_url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Determine image tags
+        id: tags
+        uses: ./ci-cd/.github/actions/determine-image-tags
+        with:
+          sha: ${{ steps.assets-info.outputs.sha }}
+          ref: refs/heads/${{ inputs.assets_ref }}
+          ref-name: ${{ inputs.assets_ref }}
+          environment: ${{ inputs.environment }}
+          include-env-latest-tag: 'false'
+          include-latest-tag: 'false'
+          include-pr-tag: 'false'
+
+      - name: Extract image build config
+        id: image
+        shell: bash
+        env:
+          CONFIG: ${{ inputs.config }}
+        run: |
+          DF=$(printf '%s' "$CONFIG" | jq -r '.image.dockerfile // "Dockerfile"')
+          CTX=$(printf '%s' "$CONFIG" | jq -r '.image.context // "."')
+          PLATFORMS=$(printf '%s' "$CONFIG" | jq -r '
+            (.image.platforms // ["linux/amd64"]) | join(",")
+          ')
+          BUILD_ARGS=$(printf '%s' "$CONFIG" | jq -r '
+            (.image.build_args // {})
+            | to_entries
+            | map("\(.key)=\(.value)")
+            | join("\n")
+          ')
+          echo "dockerfile=$DF" >> "$GITHUB_OUTPUT"
+          echo "context=$CTX" >> "$GITHUB_OUTPUT"
+          echo "platforms=$PLATFORMS" >> "$GITHUB_OUTPUT"
+          {
+            echo 'build_args<<EOF'
+            echo "$BUILD_ARGS"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (save to tar, no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: assets/${{ steps.image.outputs.context }}
+          file: assets/${{ steps.image.outputs.dockerfile }}
+          outputs: type=docker,dest=${{ runner.temp }}/image.tar
+          push: false
+          tags: codegen-app:local
+          platforms: ${{ steps.image.outputs.platforms }}
+          build-args: |
+            ${{ steps.image.outputs.build_args }}
+            PIP_INDEX_URL=${{ steps.token.outputs.pip_index_url }}
+          provenance: false
+
+      - name: Upload image tar artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: image-tar-${{ github.run_id }}
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------
+  # 3. Push — OIDC creds, scoped to ECR. Loads tar, pushes to per-app repo.
+  #    Uses canvas-codegen-apps-eks/ prefix to avoid clashes with ECS images.
+  # ---------------------------------------------------------------------------
+  push:
+    name: Push to ECR
+    runs-on: ubuntu-latest
+    needs: build
+    environment: ${{ inputs.environment }}
+    outputs:
+      image-uri: ${{ steps.push.outputs.image-uri }}
+      image-digest: ${{ steps.push.outputs.image-digest }}
+    steps:
+      - name: Checkout 312826_ci-cd
+        uses: actions/checkout@v6
+
+      - name: Download image tar artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: image-tar-${{ github.run_id }}
+          path: ${{ runner.temp }}
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-name: github-actions-deploy
+          environment: ${{ inputs.environment }}
+
+      - name: Push image to ECR
+        id: push
+        uses: ./.github/actions/ecr-push
+        with:
+          ecr-repository: canvas-codegen-apps-eks/${{ inputs.user }}/${{ inputs.application }}
+          aws-region: ${{ vars.AWS_REGION }}
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          image-tar-path: ${{ runner.temp }}/image.tar
+          tags: ${{ needs.build.outputs.tags }}
+          create-repository: 'true'
