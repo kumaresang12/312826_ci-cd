@@ -436,26 +436,19 @@ jobs:
             echo "**No resources were created or modified.**"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Apply manifest
-        if: inputs.dry_run != true
-        shell: bash
-        env:
-          MANIFEST_PATH: ${{ steps.render.outputs.manifest-path }}
-          NAMESPACE: ${{ inputs.namespace }}
-        run: |
-          kubectl apply -f "$MANIFEST_PATH" --namespace "$NAMESPACE"
-
-      - name: Wait for rollout
-        if: inputs.dry_run != true
-        shell: bash
-        env:
-          APPLICATION: ${{ inputs.application }}
-          USER_SLUG: ${{ inputs.user }}
-          NAMESPACE: ${{ inputs.namespace }}
-        run: |
-          kubectl rollout status deployment/${USER_SLUG}-${APPLICATION} \
-            --namespace "$NAMESPACE" \
-            --timeout=5m
+      - name: Deploy to Kubernetes
+        uses: ./.github/actions/k8s-deploy
+        with:
+          manifests-path: ${{ steps.render.outputs.manifest-path }}
+          namespace: ${{ inputs.namespace }}
+          image: ${{ needs.push.outputs.image-uri }}
+          image-placeholder: ${{ needs.push.outputs.image-uri }}
+          deployment-name: ${{ inputs.user }}-${{ inputs.application }}
+          use-kustomize: 'false'
+          dry-run: ${{ inputs.dry_run }}
+          create-namespace: 'false'
+          wait-for-rollout: 'true'
+          rollout-timeout: '5m'
 
       - name: Remove runner IP from EKS whitelist
         if: always()
