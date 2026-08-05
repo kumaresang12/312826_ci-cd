@@ -339,7 +339,9 @@ jobs:
             ENV_YAML="${ENV_YAML}        - name: ${KEY}"$'\n'"          value: \"${VAL}\""$'\n'
           done < <(printf '%s' "$CONFIG" | jq -r '(.env // {}) | to_entries[] | "\(.key)=\(.value)"')
 
-          MANIFEST_PATH="${{ runner.temp }}/agent-manifest.yaml"
+          MANIFEST_DIR="${{ runner.temp }}/agent-manifest"
+          mkdir -p "$MANIFEST_DIR"
+          MANIFEST_PATH="${MANIFEST_DIR}/manifest.yaml"
 
           cat > "$MANIFEST_PATH" <<YAML
           apiVersion: v1
@@ -407,19 +409,19 @@ jobs:
                 protocol: TCP
           YAML
 
-          echo "manifest-path=$MANIFEST_PATH" >> "$GITHUB_OUTPUT"
+          echo "manifest-path=$MANIFEST_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Dry-run summary
         if: inputs.dry_run == true
         shell: bash
         env:
           CONFIG: ${{ inputs.config }}
-          MANIFEST_PATH: ${{ steps.render.outputs.manifest-path }}
+          MANIFEST_DIR: ${{ steps.render.outputs.manifest-path }}
         run: |
           # Redact any SSM-sourced values before printing
           SSM_KEYS=$(printf '%s' "$CONFIG" | jq -r \
             '(.env // {}) | to_entries[] | select(.value | startswith("ssm:")) | .key')
-          REDACTED=$(cat "$MANIFEST_PATH")
+          REDACTED=$(cat "$MANIFEST_DIR/manifest.yaml")
           while IFS= read -r key; do
             [[ -z "$key" ]] && continue
             REDACTED=$(printf '%s' "$REDACTED" | \
