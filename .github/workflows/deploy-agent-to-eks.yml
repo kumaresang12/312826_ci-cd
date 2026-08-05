@@ -53,12 +53,12 @@ on:
         description: 'JSON config (image/env blocks) (default is temporary for trialling)'
         required: false
         type: string
-        default: '{"service":{"container_port":8080}}'
+        default: '{"image":{"dockerfile":"Dockerfile","context":"."},"service":{"container_port":8000,"cpu":1024,"memory":2048,"desired_count":1,"health_check_path":"/health","command":["uvicorn","server:app","--host","0.0.0.0","--port","8000"]},"env":{"LOG_LEVEL":"INFO","LLM_PROXY_URL":"https://uat01.riai-le.accenture.com/litellm","LLM_PROXY_API_KEY":"makey-up","PORT":"8000","AGENT_ID":"no-idea","AGENT_NAME":"HR Helpdesk Agent","DEPLOYMENT_TYPE":"eks","DEPLOYMENT_METHOD":"github-actions","KEYCLOAK_URL":"https://uat01.riai-le.accenture.com/keycloak","KEYCLOAK_REALM":"riai-sec","KEYCLOAK_CLIENT_ID":"canvas-backend-core","KEYCLOAK_VERIFY_SSL":"true","AGENT_AUTH_AUDIENCES":"canvas-web-core,canvas-backend-core","KEYCLOAK_CLIENT_SECRET":"no-can-do","WEB_SEARCH_PROVIDER":"parallel","WEB_SEARCH_NUM_RESULTS":"5","TAVILY_API_KEY":"","PARALLEL_API_KEY":"bugge-off","ROOT_PATH":"/riai-sec/http-33e33345"}}'
       dry_run:
         description: 'Build and push image only; skip deploy'
         required: false
         type: boolean
-        default: false
+        default: true
 
 concurrency:
   group: deploy-${{ inputs.environment }}-${{ inputs.user }}-${{ inputs.application }}
@@ -261,3 +261,206 @@ jobs:
           image-tar-path: ${{ runner.temp }}/image.tar
           tags: ${{ needs.build.outputs.tags }}
           create-repository: 'true'
+
+  # ---------------------------------------------------------------------------
+  # 4. Deploy — OIDC creds, render pod manifest from config, kubectl apply.
+  #    dry_run=true renders and displays the manifest without applying it.
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy to EKS
+    runs-on: ubuntu-latest
+    needs: [validate, build, push]
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Checkout 312826_ci-cd
+        uses: actions/checkout@v6
+
+      - name: AWS OIDC auth
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-name: github-actions-deploy
+          environment: ${{ inputs.environment }}
+
+      - name: Setup EKS access
+        id: eks-access
+        uses: ./.github/actions/setup-eks-access
+        with:
+          environment: ${{ inputs.environment }}
+          aws-region: ${{ vars.AWS_REGION }}
+          whitelist-runner-ip: 'true'
+
+      - name: Wait for EKS API access propagation
+        uses: ./.github/actions/wait-for-eks-api
+        with:
+          eks-cluster-name: ${{ steps.eks-access.outputs.eks-cluster-name }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Render agent manifest
+        id: render
+        shell: bash
+        env:
+          CONFIG: ${{ inputs.config }}
+          IMAGE_URI: ${{ needs.push.outputs.image-uri }}
+          APPLICATION: ${{ inputs.application }}
+          USER_SLUG: ${{ inputs.user }}
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          CONTAINER_PORT=$(printf '%s' "$CONFIG" | jq -r '.service.container_port')
+          CPU_M=$(printf '%s' "$CONFIG" | jq -r '(.service.cpu // 1024) | . / 1 * 1')
+          MEMORY_MI=$(printf '%s' "$CONFIG" | jq -r '(.service.memory // 2048) | . / 1 * 1')
+
+          # Build command block from config .service.command (optional)
+          COMMAND_YAML=""
+          COMMAND_LEN=$(printf '%s' "$CONFIG" | jq -r '(.service.command // []) | length')
+          if [[ "$COMMAND_LEN" -gt 0 ]]; then
+            COMMAND_YAML="                    command:"$'\n'
+            while IFS= read -r arg; do
+              COMMAND_YAML="${COMMAND_YAML}                      - $(printf '%s' "$arg" | jq -Rs '.')"$'\n'
+            done < <(printf '%s' "$CONFIG" | jq -r '.service.command[]')
+          fi
+
+          # Build env var block from config .env, resolving ssm: references
+          ENV_YAML=""
+          while IFS= read -r entry; do
+            KEY=$(printf '%s' "$entry" | cut -d= -f1)
+            VAL=$(printf '%s' "$entry" | cut -d= -f2-)
+            if [[ "$VAL" == ssm:* ]]; then
+              SSM_PATH="/${ENVIRONMENT}/${VAL#ssm:}"
+              RESOLVED=$(aws ssm get-parameter --name "$SSM_PATH" --with-decryption \
+                --query 'Parameter.Value' --output text 2>/dev/null || echo "")
+              if [[ -z "$RESOLVED" ]]; then
+                echo "::warning::SSM parameter not found: $SSM_PATH"
+              fi
+              echo "::add-mask::$RESOLVED"
+              VAL="$RESOLVED"
+            fi
+            ENV_YAML="${ENV_YAML}        - name: ${KEY}"$'\n'"          value: \"${VAL}\""$'\n'
+          done < <(printf '%s' "$CONFIG" | jq -r '(.env // {}) | to_entries[] | "\(.key)=\(.value)"')
+
+          MANIFEST_PATH="${{ runner.temp }}/agent-manifest.yaml"
+
+          cat > "$MANIFEST_PATH" <<YAML
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: ${NAMESPACE}
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: ${USER_SLUG}-${APPLICATION}
+            namespace: ${NAMESPACE}
+            labels:
+              app.kubernetes.io/name: ${APPLICATION}
+              app.kubernetes.io/instance: ${USER_SLUG}
+              app.kubernetes.io/managed-by: github-actions
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app.kubernetes.io/name: ${APPLICATION}
+                app.kubernetes.io/instance: ${USER_SLUG}
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: ${APPLICATION}
+                  app.kubernetes.io/instance: ${USER_SLUG}
+              spec:
+                containers:
+                  - name: agent
+                    image: ${IMAGE_URI}
+          $(printf '%s' "$COMMAND_YAML")                    ports:
+                      - containerPort: ${CONTAINER_PORT}
+                    resources:
+                      requests:
+                        cpu: ${CPU_M}m
+                        memory: ${MEMORY_MI}Mi
+                      limits:
+                        cpu: ${CPU_M}m
+                        memory: ${MEMORY_MI}Mi
+          $(printf '%s' "$ENV_YAML" | sed 's/^/          /')
+                    readinessProbe:
+                      httpGet:
+                        path: /health
+                        port: ${CONTAINER_PORT}
+                      initialDelaySeconds: 10
+                      periodSeconds: 10
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: ${USER_SLUG}-${APPLICATION}
+            namespace: ${NAMESPACE}
+            labels:
+              app.kubernetes.io/name: ${APPLICATION}
+              app.kubernetes.io/instance: ${USER_SLUG}
+          spec:
+            type: ClusterIP
+            selector:
+              app.kubernetes.io/name: ${APPLICATION}
+              app.kubernetes.io/instance: ${USER_SLUG}
+            ports:
+              - port: ${CONTAINER_PORT}
+                targetPort: ${CONTAINER_PORT}
+                protocol: TCP
+          YAML
+
+          echo "manifest-path=$MANIFEST_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Dry-run summary
+        if: inputs.dry_run == true
+        shell: bash
+        env:
+          CONFIG: ${{ inputs.config }}
+          MANIFEST_PATH: ${{ steps.render.outputs.manifest-path }}
+        run: |
+          # Redact any SSM-sourced values before printing
+          SSM_KEYS=$(printf '%s' "$CONFIG" | jq -r \
+            '(.env // {}) | to_entries[] | select(.value | startswith("ssm:")) | .key')
+          REDACTED=$(cat "$MANIFEST_PATH")
+          while IFS= read -r key; do
+            [[ -z "$key" ]] && continue
+            REDACTED=$(printf '%s' "$REDACTED" | \
+              sed "s|value: \"[^\"]*\"\(.*# ${key}\)|value: \"***REDACTED***\"\1|g")
+          done <<< "$SSM_KEYS"
+
+          {
+            echo "## Dry-run: rendered agent manifest"
+            echo ""
+            echo '```yaml'
+            echo "$REDACTED"
+            echo '```'
+            echo ""
+            echo "**No resources were created or modified.**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply manifest
+        if: inputs.dry_run != true
+        shell: bash
+        env:
+          MANIFEST_PATH: ${{ steps.render.outputs.manifest-path }}
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          kubectl apply -f "$MANIFEST_PATH" --namespace "$NAMESPACE"
+
+      - name: Wait for rollout
+        if: inputs.dry_run != true
+        shell: bash
+        env:
+          APPLICATION: ${{ inputs.application }}
+          USER_SLUG: ${{ inputs.user }}
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          kubectl rollout status deployment/${USER_SLUG}-${APPLICATION} \
+            --namespace "$NAMESPACE" \
+            --timeout=5m
+
+      - name: Remove runner IP from EKS whitelist
+        if: always()
+        uses: ./.github/actions/eks-ip-whitelist
+        with:
+          action: remove
+          eks_cluster_name: ${{ steps.eks-access.outputs.eks-cluster-name }}
+          aws_region: ${{ vars.AWS_REGION }}
