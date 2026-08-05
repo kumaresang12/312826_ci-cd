@@ -1,0 +1,80 @@
+# =============================================================================
+# Deploy Agent to EKS
+# =============================================================================
+# Deploys an adaptive agent to an EKS cluster via GitHub Actions.
+# Supports deployment to the same cluster as the calling application (same-cluster
+# mode) or to a separate dedicated agent cluster (separate-cluster mode), selected
+# by the environment input.
+#
+# Pipeline:
+#   validate (no AWS, no checkout)
+#     → build (no AWS; cross-repo checkout of assets; save image tar)
+#     → push (OIDC; ECR push from tar)
+#     → deploy (OIDC; kubectl apply manifests → rollout wait)
+#
+# Identity contract:
+#   - The workflow file itself is the trust anchor (lives in ci-cd).
+#   - assets_ref names what to check out from the assets repo.
+#   - agent_id, environment, namespace, and config come from dispatch inputs.
+# =============================================================================
+
+name: Deploy Agent to EKS
+run-name: "Deploy Agent to EKS [${{ inputs.agent_id }}: ${{ inputs.environment }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      assets_ref:
+        description: 'Branch name or SHA in assets repo to check out and build'
+        required: true
+        type: string
+      environment:
+        description: 'Target environment (must exist as a GH Environment in this repo)'
+        required: true
+        type: string
+      agent_id:
+        description: 'Agent ID (lowercase DNS label, used for resource naming)'
+        required: true
+        type: string
+      namespace:
+        description: 'Kubernetes namespace for agent pods'
+        required: false
+        type: string
+        default: 'adaptive-agents'
+      config:
+        description: 'JSON config (image/env blocks)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Render manifests only; skip kubectl apply'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-agent-${{ inputs.environment }}-${{ inputs.agent_id }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+
+  # ---------------------------------------------------------------------------
+  # Placeholder — full implementation pending
+  # ---------------------------------------------------------------------------
+  placeholder:
+    name: Placeholder (not yet implemented)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Acknowledge dispatch
+        run: |
+          echo "deploy-agent-to-eks.yml received dispatch"
+          echo "  agent_id:   ${{ inputs.agent_id }}"
+          echo "  environment: ${{ inputs.environment }}"
+          echo "  namespace:   ${{ inputs.namespace }}"
+          echo "  assets_ref:  ${{ inputs.assets_ref }}"
+          echo "  dry_run:     ${{ inputs.dry_run }}"
+          echo ""
+          echo "Full implementation pending."
