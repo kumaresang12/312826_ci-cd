@@ -30,13 +30,15 @@ on:
         type: string
         default: 'feat/RIAI-1111-uat01-http-build-ba505e78'
       environment:
-        description: 'Target environment (must exist as a GH Environment in this repo)'
-        required: true
+        description: 'Target environment (must exist as a GH Environment in this repo) (default is temporary for trialling)'
+        required: false
         type: string
+        default: 'devops19'
       application:
-        description: 'Application slug (lowercase DNS label, 1-32 chars)'
-        required: true
+        description: 'Application slug (lowercase DNS label, 1-32 chars) (default is temporary for trialling)'
+        required: false
         type: string
+        default: 'agent-paddy'
       user:
         description: 'Tenant/user slug (lowercase DNS label, default: default)'
         required: false
@@ -48,9 +50,10 @@ on:
         type: string
         default: 'agents'
       config:
-        description: 'JSON config (image/env blocks)'
-        required: true
+        description: 'JSON config (image/env blocks) (default is temporary for trialling)'
+        required: false
         type: string
+        default: '{"service":{"container_port":8080}}'
       dry_run:
         description: 'Build and push image only; skip deploy'
         required: false
@@ -90,7 +93,7 @@ jobs:
 
       - name: Validate deploy config
         id: validate
-        uses: ./.github/actions/validate-deploy-config
+        uses: ./.github/actions/validate-deploy-eks-config
         with:
           application: ${{ inputs.application }}
           user: ${{ inputs.user }}

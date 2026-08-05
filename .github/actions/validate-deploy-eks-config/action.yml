@@ -1,0 +1,56 @@
+# =============================================================================
+# Validate Deploy EKS Config — Composite Action
+# =============================================================================
+# Wraps scripts/validate_deploy_eks_config.sh. No AWS access needed.
+#
+# Runs before any AWS step in deploy-agent-to-eks.yml — malformed config fails fast.
+# =============================================================================
+
+name: 'Validate Deploy EKS Config'
+description: 'Validate the agent EKS deploy config JSON (bash + jq)'
+
+inputs:
+  application:
+    description: 'Application slug (DNS label)'
+    required: true
+  user:
+    description: 'Tenant/user slug (DNS label)'
+    required: false
+    default: 'default'
+  environment:
+    description: 'Target environment name'
+    required: true
+  config:
+    description: 'Deploy config as a JSON string'
+    required: true
+
+outputs:
+  container_port:
+    description: 'Resolved service.container_port'
+    value: ${{ steps.validate.outputs.container_port }}
+  cpu:
+    description: 'Resolved service.cpu'
+    value: ${{ steps.validate.outputs.cpu }}
+  memory:
+    description: 'Resolved service.memory'
+    value: ${{ steps.validate.outputs.memory }}
+  desired_count:
+    description: 'Resolved service.desired_count'
+    value: ${{ steps.validate.outputs.desired_count }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: validate
+      shell: bash
+      env:
+        APPLICATION: ${{ inputs.application }}
+        USER_SLUG: ${{ inputs.user }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        bash "${GITHUB_ACTION_PATH}/../../../scripts/validate_deploy_eks_config.sh" \
+          --application "$APPLICATION" \
+          --user "$USER_SLUG" \
+          --environment "$ENVIRONMENT" \
+          --config "$CONFIG"
