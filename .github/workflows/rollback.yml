@@ -66,6 +66,7 @@ on:
           - neumpmcp
           - notification-service
           - objectstoremcp
+          - opa-management-consumer
           - opa-management-frontend
           - responsible-ai
           - runagent
