@@ -1,8 +1,8 @@
 # =============================================================================
 # Deploy Agent to EKS
 # =============================================================================
-# Deploys an agent image to ECR for subsequent deployment to EKS.
-# Adapted from ecs-deploy.yml — validate, build, push only; deploy job pending.
+# Deploys an agent image to ECR and onwards to EKS.
+# Adapted from ecs-deploy.yml
 #
 # Pipeline:
 #   validate (no AWS, no checkout)
@@ -44,11 +44,14 @@ on:
         required: false
         type: string
         default: 'default'
-      namespace:
-        description: 'Kubernetes namespace for agent pods'
+      tier:
+        description: 'Agent tier to deploy to (sandbox or production)'
         required: false
-        type: string
-        default: 'agents'
+        type: choice
+        options:
+          - sandbox
+          - production
+        default: 'sandbox'
       config:
         description: 'JSON config (image/env blocks) (default is temporary for trialling)'
         required: false
@@ -61,7 +64,7 @@ on:
         default: true
 
 concurrency:
-  group: deploy-${{ inputs.environment }}-${{ inputs.user }}-${{ inputs.application }}
+  group: deploy-${{ inputs.environment }}-${{ inputs.tier }}-${{ inputs.user }}-${{ inputs.application }}
   cancel-in-progress: false
 
 permissions:
@@ -224,6 +227,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # 3. Push — OIDC creds, scoped to ECR. Loads tar, pushes to per-app repo.
   #    Uses canvas-codegen-apps-eks/ prefix to avoid clashes with ECS images.
+  #    Authenticates to the cluster account (may differ from calling env account)
+  #    using the account ID stored in SSM by the agent substrate pipeline.
   # ---------------------------------------------------------------------------
   push:
     name: Push to ECR
@@ -233,6 +238,8 @@ jobs:
     outputs:
       image-uri: ${{ steps.push.outputs.image-uri }}
       image-digest: ${{ steps.push.outputs.image-digest }}
+      ecr-account-id: ${{ steps.resolve-account.outputs.account-id }}
+      ecr-region: ${{ steps.resolve-account.outputs.region }}
     steps:
       - name: Checkout 312826_ci-cd
         uses: actions/checkout@v6
@@ -243,7 +250,7 @@ jobs:
           name: image-tar-${{ github.run_id }}
           path: ${{ runner.temp }}
 
-      - name: AWS OIDC auth
+      - name: AWS OIDC auth (calling env — to read SSM)
         uses: ./.github/actions/aws-oidc-auth
         with:
           aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
@@ -251,13 +258,34 @@ jobs:
           role-name: github-actions-deploy
           environment: ${{ inputs.environment }}
 
+      - name: Resolve cluster account and region from SSM
+        id: resolve-account
+        shell: bash
+        run: |
+          SSM_PREFIX="/${{ inputs.environment }}/riai/canvas/agent-substrate/${{ inputs.tier }}"
+          ACCOUNT_ID=$(aws ssm get-parameter \
+            --name "${SSM_PREFIX}/ecr/account_id" \
+            --query "Parameter.Value" --output text \
+            --region "${{ vars.AWS_REGION }}")
+          echo "account-id=$ACCOUNT_ID" >> "$GITHUB_OUTPUT"
+          echo "region=${{ vars.AWS_REGION }}" >> "$GITHUB_OUTPUT"
+          echo "Cluster ECR account: $ACCOUNT_ID"
+
+      - name: AWS OIDC auth (cluster account — to push ECR)
+        uses: ./.github/actions/aws-oidc-auth
+        with:
+          aws-account-id: ${{ steps.resolve-account.outputs.account-id }}
+          aws-region: ${{ steps.resolve-account.outputs.region }}
+          role-name: github-actions-ecr-push
+          environment: ${{ inputs.environment }}
+
       - name: Push image to ECR
         id: push
         uses: ./.github/actions/ecr-push
         with:
           ecr-repository: canvas-codegen-apps-eks/${{ inputs.user }}/${{ inputs.application }}
-          aws-region: ${{ vars.AWS_REGION }}
-          aws-account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          aws-region: ${{ steps.resolve-account.outputs.region }}
+          aws-account-id: ${{ steps.resolve-account.outputs.account-id }}
           image-tar-path: ${{ runner.temp }}/image.tar
           tags: ${{ needs.build.outputs.tags }}
           create-repository: 'true'
@@ -283,12 +311,21 @@ jobs:
           role-name: github-actions-deploy
           environment: ${{ inputs.environment }}
 
+      - name: Resolve agent namespace
+        id: substrate
+        shell: bash
+        run: |
+          NAMESPACE="${{ inputs.environment }}-canvas-agents-${{ inputs.tier }}"
+          echo "namespace=$NAMESPACE" >> "$GITHUB_OUTPUT"
+          echo "Resolved namespace: $NAMESPACE"
+
       - name: Setup EKS access
         id: eks-access
         uses: ./.github/actions/setup-eks-access
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
+          ssm-prefix: /${{ inputs.environment }}/riai/canvas/agent-substrate/${{ inputs.tier }}
           whitelist-runner-ip: 'true'
 
       - name: Wait for EKS API access propagation
@@ -297,152 +334,159 @@ jobs:
           eks-cluster-name: ${{ steps.eks-access.outputs.eks-cluster-name }}
           aws-region: ${{ vars.AWS_REGION }}
 
+      - name: Install pyyaml
+        shell: bash
+        run: pip install --quiet pyyaml
+
       - name: Render agent manifest
         id: render
-        shell: bash
+        shell: python3 {0}
         env:
           CONFIG: ${{ inputs.config }}
           IMAGE_URI: ${{ needs.push.outputs.image-uri }}
           APPLICATION: ${{ inputs.application }}
           USER_SLUG: ${{ inputs.user }}
-          NAMESPACE: ${{ inputs.namespace }}
+          NAMESPACE: ${{ steps.substrate.outputs.namespace }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          RUNNER_TEMP: ${{ runner.temp }}
         run: |
-          CONTAINER_PORT=$(printf '%s' "$CONFIG" | jq -r '.service.container_port')
-          CPU_M=$(printf '%s' "$CONFIG" | jq -r '(.service.cpu // 1024) | . / 1 * 1')
-          MEMORY_MI=$(printf '%s' "$CONFIG" | jq -r '(.service.memory // 2048) | . / 1 * 1')
+          import json
+          import os
+          import subprocess
+          import sys
+          import yaml
 
-          # Build command block from config .service.command (optional)
-          COMMAND_YAML=""
-          COMMAND_LEN=$(printf '%s' "$CONFIG" | jq -r '(.service.command // []) | length')
-          if [[ "$COMMAND_LEN" -gt 0 ]]; then
-            COMMAND_YAML="                    command:"$'\n'
-            while IFS= read -r arg; do
-              COMMAND_YAML="${COMMAND_YAML}                      - $(printf '%s' "$arg" | jq -Rs '.')"$'\n'
-            done < <(printf '%s' "$CONFIG" | jq -r '.service.command[]')
-          fi
+          config     = json.loads(os.environ["CONFIG"])
+          image_uri  = os.environ["IMAGE_URI"]
+          app        = os.environ["APPLICATION"]
+          user       = os.environ["USER_SLUG"]
+          namespace  = os.environ["NAMESPACE"]
+          environment = os.environ["ENVIRONMENT"]
+          runner_temp = os.environ["RUNNER_TEMP"]
 
-          # Build env var block from config .env, resolving ssm: references
-          ENV_YAML=""
-          while IFS= read -r entry; do
-            KEY=$(printf '%s' "$entry" | cut -d= -f1)
-            VAL=$(printf '%s' "$entry" | cut -d= -f2-)
-            if [[ "$VAL" == ssm:* ]]; then
-              SSM_PATH="/${ENVIRONMENT}/${VAL#ssm:}"
-              RESOLVED=$(aws ssm get-parameter --name "$SSM_PATH" --with-decryption \
-                --query 'Parameter.Value' --output text 2>/dev/null || echo "")
-              if [[ -z "$RESOLVED" ]]; then
-                echo "::warning::SSM parameter not found: $SSM_PATH"
-              fi
-              echo "::add-mask::$RESOLVED"
-              VAL="$RESOLVED"
-            fi
-            ENV_YAML="${ENV_YAML}        - name: ${KEY}"$'\n'"          value: \"${VAL}\""$'\n'
-          done < <(printf '%s' "$CONFIG" | jq -r '(.env // {}) | to_entries[] | "\(.key)=\(.value)"')
+          svc     = config.get("service", {})
+          port    = int(svc.get("container_port", 8000))
+          cpu     = int(svc.get("cpu", 1024))
+          memory  = int(svc.get("memory", 2048))
+          command = svc.get("command", [])
 
-          MANIFEST_DIR="${{ runner.temp }}/agent-manifest"
-          mkdir -p "$MANIFEST_DIR"
-          MANIFEST_PATH="${MANIFEST_DIR}/manifest.yaml"
+          # Keys provided by the pre-provisioned agent-secrets Kubernetes Secret via envFrom.
+          # Strip from plain env to avoid conflicts and prevent secrets passing through pipeline.
+          PRE_PROVISIONED_KEYS = {
+              "LLM_PROXY_API_KEY", "LLM_PROXY_URL", "KEYCLOAK_CLIENT_SECRET",
+              "TAVILY_API_KEY", "PARALLEL_API_KEY"
+          }
 
-          cat > "$MANIFEST_PATH" <<YAML
-          apiVersion: v1
-          kind: Namespace
-          metadata:
-            name: ${NAMESPACE}
-          ---
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: ${USER_SLUG}-${APPLICATION}
-            namespace: ${NAMESPACE}
-            labels:
-              app.kubernetes.io/name: ${APPLICATION}
-              app.kubernetes.io/instance: ${USER_SLUG}
-              app.kubernetes.io/managed-by: github-actions
-          spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app.kubernetes.io/name: ${APPLICATION}
-                app.kubernetes.io/instance: ${USER_SLUG}
-            template:
-              metadata:
-                labels:
-                  app.kubernetes.io/name: ${APPLICATION}
-                  app.kubernetes.io/instance: ${USER_SLUG}
-              spec:
-                containers:
-                  - name: agent
-                    image: ${IMAGE_URI}
-          $(printf '%s' "$COMMAND_YAML")                    ports:
-                      - containerPort: ${CONTAINER_PORT}
-                    resources:
-                      requests:
-                        cpu: ${CPU_M}m
-                        memory: ${MEMORY_MI}Mi
-                      limits:
-                        cpu: ${CPU_M}m
-                        memory: ${MEMORY_MI}Mi
-          $(printf '%s' "$ENV_YAML" | sed 's/^/          /')
-                    readinessProbe:
-                      httpGet:
-                        path: /health
-                        port: ${CONTAINER_PORT}
-                      initialDelaySeconds: 10
-                      periodSeconds: 10
-          ---
-          apiVersion: v1
-          kind: Service
-          metadata:
-            name: ${USER_SLUG}-${APPLICATION}
-            namespace: ${NAMESPACE}
-            labels:
-              app.kubernetes.io/name: ${APPLICATION}
-              app.kubernetes.io/instance: ${USER_SLUG}
-          spec:
-            type: ClusterIP
-            selector:
-              app.kubernetes.io/name: ${APPLICATION}
-              app.kubernetes.io/instance: ${USER_SLUG}
-            ports:
-              - port: ${CONTAINER_PORT}
-                targetPort: ${CONTAINER_PORT}
-                protocol: TCP
-          YAML
+          env_vars = []
+          for key, val in config.get("env", {}).items():
+              if key in PRE_PROVISIONED_KEYS:
+                  print(f"Skipping managed secret key: {key} (provided via agent-secrets)")
+                  continue
+              if str(val).startswith("ssm:"):
+                  ssm_path = f"/{environment}/{val[4:]}"
+                  result = subprocess.run(
+                      ["aws", "ssm", "get-parameter", "--name", ssm_path,
+                       "--with-decryption", "--query", "Parameter.Value", "--output", "text"],
+                      capture_output=True, text=True
+                  )
+                  if result.returncode != 0:
+                      print(f"::warning::SSM parameter not found: {ssm_path}")
+                      val = ""
+                  else:
+                      val = result.stdout.strip()
+                  print(f"::add-mask::{val}")
+              env_vars.append({"name": key, "value": str(val)})
 
-          echo "manifest-path=$MANIFEST_DIR" >> "$GITHUB_OUTPUT"
+          container = {
+              "name": "agent",
+              "image": image_uri,
+              "envFrom": [{"secretRef": {"name": "agent-secrets"}}],
+              "ports": [{"containerPort": port}],
+              "resources": {
+                  "requests": {"cpu": f"{cpu}m", "memory": f"{memory}Mi"},
+                  "limits":   {"cpu": f"{cpu}m", "memory": f"{memory}Mi"},
+              },
+              "readinessProbe": {
+                  "httpGet": {"path": "/health", "port": port},
+                  "initialDelaySeconds": 10,
+                  "periodSeconds": 10,
+              },
+          }
+          if command:
+              container["command"] = command
+          if env_vars:
+              container["env"] = env_vars
+
+          labels = {
+              "app.kubernetes.io/name": app,
+              "app.kubernetes.io/instance": user,
+          }
+
+          deployment = {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                  "name": f"{user}-{app}",
+                  "namespace": namespace,
+                  "labels": {**labels, "app.kubernetes.io/managed-by": "github-actions"},
+              },
+              "spec": {
+                  "replicas": 1,
+                  "selector": {"matchLabels": labels},
+                  "template": {
+                      "metadata": {"labels": labels},
+                      "spec": {"containers": [container]},
+                  },
+              },
+          }
+
+          service = {
+              "apiVersion": "v1",
+              "kind": "Service",
+              "metadata": {"name": f"{user}-{app}", "namespace": namespace, "labels": labels},
+              "spec": {
+                  "type": "ClusterIP",
+                  "selector": labels,
+                  "ports": [{"port": port, "targetPort": port, "protocol": "TCP"}],
+              },
+          }
+
+          manifest_dir = os.path.join(runner_temp, "agent-manifest")
+          os.makedirs(manifest_dir, exist_ok=True)
+          manifest_path = os.path.join(manifest_dir, "manifest.yaml")
+
+          with open(manifest_path, "w") as f:
+              yaml.dump(deployment, f, default_flow_style=False, sort_keys=False)
+              f.write("---\n")
+              yaml.dump(service, f, default_flow_style=False, sort_keys=False)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"manifest-path={manifest_dir}\n")
+
+          print(f"Manifest written to {manifest_path}")
 
       - name: Dry-run summary
-        if: inputs.dry_run == true
+        if: inputs.dry_run
         shell: bash
         env:
-          CONFIG: ${{ inputs.config }}
           MANIFEST_DIR: ${{ steps.render.outputs.manifest-path }}
         run: |
-          # Redact any SSM-sourced values before printing
-          SSM_KEYS=$(printf '%s' "$CONFIG" | jq -r \
-            '(.env // {}) | to_entries[] | select(.value | startswith("ssm:")) | .key')
-          REDACTED=$(cat "$MANIFEST_DIR/manifest.yaml")
-          while IFS= read -r key; do
-            [[ -z "$key" ]] && continue
-            REDACTED=$(printf '%s' "$REDACTED" | \
-              sed "s|value: \"[^\"]*\"\(.*# ${key}\)|value: \"***REDACTED***\"\1|g")
-          done <<< "$SSM_KEYS"
-
           {
             echo "## Dry-run: rendered agent manifest"
             echo ""
             echo '```yaml'
-            echo "$REDACTED"
+            cat "$MANIFEST_DIR/manifest.yaml"
             echo '```'
             echo ""
             echo "**No resources were created or modified.**"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy to Kubernetes
+        if: ${{ !inputs.dry_run }}
         uses: ./.github/actions/k8s-deploy
         with:
           manifests-path: ${{ steps.render.outputs.manifest-path }}
-          namespace: ${{ inputs.namespace }}
+          namespace: ${{ steps.substrate.outputs.namespace }}
           image: ${{ needs.push.outputs.image-uri }}
           image-placeholder: ${{ needs.push.outputs.image-uri }}
           deployment-name: ${{ inputs.user }}-${{ inputs.application }}
