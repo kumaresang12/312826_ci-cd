@@ -1,0 +1,4 @@
+env:
+  ENVIRONMENT: perf
+  LOG_LEVEL: WARNING
+  APP_DEBUG: "false"
