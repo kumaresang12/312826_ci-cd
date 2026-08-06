@@ -66,6 +66,7 @@
     "construct-asl"
   ],
   "sec-gov": [
-    "security-api"
+    "security-api",
+    "opa-management-consumer"
   ]
 }
