@@ -1,0 +1,12 @@
+# Sandbox Environment Configuration
+# ==================================
+# Runtime configuration for sandbox environments (devops11, devops15, devops16).
+# Maps to frontend environment settings for development/testing.
+
+# Environment variables for placeholder substitution
+env:
+  # Environment identifier for the application
+  ENVIRONMENT: dev
+  # Logging and debug settings
+  LOG_LEVEL: DEBUG
+  DEBUG: "true"

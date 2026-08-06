@@ -48,6 +48,7 @@ on:
           - em-cognee-policy-service
           - enterprise-memory-cognee-ui
           - enterprise-memory-cognee-upstream
+          - em-eval-server
           - golden-fastapi-template
           - guardrails-service
           - helmgenerator-agent
