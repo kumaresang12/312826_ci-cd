@@ -3,6 +3,10 @@
     {
       "name": "security-api",
       "version": "sha-d2f9f65"
+    },
+    {
+      "name": "tools-api",
+      "version": "SP14V3.0.1"
     }
   ]
 }
