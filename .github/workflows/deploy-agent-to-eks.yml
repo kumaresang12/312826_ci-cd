@@ -368,6 +368,7 @@ jobs:
           NAMESPACE: ${{ steps.substrate.outputs.namespace }}
           ENVIRONMENT: ${{ inputs.environment }}
           RUNNER_TEMP: ${{ runner.temp }}
+          CLUSTER_TOPOLOGY: ${{ inputs.cluster_topology }}
         run: |
           import json
           import os
