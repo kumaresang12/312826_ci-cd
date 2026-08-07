@@ -30,10 +30,10 @@ on:
         type: string
         default: 'feat/RIAI-1111-uat01-http-build-ba505e78'
       environment:
-        description: 'Target environment (must exist as a GH Environment in this repo) (default is temporary for trialling)'
+        description: 'The calling environment (must exist as a GH Environment in this repo). Drives OIDC auth and SSM reads. The actual agent cluster is resolved from SSM — it may differ from the Canvas cluster.'
         required: false
         type: string
-        default: 'devops19'
+        default: 'devops18'
       application:
         description: 'Application slug (lowercase DNS label, 1-32 chars) (default is temporary for trialling)'
         required: false
@@ -57,6 +57,15 @@ on:
         required: false
         type: string
         default: '{"image":{"dockerfile":"Dockerfile","context":"."},"service":{"container_port":8000,"cpu":1024,"memory":2048,"desired_count":1,"health_check_path":"/health","command":["uvicorn","server:app","--host","0.0.0.0","--port","8000"]},"env":{"LOG_LEVEL":"INFO","LLM_PROXY_URL":"https://uat01.riai-le.accenture.com/litellm","LLM_PROXY_API_KEY":"makey-up","PORT":"8000","AGENT_ID":"no-idea","AGENT_NAME":"HR Helpdesk Agent","DEPLOYMENT_TYPE":"eks","DEPLOYMENT_METHOD":"github-actions","KEYCLOAK_URL":"https://uat01.riai-le.accenture.com/keycloak","KEYCLOAK_REALM":"riai-sec","KEYCLOAK_CLIENT_ID":"canvas-backend-core","KEYCLOAK_VERIFY_SSL":"true","AGENT_AUTH_AUDIENCES":"canvas-web-core,canvas-backend-core","KEYCLOAK_CLIENT_SECRET":"no-can-do","WEB_SEARCH_PROVIDER":"parallel","WEB_SEARCH_NUM_RESULTS":"5","TAVILY_API_KEY":"","PARALLEL_API_KEY":"bugge-off","ROOT_PATH":"/riai-sec/http-33e33345"}}'
+      cluster_topology:
+        description: 'Cluster topology — determines whether an Ingress is rendered alongside the Deployment and Service'
+        required: false
+        type: choice
+        options:
+          - same-cluster
+          - internal-alb
+          - public-alb
+        default: 'same-cluster'
       dry_run:
         description: 'Build and push image only; skip deploy'
         required: false
@@ -366,13 +375,14 @@ jobs:
           import sys
           import yaml
 
-          config     = json.loads(os.environ["CONFIG"])
-          image_uri  = os.environ["IMAGE_URI"]
-          app        = os.environ["APPLICATION"]
-          user       = os.environ["USER_SLUG"]
-          namespace  = os.environ["NAMESPACE"]
-          environment = os.environ["ENVIRONMENT"]
-          runner_temp = os.environ["RUNNER_TEMP"]
+          config          = json.loads(os.environ["CONFIG"])
+          image_uri       = os.environ["IMAGE_URI"]
+          app             = os.environ["APPLICATION"]
+          user            = os.environ["USER_SLUG"]
+          namespace       = os.environ["NAMESPACE"]
+          environment     = os.environ["ENVIRONMENT"]
+          runner_temp     = os.environ["RUNNER_TEMP"]
+          cluster_topology = os.environ["CLUSTER_TOPOLOGY"]
 
           svc     = config.get("service", {})
           port    = int(svc.get("container_port", 8000))
@@ -460,6 +470,28 @@ jobs:
                   "ports": [{"port": port, "targetPort": port, "protocol": "TCP"}],
               },
           }
+
+          # -----------------------------------------------------------------
+          # Ingress rendering — topology-dependent
+          # same-cluster: ClusterIP + svc.cluster.local is sufficient; no Ingress needed.
+          # internal-alb: TODO — render Ingress with scheme: internal and attach to shared
+          #   ALB group via alb.ingress.kubernetes.io/group.name. Requires AWS Load Balancer
+          #   Controller installed on the agent cluster. Route 53 alias to raw ALB DNS name
+          #   must be configured once at cluster setup time.
+          # public-alb:   TODO — render Ingress with scheme: internet-facing, add
+          #   alb.ingress.kubernetes.io/certificate-arn (from SSM or new workflow input),
+          #   and listen-ports HTTPS:443. Same ALB group pattern as internal-alb.
+          # -----------------------------------------------------------------
+          if cluster_topology == "same-cluster":
+              ingress = None
+          elif cluster_topology == "internal-alb":
+              ingress = None  # TODO: implement internal-alb Ingress rendering
+              print(f"::warning::cluster_topology=internal-alb is not yet implemented — no Ingress rendered")
+          elif cluster_topology == "public-alb":
+              ingress = None  # TODO: implement public-alb Ingress rendering
+              print(f"::warning::cluster_topology=public-alb is not yet implemented — no Ingress rendered")
+          else:
+              ingress = None
 
           manifest_dir = os.path.join(runner_temp, "agent-manifest")
           os.makedirs(manifest_dir, exist_ok=True)
