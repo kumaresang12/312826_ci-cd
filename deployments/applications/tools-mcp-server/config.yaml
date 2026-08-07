@@ -8,7 +8,7 @@ apiVersion: riai.accenture.com/v1
 kind: ApplicationConfig
 
 metadata:
-  name: tools-mcp
+  name: tools-mcp-server
   team: reinvention-ai
   description: Tools MCP Server - Model Context Protocol server for AI tools
 
