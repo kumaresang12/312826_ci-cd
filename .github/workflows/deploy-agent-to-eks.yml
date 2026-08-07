@@ -269,9 +269,16 @@ jobs:
             --region "${{ vars.AWS_REGION }}")
           echo "account-id=$ACCOUNT_ID" >> "$GITHUB_OUTPUT"
           echo "region=${{ vars.AWS_REGION }}" >> "$GITHUB_OUTPUT"
-          echo "Cluster ECR account: $ACCOUNT_ID"
+          if [ "$ACCOUNT_ID" != "${{ vars.AWS_ACCOUNT_ID }}" ]; then
+            echo "cross-account=true" >> "$GITHUB_OUTPUT"
+            echo "Cluster ECR account: $ACCOUNT_ID (cross-account)"
+          else
+            echo "cross-account=false" >> "$GITHUB_OUTPUT"
+            echo "Cluster ECR account: $ACCOUNT_ID (same account — skipping re-auth)"
+          fi
 
-      - name: AWS OIDC auth (cluster account — to push ECR)
+      - name: AWS OIDC re-auth (cross-account only — cluster account ECR push)
+        if: steps.resolve-account.outputs.cross-account == 'true'
         uses: ./.github/actions/aws-oidc-auth
         with:
           aws-account-id: ${{ steps.resolve-account.outputs.account-id }}
@@ -311,11 +318,14 @@ jobs:
           role-name: github-actions-deploy
           environment: ${{ inputs.environment }}
 
-      - name: Resolve agent namespace
+      - name: Resolve agent namespace from SSM
         id: substrate
         shell: bash
         run: |
-          NAMESPACE="${{ inputs.environment }}-canvas-agents-${{ inputs.trust_level }}"
+          NAMESPACE=$(aws ssm get-parameter \
+            --name "/${{ inputs.environment }}/riai/canvas/agent-substrate/namespace-${{ inputs.trust_level }}" \
+            --query "Parameter.Value" --output text \
+            --region "${{ vars.AWS_REGION }}")
           echo "namespace=$NAMESPACE" >> "$GITHUB_OUTPUT"
           echo "Resolved namespace: $NAMESPACE"
 
