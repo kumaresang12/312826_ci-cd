@@ -44,8 +44,8 @@ on:
         required: false
         type: string
         default: 'default'
-      tier:
-        description: 'Agent tier to deploy to (sandbox or production)'
+      trust_level:
+        description: 'Agent trust level to deploy to (sandbox or production)'
         required: false
         type: choice
         options:
@@ -64,7 +64,7 @@ on:
         default: true
 
 concurrency:
-  group: deploy-${{ inputs.environment }}-${{ inputs.tier }}-${{ inputs.user }}-${{ inputs.application }}
+  group: deploy-${{ inputs.environment }}-${{ inputs.trust_level }}-${{ inputs.user }}-${{ inputs.application }}
   cancel-in-progress: false
 
 permissions:
@@ -262,7 +262,7 @@ jobs:
         id: resolve-account
         shell: bash
         run: |
-          SSM_PREFIX="/${{ inputs.environment }}/riai/canvas/agent-substrate/${{ inputs.tier }}"
+          SSM_PREFIX="/${{ inputs.environment }}/riai/canvas/agent-substrate/${{ inputs.trust_level }}"
           ACCOUNT_ID=$(aws ssm get-parameter \
             --name "${SSM_PREFIX}/ecr/account_id" \
             --query "Parameter.Value" --output text \
@@ -315,7 +315,7 @@ jobs:
         id: substrate
         shell: bash
         run: |
-          NAMESPACE="${{ inputs.environment }}-canvas-agents-${{ inputs.tier }}"
+          NAMESPACE="${{ inputs.environment }}-canvas-agents-${{ inputs.trust_level }}"
           echo "namespace=$NAMESPACE" >> "$GITHUB_OUTPUT"
           echo "Resolved namespace: $NAMESPACE"
 
@@ -325,7 +325,7 @@ jobs:
         with:
           environment: ${{ inputs.environment }}
           aws-region: ${{ vars.AWS_REGION }}
-          ssm-prefix: /${{ inputs.environment }}/riai/canvas/agent-substrate/${{ inputs.tier }}
+          ssm-prefix: /${{ inputs.environment }}/riai/canvas/agent-substrate/${{ inputs.trust_level }}
           whitelist-runner-ip: 'true'
 
       - name: Wait for EKS API access propagation
