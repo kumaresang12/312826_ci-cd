@@ -37,7 +37,7 @@
   ],
   "tools": [
     "tools-api",
-    "tools-mcp"
+    "tools-mcp-server"
   ],
   "control-tower": [
     "control-tower"

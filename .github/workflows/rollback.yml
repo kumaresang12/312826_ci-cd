@@ -82,7 +82,7 @@ on:
           - thr-ta-mcp
           - thr-ta-ui
           - tools-api
-          - tools-mcp
+          - tools-mcp-server
           - ump-api
           - ump-canvas-backend
           - ump-canvas-web
