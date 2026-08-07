@@ -7,6 +7,10 @@
     {
       "name": "tools-api",
       "version": "SP14V3.0.1"
+    },
+    {
+      "name": "tools-mcp-server",
+      "version": "SP14V3.0.1"
     }
   ]
 }
