@@ -5,7 +5,7 @@ kind: ApplicationConfig
 metadata:
   name: em-eval-server
   team: reinvention-ai
-  description: Enterprise Memory Eval service 
+  description: Enterprise Memory Eval server
 
 namespace: enterprise-memory-cognee
 
